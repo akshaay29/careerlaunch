@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
+import { Plus } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
 import { TrackerView } from "@/components/tracker/tracker-view";
 import { Button } from "@/components/ui/button";
-import { FEED_PATH, LISTINGS_PATH, SETTINGS_PATH } from "@/lib/auth-paths";
+import { PageHeader } from "@/components/ui/page-header";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { FEED_PATH, LISTINGS_PATH } from "@/lib/auth-paths";
 import { ADD_EXTERNAL_JOB_PATH } from "@/lib/manual-listing";
 import { parseTrackerFilters } from "@/lib/tracker";
 
@@ -23,38 +25,36 @@ async function TrackerFromSearchParams({
 
 // Protected by the proxy (signed-out visitors go to /login).
 export default function TrackerPage(props: PageProps<"/tracker">) {
+  const linkClass = "font-medium text-primary underline-offset-4 hover:underline";
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={SETTINGS_PATH}>
-            ‹ Settings
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">My Tracker</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Every Listing you saved and where each application stands. Save more from{" "}
-        <Link className="underline" href={FEED_PATH}>
-          your feed
-        </Link>{" "}
-        or{" "}
-        <Link className="underline" href={LISTINGS_PATH}>
-          all Listings
-        </Link>
-        .
-      </p>
-      <div>
-        <Button asChild variant="outline" size="sm">
-          <Link href={ADD_EXTERNAL_JOB_PATH} data-testid="add-external-job-link">
-            Add external job
-          </Link>
-        </Button>
-      </div>
-      <Suspense fallback={<p className="text-muted-foreground">Loading your Tracker…</p>}>
+    <>
+      <PageHeader
+        title="My Tracker"
+        description={
+          <>
+            Every Listing you saved and where each application stands. Save more from{" "}
+            <Link className={linkClass} href={FEED_PATH}>
+              your feed
+            </Link>{" "}
+            or{" "}
+            <Link className={linkClass} href={LISTINGS_PATH}>
+              all Listings
+            </Link>
+            .
+          </>
+        }
+        actions={
+          <Button asChild size="sm">
+            <Link href={ADD_EXTERNAL_JOB_PATH} data-testid="add-external-job-link">
+              <Plus aria-hidden="true" />
+              Add external job
+            </Link>
+          </Button>
+        }
+      />
+      <Suspense fallback={<SkeletonList label="Loading your Tracker…" />}>
         <TrackerFromSearchParams searchParams={props.searchParams} />
       </Suspense>
-    </main>
+    </>
   );
 }

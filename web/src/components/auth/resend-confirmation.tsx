@@ -1,8 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 import { authRedirects } from "./auth-redirects";
@@ -13,6 +17,7 @@ type State = "idle" | "sending" | "sent" | "error";
 export function ResendConfirmation({ initialEmail = "" }: { initialEmail?: string }) {
   const [email, setEmail] = useState(initialEmail);
   const [state, setState] = useState<State>("idle");
+  const id = useId();
 
   async function onSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -30,30 +35,39 @@ export function ResendConfirmation({ initialEmail = "" }: { initialEmail?: strin
   }
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-2" aria-label="Resend confirmation email">
-      <label className="flex flex-col gap-1 text-sm">
-        Email
-        <input
+    <form
+      onSubmit={onSubmit}
+      className="flex flex-col gap-3 rounded-lg border bg-muted/30 p-4"
+      aria-label="Resend confirmation email"
+    >
+      <div className="flex flex-col gap-2">
+        <Label htmlFor={`${id}-email`}>Email</Label>
+        <Input
+          id={`${id}-email`}
           type="email"
           required
           autoComplete="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          className="h-9 rounded-lg border border-input bg-background px-3"
         />
-      </label>
-      <Button type="submit" variant="secondary" disabled={state === "sending"}>
+      </div>
+      <Button type="submit" variant="secondary" className="w-full" disabled={state === "sending"}>
+        {state === "sending" ? <Spinner /> : null}
         Resend confirmation email
       </Button>
       {state === "sent" ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          If that address has a pending sign-up, a new link is on its way.
-        </p>
+        <Alert variant="success" role="status" className="py-2.5">
+          <AlertDescription>
+            If that address has a pending sign-up, a new link is on its way.
+          </AlertDescription>
+        </Alert>
       ) : null}
       {state === "error" ? (
-        <p role="alert" className="text-sm text-destructive">
-          Could not send the email. Wait a minute and try again.
-        </p>
+        <Alert variant="destructive" role="alert" className="py-2.5">
+          <AlertDescription className="text-destructive">
+            Could not send the email. Wait a minute and try again.
+          </AlertDescription>
+        </Alert>
       ) : null}
     </form>
   );

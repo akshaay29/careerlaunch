@@ -1,0 +1,241 @@
+"use client";
+
+import { cn } from "cn";
+import {
+  CircleUser,
+  KanbanSquare,
+  LayoutList,
+  LogOut,
+  Menu,
+  Settings,
+  Sparkles,
+  type LucideIcon,
+} from "lucide-react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
+
+import { useSignOut } from "@/components/auth/sign-out-button";
+import { Logo } from "@/components/brand/logo";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { FEED_PATH, LISTINGS_PATH, SETTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
+import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+
+const NAV: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = [
+  { href: FEED_PATH, label: "Feed", icon: Sparkles },
+  { href: LISTINGS_PATH, label: "Listings", icon: LayoutList },
+  { href: TRACKER_PATH, label: "Tracker", icon: KanbanSquare },
+];
+
+function isActive(pathname: string | null, href: string): boolean {
+  return pathname !== null && (pathname === href || pathname.startsWith(`${href}/`));
+}
+
+/** The signed-in email, read from the local session (display only; the API checks auth). */
+function useSessionEmail(): string | null {
+  const [email, setEmail] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    try {
+      getSupabaseBrowserClient()
+        .auth.getSession()
+        .then(({ data }) => {
+          if (active) setEmail(data.session?.user.email ?? null);
+        })
+        .catch(() => {});
+    } catch {
+      // No Supabase env (local build): no email to show.
+    }
+    return () => {
+      active = false;
+    };
+  }, []);
+  return email;
+}
+
+function DesktopLinks({ pathname }: { pathname: string | null }) {
+  return (
+    <ul className="hidden items-center gap-1 md:flex">
+      {NAV.map(({ href, label, icon: Icon }) => {
+        const active = isActive(pathname, href);
+        return (
+          <li key={href}>
+            <Link
+              href={href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40",
+                active && "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground",
+              )}
+            >
+              <Icon className="size-4" aria-hidden="true" />
+              {label}
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+function ActiveDesktopLinks() {
+  return <DesktopLinks pathname={usePathname()} />;
+}
+
+function MenuItems({
+  email,
+  pathname,
+  includeNav,
+  signOut,
+}: {
+  email: string | null;
+  pathname: string | null;
+  includeNav: boolean;
+  signOut: ReturnType<typeof useSignOut>;
+}) {
+  return (
+    <>
+      <DropdownMenuLabel className="truncate">
+        {email ? (
+          <>
+            <span className="block text-[11px] uppercase tracking-wide">Signed in as</span>
+            <span className="block truncate text-sm font-medium text-foreground">{email}</span>
+          </>
+        ) : (
+          "Your account"
+        )}
+      </DropdownMenuLabel>
+      <DropdownMenuSeparator />
+      {includeNav
+        ? NAV.map(({ href, label, icon: Icon }) => (
+            <DropdownMenuItem key={href} asChild>
+              <Link
+                href={href}
+                aria-current={isActive(pathname, href) ? "page" : undefined}
+                className="aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+              >
+                <Icon aria-hidden="true" />
+                {label}
+              </Link>
+            </DropdownMenuItem>
+          ))
+        : null}
+      <DropdownMenuItem asChild>
+        <Link
+          href={SETTINGS_PATH}
+          aria-current={isActive(pathname, SETTINGS_PATH) ? "page" : undefined}
+          className="aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground"
+        >
+          <Settings aria-hidden="true" />
+          Settings
+        </Link>
+      </DropdownMenuItem>
+      <DropdownMenuSeparator />
+      <DropdownMenuItem
+        disabled={signOut.pending}
+        onSelect={(event) => {
+          // Keep the menu open so a failure message stays visible.
+          event.preventDefault();
+          void signOut.signOut();
+        }}
+      >
+        <LogOut aria-hidden="true" />
+        Log out
+      </DropdownMenuItem>
+      {signOut.error ? (
+        <p role="alert" className="px-2 py-1.5 text-sm text-destructive">
+          {signOut.error}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function AccountMenus({ pathname }: { pathname: string | null }) {
+  const email = useSessionEmail();
+  const signOut = useSignOut();
+  return (
+    <div className="ml-auto flex items-center gap-2">
+      <div className="hidden md:block">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="ghost" size="sm" className="max-w-56" aria-label={email ? `Account menu, ${email}` : "Account menu"}>
+              <CircleUser aria-hidden="true" />
+              <span className="truncate">{email ?? "Account"}</span>
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <MenuItems email={email} pathname={pathname} includeNav={false} signOut={signOut} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      <div className="md:hidden">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button variant="outline" size="icon-sm" aria-label="Open menu">
+              <Menu aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-[min(18rem,calc(100vw-2rem))]">
+            <MenuItems email={email} pathname={pathname} includeNav signOut={signOut} />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+    </div>
+  );
+}
+
+function ActiveAccountMenus() {
+  return <AccountMenus pathname={usePathname()} />;
+}
+
+/**
+ * The signed-in layout: a sticky top bar (logo, Feed / Listings / Tracker, account menu with
+ * Settings and Log out; a compact menu on mobile) and a max-width content container.
+ * `usePathname` is read inside <Suspense> so routes with dynamic params still prerender.
+ */
+export function AppShell({ children }: { children: ReactNode }) {
+  return (
+    <div className="flex min-h-full flex-1 flex-col">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-3 focus:ring-ring/40"
+      >
+        Skip to content
+      </a>
+      <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+        <nav
+          aria-label="Main"
+          className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-4 px-4 sm:gap-6 sm:px-6"
+        >
+          <Logo href={FEED_PATH} />
+          <Suspense fallback={<DesktopLinks pathname={null} />}>
+            <ActiveDesktopLinks />
+          </Suspense>
+          <Suspense fallback={<AccountMenus pathname={null} />}>
+            <ActiveAccountMenus />
+          </Suspense>
+        </nav>
+      </header>
+      <main
+        id="main"
+        className="mx-auto flex w-full max-w-[1100px] flex-1 flex-col gap-8 px-4 py-8 sm:px-6 sm:py-10"
+      >
+        {children}
+      </main>
+      <footer className="border-t">
+        <div className="mx-auto w-full max-w-[1100px] px-4 py-6 text-xs text-muted-foreground sm:px-6">
+          CareerLaunch · Find, score and track internships and jobs.
+        </div>
+      </footer>
+    </div>
+  );
+}

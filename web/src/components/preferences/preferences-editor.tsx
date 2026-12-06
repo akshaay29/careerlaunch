@@ -1,10 +1,26 @@
 "use client";
 
+import { BellRing, GraduationCap, RotateCw, Search } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { type DegreeOut, getPreferences, listDegrees, savePreferences } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select } from "@/components/ui/select";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ALERT_FREQUENCY_OPTIONS,
   BATCH_YEAR_MAX,
@@ -56,8 +72,6 @@ async function fetchAll(): Promise<Loaded> {
   }
 }
 
-const INPUT = "rounded-md border bg-transparent px-3 py-2 text-sm";
-
 function FieldError({ id, messages }: { id: string; messages?: string[] }) {
   if (!messages || messages.length === 0) return null;
   return (
@@ -79,11 +93,9 @@ function Field({
   children: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex min-w-0 flex-col gap-2">
       {htmlFor ? (
-        <label htmlFor={htmlFor} className="text-sm font-medium">
-          {label}
-        </label>
+        <Label htmlFor={htmlFor}>{label}</Label>
       ) : (
         <span className="text-sm font-medium">{label}</span>
       )}
@@ -129,6 +141,14 @@ export function PreferencesEditor({
     };
   }, []);
 
+  function retry() {
+    setLoad({ kind: "loading" });
+    fetchAll().then((next) => {
+      setLoad(next.load);
+      if (next.form) setForm(next.form);
+    });
+  }
+
   // The stored value is always offered; typing filters the list through the datalist.
   const storedTimezone = load.kind === "ok" ? load.storedTimezone : "";
   const zoneOptions = useMemo(
@@ -137,21 +157,30 @@ export function PreferencesEditor({
   );
 
   if (load.kind === "loading" || (load.kind === "ok" && form === null)) {
-    return <p className="text-muted-foreground">Loading your Preferences…</p>;
+    return <SkeletonList label="Loading your Preferences…" count={3} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended. <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error" || form === null) {
     return (
-      <p role="alert" className="text-destructive">
-        Could not load your Preferences ({load.kind === "error" ? load.message : "unknown"}).
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription className="text-destructive">
+          Could not load your Preferences ({load.kind === "error" ? load.message : "unknown"}).
+        </AlertDescription>
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={retry}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
@@ -222,17 +251,22 @@ export function PreferencesEditor({
 
   return (
     <form className="flex flex-col gap-6" onSubmit={onSubmit} noValidate data-testid="preferences">
-      <section className="flex flex-col gap-4 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">What you&apos;re looking for</h2>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <Search className="size-4 text-muted-foreground" aria-hidden="true" />
+            What you&apos;re looking for
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
         <Field
           label="Role titles"
           htmlFor={id("role_titles")}
           hint={`One per line, up to ${PREFERENCE_MAX_ITEMS}. Leave empty for any role.`}
         >
-          <textarea
+          <Textarea
             id={id("role_titles")}
-            className={`${INPUT} min-h-20`}
-            value={values.roleTitles}
+                        value={values.roleTitles}
             placeholder={"e.g. Backend Intern\nData Analyst"}
             aria-invalid={errors.role_titles ? true : undefined}
             aria-describedby={describedBy("role_titles")}
@@ -246,10 +280,9 @@ export function PreferencesEditor({
           htmlFor={id("locations")}
           hint={`One per line, up to ${PREFERENCE_MAX_ITEMS}, ${PREFERENCE_ITEM_MAX_CHARS} characters each. Leave empty for anywhere.`}
         >
-          <textarea
+          <Textarea
             id={id("locations")}
-            className={`${INPUT} min-h-20`}
-            value={values.locations}
+                        value={values.locations}
             placeholder={"e.g. Bengaluru\nRemote"}
             aria-invalid={errors.locations ? true : undefined}
             aria-describedby={describedBy("locations")}
@@ -259,13 +292,15 @@ export function PreferencesEditor({
           <FieldError id={errorId("locations")} messages={errors.locations} />
         </Field>
         <fieldset className="flex flex-col gap-2" aria-describedby={describedBy("job_types")}>
-          <legend className="text-sm font-medium">Job types</legend>
+          <legend className="mb-2 text-sm font-medium">Job types</legend>
           <p className="text-xs text-muted-foreground">Leave both unticked for any.</p>
           <div className="flex flex-wrap gap-4">
             {JOB_TYPE_OPTIONS.map((option) => (
-              <label key={option.value} className="flex items-center gap-2 text-sm">
-                <input
-                  type="checkbox"
+              <label
+                key={option.value}
+                className="flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm shadow-xs transition-colors has-checked:border-primary/40 has-checked:bg-accent"
+              >
+                <Checkbox
                   checked={values.jobTypes.includes(option.value)}
                   disabled={busy}
                   onChange={(e) => {
@@ -283,25 +318,29 @@ export function PreferencesEditor({
           </div>
           <FieldError id={errorId("job_types")} messages={errors.job_types} />
         </fieldset>
-      </section>
+        </CardContent>
+      </Card>
 
-      <section className="flex flex-col gap-4 rounded-lg border p-5">
-        <div className="flex flex-col gap-1">
-          <h2 className="text-lg font-medium">Eligibility</h2>
-          <p className="text-xs text-muted-foreground">
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <GraduationCap className="size-4 text-muted-foreground" aria-hidden="true" />
+            Eligibility
+          </CardTitle>
+          <CardDescription>
             Optional. Used to tell you whether you meet a job&apos;s criteria; anything left
             blank shows as unknown.
-          </p>
-        </div>
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="Batch year"
             htmlFor={id("batch_year")}
             hint={`The year you graduate (${BATCH_YEAR_MIN}–${BATCH_YEAR_MAX}).`}
           >
-            <input
+            <Input
               id={id("batch_year")}
-              className={INPUT}
               inputMode="numeric"
               placeholder="e.g. 2027"
               value={values.batchYear}
@@ -313,9 +352,8 @@ export function PreferencesEditor({
             <FieldError id={errorId("batch_year")} messages={errors.batch_year} />
           </Field>
           <Field label={`CGPA (out of ${CGPA_MAX})`} htmlFor={id("cgpa")}>
-            <input
+            <Input
               id={id("cgpa")}
-              className={INPUT}
               inputMode="decimal"
               placeholder="e.g. 8.2"
               value={values.cgpa}
@@ -327,9 +365,8 @@ export function PreferencesEditor({
             <FieldError id={errorId("cgpa")} messages={errors.cgpa} />
           </Field>
           <Field label="Degree" htmlFor={id("degree")}>
-            <select
+            <Select
               id={id("degree")}
-              className={INPUT}
               value={values.degree}
               aria-invalid={errors.degree ? true : undefined}
               aria-describedby={describedBy("degree")}
@@ -342,14 +379,13 @@ export function PreferencesEditor({
                   {d.label}
                 </option>
               ))}
-            </select>
+            </Select>
             <FieldError id={errorId("degree")} messages={errors.degree} />
           </Field>
           {values.degree === "other" ? (
             <Field label="Your degree" htmlFor={id("degree_other")}>
-              <input
+              <Input
                 id={id("degree_other")}
-                className={INPUT}
                 value={values.degreeOther}
                 maxLength={PREFERENCE_ITEM_MAX_CHARS}
                 placeholder="e.g. B.Des"
@@ -364,9 +400,8 @@ export function PreferencesEditor({
             <FieldError id={errorId("degree_other")} messages={errors.degree_other} />
           )}
           <Field label="Work authorisation" htmlFor={id("work_authorisation")}>
-            <select
+            <Select
               id={id("work_authorisation")}
-              className={INPUT}
               value={values.workAuthorisation}
               aria-invalid={errors.work_authorisation ? true : undefined}
               aria-describedby={describedBy("work_authorisation")}
@@ -381,14 +416,21 @@ export function PreferencesEditor({
                   {o.label}
                 </option>
               ))}
-            </select>
+            </Select>
             <FieldError id={errorId("work_authorisation")} messages={errors.work_authorisation} />
           </Field>
         </div>
-      </section>
+        </CardContent>
+      </Card>
 
-      <section className="flex flex-col gap-4 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">Matches and alerts</h2>
+      <Card>
+        <CardHeader>
+          <CardTitle className="flex items-center gap-2">
+            <BellRing className="size-4 text-muted-foreground" aria-hidden="true" />
+            Matches and alerts
+          </CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
         <Field
           label={`Match Score threshold: ${values.threshold}`}
           htmlFor={id("threshold")}
@@ -396,6 +438,7 @@ export function PreferencesEditor({
         >
           <input
             id={id("threshold")}
+            className="w-full cursor-pointer accent-primary disabled:cursor-not-allowed disabled:opacity-50"
             type="range"
             min={THRESHOLD_MIN}
             max={THRESHOLD_MAX}
@@ -409,9 +452,8 @@ export function PreferencesEditor({
           <FieldError id={errorId("threshold")} messages={errors.threshold} />
         </Field>
         <Field label="Alert emails" htmlFor={id("alert_frequency")}>
-          <select
+          <Select
             id={id("alert_frequency")}
-            className={INPUT}
             value={values.alertFrequency}
             aria-invalid={errors.alert_frequency ? true : undefined}
             aria-describedby={describedBy("alert_frequency")}
@@ -425,7 +467,7 @@ export function PreferencesEditor({
                 {o.label}
               </option>
             ))}
-          </select>
+          </Select>
           <FieldError id={errorId("alert_frequency")} messages={errors.alert_frequency} />
         </Field>
         <Field
@@ -433,9 +475,8 @@ export function PreferencesEditor({
           htmlFor={id("timezone")}
           hint="Type to search. Your day, digests and reminders follow this time zone."
         >
-          <input
+          <Input
             id={id("timezone")}
-            className={INPUT}
             list={zoneListId}
             autoComplete="off"
             value={values.timezone}
@@ -451,20 +492,22 @@ export function PreferencesEditor({
           </datalist>
           <FieldError id={errorId("timezone")} messages={errors.timezone} />
         </Field>
-      </section>
+        </CardContent>
+      </Card>
 
       {errors.form ? (
-        <p role="alert" className="text-sm text-destructive" data-testid="preferences-error">
-          {errors.form.join(" ")}
-        </p>
+        <Alert variant="destructive" role="alert" data-testid="preferences-error">
+          <AlertDescription className="text-destructive">{errors.form.join(" ")}</AlertDescription>
+        </Alert>
       ) : null}
       {notice ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          {notice}
-        </p>
+        <Alert variant="success" role="status">
+          <AlertDescription className="text-foreground">{notice}</AlertDescription>
+        </Alert>
       ) : null}
-      <div className="flex justify-end">
-        <Button type="submit" disabled={busy} data-testid="preferences-save">
+      <div className="flex justify-end pt-2">
+        <Button type="submit" size="lg" disabled={busy} data-testid="preferences-save">
+          {busy ? <Spinner /> : null}
           {busy ? "Saving…" : submitLabel}
         </Button>
       </div>

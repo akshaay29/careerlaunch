@@ -1,5 +1,6 @@
 "use client";
 
+import { Inbox, RefreshCw, Search, SearchX, X } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
@@ -13,7 +14,12 @@ import {
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { matchScoreIds, mergeScores } from "@/lib/breakdown";
 import {
   LISTINGS_EMPTY_MESSAGE,
@@ -128,28 +134,35 @@ function SearchForm({ query }: { query: string }) {
     <form
       role="search"
       onSubmit={onSubmit}
-      className="flex flex-col gap-2"
+      className="flex flex-col gap-2 rounded-xl border bg-card p-4 shadow-xs"
       data-testid="listing-search"
     >
       <label htmlFor={inputId} className="text-sm font-medium">
         Search Listings
       </label>
       <div className="flex flex-wrap gap-2">
-        <input
-          id={inputId}
-          type="search"
-          name="q"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          autoComplete="off"
-          spellCheck={false}
-          placeholder="e.g. backend intern"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={error ? errorId : undefined}
-          className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm"
-        />
+        <div className="relative min-w-0 flex-1 basis-48">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            id={inputId}
+            type="search"
+            name="q"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+            placeholder="e.g. backend intern"
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            className="pl-9"
+          />
+        </div>
         <Button type="submit">Search</Button>
-        <Button type="button" variant="outline" onClick={onClear} disabled={!text && !query}>
+        <Button type="button" variant="ghost" onClick={onClear} disabled={!text && !query}>
+          <X aria-hidden="true" />
           Clear
         </Button>
       </div>
@@ -269,9 +282,13 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
     return (
       <div className="flex flex-col gap-4">
         {form}
-        <p role="alert" className="text-sm text-destructive" data-testid="search-invalid">
-          {checked.message}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p role="alert" className="text-destructive" data-testid="search-invalid">
+              {checked.message}
+            </p>
+          </AlertDescription>
+        </Alert>
       </div>
     );
   }
@@ -279,30 +296,37 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
     return (
       <div className="flex flex-col gap-4">
         {form}
-        <p role="status" className="text-muted-foreground">
-          {query ? "Searching…" : "Loading Listings…"}
-        </p>
+        <SkeletonList label={query ? "Searching…" : "Loading Listings…"} />
       </div>
     );
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          <p>
+            Your session has ended.{" "}
+            <LogInAgainLink />
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <div className="flex flex-col items-start gap-3">
+      <div className="flex flex-col gap-4">
         {form}
-        <p role="alert" className="text-destructive">
-          Could not load Listings ({load.message}).
-        </p>
-        <Button type="button" variant="outline" disabled={busy} onClick={retry}>
-          {busy ? "Loading…" : "Try again"}
-        </Button>
+        <Alert variant="destructive">
+          <AlertDescription className="flex flex-col items-start gap-3">
+            <p role="alert" className="text-destructive">
+              Could not load Listings ({load.message}).
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={retry}>
+              {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+              {busy ? "Loading…" : "Try again"}
+            </Button>
+          </AlertDescription>
+        </Alert>
       </div>
     );
   }
@@ -312,13 +336,13 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
     return (
       <div className="flex flex-col gap-4">
         {form}
-        <p
+        <EmptyState
+          icon={query ? SearchX : Inbox}
           role="status"
-          className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground break-words"
+          className="break-words"
           data-testid="listings-empty"
-        >
-          {query ? searchEmptyMessage(query) : LISTINGS_EMPTY_MESSAGE}
-        </p>
+          description={query ? searchEmptyMessage(query) : LISTINGS_EMPTY_MESSAGE}
+        />
       </div>
     );
   }
@@ -330,9 +354,9 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
           {resultCountMessage(items.length, next !== null)}
         </p>
       ) : null}
-      <ul className="flex flex-col gap-3">
+      <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         {items.map((listing) => (
-          <li key={listing.id}>
+          <li key={listing.id} className="min-w-0">
             <ListingCard
               listing={listing}
               applicationId={saved[listing.id] ?? null}
@@ -346,13 +370,18 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
         ))}
       </ul>
       {message ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
+        <Alert variant="destructive" className="py-2.5">
+          <AlertDescription>
+            <p role="alert" className="text-destructive">
+              {message}
+            </p>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {next ? (
-        <div>
+        <div className="flex justify-center">
           <Button type="button" variant="outline" disabled={busy} onClick={() => loadMore(next)}>
+            {busy ? <Spinner /> : null}
             {busy ? "Loading…" : "Load more"}
           </Button>
         </div>
