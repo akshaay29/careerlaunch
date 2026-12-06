@@ -241,7 +241,16 @@ export function SkillProfileEditor() {
           Could not load your Skill Profile ({load.message}).
         </AlertDescription>
         <div>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setMessage(null);
+              setLoad({ kind: "loading" });
+              fetchProfile().then(setLoad);
+            }}
+          >
             <RotateCw aria-hidden="true" />
             Try again
           </Button>

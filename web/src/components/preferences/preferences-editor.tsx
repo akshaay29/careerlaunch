@@ -505,7 +505,7 @@ export function PreferencesEditor({
           <AlertDescription className="text-foreground">{notice}</AlertDescription>
         </Alert>
       ) : null}
-      <div className="sticky bottom-0 -mx-1 flex justify-end bg-gradient-to-t from-background via-background/90 to-transparent px-1 pt-4 pb-2">
+      <div className="flex justify-end pt-2">
         <Button type="submit" size="lg" disabled={busy} data-testid="preferences-save">
           {busy ? <Spinner /> : null}
           {busy ? "Saving…" : submitLabel}
