@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
+import { KanbanSquare, LayoutList } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
 import { FeedView } from "@/components/feed/feed-view";
-import { LISTINGS_PATH, SETTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { LISTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
 import { belowFromParam } from "@/lib/feed";
 import { NOT_AFFILIATED_NOTICE } from "@/lib/listings";
 
@@ -26,32 +29,42 @@ async function FeedFromSearchParams({
 // Protected by the proxy (signed-out visitors go to /login).
 export default function FeedPage(props: PageProps<"/feed">) {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={SETTINGS_PATH}>
-            ‹ Settings
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">My feed</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Listings ranked by how well they match your skills and Preferences, best match first.
-        You can also{" "}
-        <Link className="underline" href={LISTINGS_PATH}>
-          browse all Listings
-        </Link>
-        . &ldquo;Apply&rdquo; opens the original posting. {NOT_AFFILIATED_NOTICE}
-      </p>
-      <p className="text-sm">
-        <Link className="underline" href={TRACKER_PATH} data-testid="feed-open-tracker">
-          My Tracker
-        </Link>
-      </p>
-      <Suspense fallback={<p className="text-muted-foreground">Loading your feed…</p>}>
+    <>
+      <PageHeader
+        title="My feed"
+        description={
+          <>
+            Listings ranked by how well they match your skills and Preferences, best match
+            first. You can also{" "}
+            <Link
+              className="font-medium text-primary underline-offset-4 hover:underline"
+              href={LISTINGS_PATH}
+            >
+              browse all Listings
+            </Link>
+            . &ldquo;Apply&rdquo; opens the original posting. {NOT_AFFILIATED_NOTICE}
+          </>
+        }
+        actions={
+          <>
+            <Button asChild variant="outline" size="sm">
+              <Link href={TRACKER_PATH} data-testid="feed-open-tracker">
+                <KanbanSquare aria-hidden="true" />
+                My Tracker
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
+              <Link href={LISTINGS_PATH}>
+                <LayoutList aria-hidden="true" />
+                All Listings
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <Suspense fallback={<SkeletonList label="Loading your feed…" />}>
         <FeedFromSearchParams searchParams={props.searchParams} />
       </Suspense>
-    </main>
+    </>
   );
 }

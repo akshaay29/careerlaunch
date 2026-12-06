@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
+import { BackLink } from "@/components/app-shell/back-link";
 import { AddExternalJobForm } from "@/components/tracker/add-external-job-form";
+import { PageHeader } from "@/components/ui/page-header";
 import { TRACKER_PATH } from "@/lib/auth-paths";
 
 export const metadata: Metadata = { title: "Add external job · CareerLaunch" };
@@ -11,21 +11,13 @@ export const metadata: Metadata = { title: "Add external job · CareerLaunch" };
 // with the Student's token.
 export default function AddExternalJobPage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={TRACKER_PATH}>
-            ‹ My Tracker
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Add external job</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Found a job on a company site or another board? Add it here to track it with the rest.
-        Only you can see it.
-      </p>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+      <PageHeader
+        eyebrow={<BackLink href={TRACKER_PATH}>My Tracker</BackLink>}
+        title="Add external job"
+        description="Found a job on a company site or another board? Add it here to track it with the rest. Only you can see it."
+      />
       <AddExternalJobForm />
-    </main>
+    </div>
   );
 }

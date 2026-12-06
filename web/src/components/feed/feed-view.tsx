@@ -1,5 +1,6 @@
 "use client";
 
+import { Inbox, RefreshCw, SlidersHorizontal, Sparkles, Wrench } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
@@ -9,7 +10,12 @@ import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { ListingCard } from "@/components/listings/listing-card";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState } from "@/components/ui/empty-state";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   BELOW_THRESHOLD_LABEL,
   SHOW_BELOW_LABEL,
@@ -61,16 +67,14 @@ function BelowToggle({ showBelow }: { showBelow: boolean }) {
   const router = useRouter();
   const id = useId();
   return (
-    <div className="flex items-center gap-2">
-      <input
+    <div className="flex items-center gap-2.5">
+      <Checkbox
         id={id}
-        type="checkbox"
         checked={showBelow}
         onChange={(e) => router.replace(feedHref(e.target.checked))}
-        className="size-4"
         data-testid="feed-below-toggle"
       />
-      <label htmlFor={id} className="text-sm">
+      <label htmlFor={id} className="cursor-pointer text-sm font-medium">
         {SHOW_BELOW_LABEL}
       </label>
     </div>
@@ -83,7 +87,7 @@ function ScoreBadge({ item }: { item: FeedItem }) {
   return (
     <MatchScoreBadge listingId={item.id} score={item.score}>
       {item.below_threshold ? (
-        <span className="text-xs text-muted-foreground">{BELOW_THRESHOLD_LABEL}</span>
+        <span className="text-xs text-muted-foreground italic">{BELOW_THRESHOLD_LABEL}</span>
       ) : null}
     </MatchScoreBadge>
   );
@@ -92,24 +96,32 @@ function ScoreBadge({ item }: { item: FeedItem }) {
 /** The neutral finish-setup prompt (no urgency). */
 function SetupPrompt({ message }: { message: string }) {
   return (
-    <section
-      className="flex flex-col gap-3 rounded-lg border border-dashed p-5 text-sm"
+    <EmptyState
+      icon={Wrench}
+      title="Finish setting up"
+      description={message}
       data-testid="feed-setup-needed"
-    >
-      <p>{message}</p>
-      <ul className="flex flex-wrap gap-4">
-        <li>
-          <Link className="underline" href={SETTINGS_SKILLS_PATH}>
-            Skill Profile
-          </Link>
-        </li>
-        <li>
-          <Link className="underline" href={SETTINGS_PREFERENCES_PATH}>
-            Preferences
-          </Link>
-        </li>
-      </ul>
-    </section>
+      action={
+        <ul className="flex flex-wrap justify-center gap-2">
+          <li>
+            <Button asChild variant="outline" size="sm">
+              <Link href={SETTINGS_SKILLS_PATH}>
+                <Sparkles aria-hidden="true" />
+                Skill Profile
+              </Link>
+            </Button>
+          </li>
+          <li>
+            <Button asChild variant="outline" size="sm">
+              <Link href={SETTINGS_PREFERENCES_PATH}>
+                <SlidersHorizontal aria-hidden="true" />
+                Preferences
+              </Link>
+            </Button>
+          </li>
+        </ul>
+      }
+    />
   );
 }
 
@@ -200,30 +212,33 @@ export function FeedView({ showBelow }: { showBelow: boolean }) {
   }
 
   if (load.kind === "loading") {
-    return (
-      <p role="status" className="text-muted-foreground">
-        Loading your feed…
-      </p>
-    );
+    return <SkeletonList label="Loading your feed…" />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          <p>
+            Your session has ended.{" "}
+            <LogInAgainLink />
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <div className="flex flex-col items-start gap-3">
-        <p role="alert" className="text-destructive">
-          Could not load your feed ({load.message}).
-        </p>
-        <Button type="button" variant="outline" disabled={busy} onClick={reload}>
-          {busy ? "Loading…" : "Try again"}
-        </Button>
-      </div>
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-col items-start gap-3">
+          <p role="alert" className="text-destructive">
+            Could not load your feed ({load.message}).
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+            {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+            {busy ? "Loading…" : "Try again"}
+          </Button>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -233,33 +248,38 @@ export function FeedView({ showBelow }: { showBelow: boolean }) {
   }
   const notice = feedNotice(state);
   return (
-    <div className="flex flex-col gap-4" data-testid="feed">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-5" data-testid="feed">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card px-4 py-3 shadow-xs">
         <BelowToggle showBelow={showBelow} />
-        <p className="text-sm text-muted-foreground">Your threshold: {threshold}</p>
+        <p className="text-sm text-muted-foreground">
+          Your threshold:{" "}
+          <span className="font-semibold text-foreground tabular-nums">{threshold}</span>
+        </p>
       </div>
       {notice ? (
-        <div className="flex flex-wrap items-center gap-3" data-testid="feed-provisional">
-          <p role="status" className="text-sm text-muted-foreground">
-            {notice}
-          </p>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
-            {busy ? "Refreshing…" : "Refresh"}
-          </Button>
-        </div>
+        <Alert variant="info" data-testid="feed-provisional">
+          <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+            <p role="status" className="text-foreground">
+              {notice}
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+              {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+              {busy ? "Refreshing…" : "Refresh"}
+            </Button>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {items.length === 0 ? (
-        <p
+        <EmptyState
+          icon={Inbox}
           role="status"
-          className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground"
           data-testid="feed-empty"
-        >
-          {feedEmptyMessage(state, hiddenBelow)}
-        </p>
+          description={feedEmptyMessage(state, hiddenBelow)}
+        />
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {items.map((item) => (
-            <li key={item.id}>
+            <li key={item.id} className="min-w-0">
               <ListingCard
                 listing={item}
                 badge={<ScoreBadge item={item} />}
@@ -270,13 +290,18 @@ export function FeedView({ showBelow }: { showBelow: boolean }) {
         </ul>
       )}
       {message ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
+        <Alert variant="destructive" className="py-2.5">
+          <AlertDescription>
+            <p role="alert" className="text-destructive">
+              {message}
+            </p>
+          </AlertDescription>
+        </Alert>
       ) : null}
       {next ? (
-        <div>
+        <div className="flex justify-center">
           <Button type="button" variant="outline" disabled={busy} onClick={() => loadMore(next)}>
+            {busy ? <Spinner /> : null}
             {busy ? "Loading…" : "Load more"}
           </Button>
         </div>

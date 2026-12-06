@@ -33,7 +33,14 @@ export function GoogleButton({ next }: { next?: string | null }) {
 
   return (
     <div className="flex flex-col gap-2">
-      <Button type="button" variant="outline" size="lg" onClick={onClick} disabled={pending}>
+      <Button
+        type="button"
+        variant="outline"
+        size="lg"
+        className="w-full"
+        onClick={onClick}
+        disabled={pending}
+      >
         Continue with Google
       </Button>
       {error ? (

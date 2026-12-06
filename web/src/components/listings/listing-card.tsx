@@ -1,9 +1,11 @@
+import { Building2, CalendarDays, MapPin } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import type { ListingOut } from "@/api";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
-import { listingDates, listingMeta, listingPath } from "@/lib/listings";
+import { Badge } from "@/components/ui/badge";
+import { formatJobType, listingDates, listingPath } from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
 
@@ -13,11 +15,56 @@ export function SkillChips({ skills }: { skills: ListingOut["skills"] }) {
   return (
     <ul className="flex flex-wrap gap-1.5" aria-label="Skills">
       {skills.map((skill) => (
-        <li key={skill.id} className="rounded-full border bg-muted/50 px-2 py-0.5 text-xs">
+        <li
+          key={skill.id}
+          className="rounded-md border bg-muted/60 px-2 py-0.5 text-xs text-secondary-foreground"
+        >
           {skill.label}
         </li>
       ))}
     </ul>
+  );
+}
+
+/** Company, location and job type, each with an icon. Plain text only. */
+export function ListingMetaLine({
+  listing,
+}: {
+  listing: Pick<ListingOut, "company" | "location" | "job_type">;
+}) {
+  const jobType = formatJobType(listing.job_type);
+  const company = listing.company?.trim();
+  const location = listing.location?.trim();
+  if (!company && !location && !jobType) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-sm text-muted-foreground">
+      {company ? (
+        <span className="inline-flex min-w-0 items-center gap-1.5 break-words">
+          <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="sr-only">Company: </span>
+          {listing.company}
+        </span>
+      ) : null}
+      {location ? (
+        <span className="inline-flex min-w-0 items-center gap-1.5 break-words">
+          <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="sr-only">Location: </span>
+          {listing.location}
+        </span>
+      ) : null}
+      {jobType ? <Badge variant="outline">{jobType}</Badge> : null}
+    </div>
+  );
+}
+
+/** "Posted … · Apply by …" with a calendar icon, or nothing. */
+export function ListingDatesLine({ dates }: { dates: string | null }) {
+  if (!dates) return null;
+  return (
+    <p className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+      <CalendarDays className="size-3.5 shrink-0" aria-hidden="true" />
+      {dates}
+    </p>
   );
 }
 
@@ -37,23 +84,28 @@ export function ListingCard({
   applicationId?: string | null;
 }) {
   const dates = listingDates(listing);
-  const meta = listingMeta(listing);
   return (
-    <article className="flex flex-col gap-3 rounded-lg border p-4" data-testid={`listing-${listing.id}`}>
-      <div className="flex flex-col gap-1">
+    <article
+      className="flex h-full flex-col gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs transition-[box-shadow,border-color] hover:border-primary/25 hover:shadow-md"
+      data-testid={`listing-${listing.id}`}
+    >
+      <div className="flex flex-col gap-2">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="min-w-0 font-medium break-words">
-            <Link className="hover:underline" href={listingPath(listing.id)}>
+          <h2 className="min-w-0 leading-snug font-semibold tracking-tight break-words">
+            <Link
+              className="rounded-sm outline-none hover:text-primary focus-visible:ring-3 focus-visible:ring-ring/40"
+              href={listingPath(listing.id)}
+            >
               {listing.title}
             </Link>
           </h2>
           {badge}
         </div>
-        {meta ? <p className="text-sm text-muted-foreground break-words">{meta}</p> : null}
-        {dates ? <p className="text-xs text-muted-foreground">{dates}</p> : null}
+        <ListingMetaLine listing={listing} />
+        <ListingDatesLine dates={dates} />
       </div>
       <SkillChips skills={listing.skills} />
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="mt-auto flex flex-wrap items-end justify-between gap-3 border-t pt-4">
         <ListingAttribution listing={listing} />
         <div className="flex flex-wrap items-start gap-2">
           <SaveListingButton

@@ -1,10 +1,16 @@
 "use client";
 
+import { TriangleAlert } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
 import { deleteMe, getMe } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { confirmationMatches, confirmEmailError } from "@/lib/account-deletion";
 import { ACCOUNT_DELETED_PATH } from "@/lib/auth-paths";
 import { clearStoredDraft } from "@/lib/manual-listing";
@@ -34,6 +40,7 @@ export function DeleteAccount() {
   const [pending, setPending] = useState(false);
   const [fieldError, setFieldError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let active = true;
@@ -50,24 +57,40 @@ export function DeleteAccount() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [attempt]);
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading your account…</p>;
+    return <SkeletonList label="Loading your account…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p className="text-sm">
-        You are signed out.{" "}
-        <LogInAgainLink>Log in</LogInAgainLink>
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          You are signed out. <LogInAgainLink>Log in</LogInAgainLink>
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <p role="alert" className="text-sm text-destructive">
-        Could not load your account ({load.message}).
-      </p>
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+          <span role="alert" className="text-destructive">
+            Could not load your account ({load.message}).
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoad({ kind: "loading" });
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -107,68 +130,80 @@ export function DeleteAccount() {
   }
 
   return (
-    <section
+    <Card
       aria-labelledby={titleId}
-      className="flex flex-col gap-4 rounded-lg border border-destructive/50 p-5"
+      className="border-destructive/40"
       data-testid="delete-account"
+      role="region"
     >
-      <h2 id={titleId} className="text-lg font-semibold text-destructive">
-        Delete my account
-      </h2>
-      <div className="flex flex-col gap-2 text-sm">
-        <p>Deleting your account permanently removes:</p>
-        <ul className="list-disc pl-5">
-          <li>your account and your sign-in</li>
-          <li>your consents, Preferences and Skill Profile</li>
-          <li>every Resume version and every Document you stored</li>
-        </ul>
-        <p>
-          Stored files and your sign-in are usually removed within minutes. If that fails, we
-          retry automatically every day until they are gone.{" "}
-          <strong>This cannot be undone.</strong> There is no grace period, and nothing can be
-          restored.
-        </p>
-      </div>
-      <div className="flex flex-col gap-1">
-        <label htmlFor={inputId} className="text-sm font-medium">
-          To confirm, type your email address: <span className="font-mono">{accountEmail}</span>
-        </label>
-        <input
-          id={inputId}
-          type="email"
-          autoComplete="off"
-          spellCheck={false}
-          value={typed}
-          onChange={(e) => {
-            setTyped(e.target.value);
-            setFieldError(null);
-          }}
-          aria-invalid={fieldError ? true : undefined}
-          aria-describedby={fieldError ? errorId : undefined}
-          disabled={pending}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
-        />
-        {fieldError ? (
-          <p id={errorId} role="alert" className="text-sm text-destructive">
-            {fieldError}
+      <CardHeader>
+        <CardTitle id={titleId} className="flex items-center gap-2 text-destructive">
+          <TriangleAlert className="size-4" aria-hidden="true" />
+          Delete my account
+        </CardTitle>
+        <CardDescription>Danger zone</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5">
+        <div className="flex flex-col gap-2 text-sm">
+          <p>Deleting your account permanently removes:</p>
+          <ul className="list-disc pl-5 text-muted-foreground marker:text-destructive/60">
+            <li>your account and your sign-in</li>
+            <li>your consents, Preferences and Skill Profile</li>
+            <li>every Resume version and every Document you stored</li>
+          </ul>
+          <p className="text-muted-foreground">
+            Stored files and your sign-in are usually removed within minutes. If that fails, we
+            retry automatically every day until they are gone.{" "}
+            <strong className="text-foreground">This cannot be undone.</strong> There is no grace
+            period, and nothing can be restored.
           </p>
+        </div>
+        <div className="flex flex-col gap-2">
+          <label htmlFor={inputId} className="text-sm font-medium">
+            To confirm, type your email address:{" "}
+            <span className="font-mono break-all">{accountEmail}</span>
+          </label>
+          <Input
+            id={inputId}
+            type="email"
+            autoComplete="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(e) => {
+              setTyped(e.target.value);
+              setFieldError(null);
+            }}
+            aria-invalid={fieldError ? true : undefined}
+            aria-describedby={fieldError ? errorId : undefined}
+            disabled={pending}
+          />
+          {fieldError ? (
+            <p id={errorId} role="alert" className="text-sm text-destructive">
+              {fieldError}
+            </p>
+          ) : null}
+        </div>
+        {formError ? (
+          <Alert variant="destructive">
+            <AlertDescription>
+              <span role="alert" className="text-destructive">
+                {formError}
+              </span>
+            </AlertDescription>
+          </Alert>
         ) : null}
-      </div>
-      {formError ? (
-        <p role="alert" className="text-sm text-destructive">
-          {formError}
-        </p>
-      ) : null}
-      <div>
+      </CardContent>
+      <CardFooter className="border-t pt-5">
         <Button
           type="button"
-          variant="destructive"
+          variant="destructive-solid"
           onClick={onDelete}
           disabled={!matches || pending}
         >
+          {pending ? <Spinner /> : null}
           {pending ? "Deleting…" : "Delete my account"}
         </Button>
-      </div>
-    </section>
+      </CardFooter>
+    </Card>
   );
 }

@@ -1,66 +1,81 @@
 import type { Metadata } from "next";
-import Link from "next/link";
+import { ExternalLink } from "lucide-react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
+import { BackLink } from "@/components/app-shell/back-link";
 import { ProviderKeyPanel } from "@/components/provider-key/provider-key-panel";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/ui/page-header";
 import { SETTINGS_PATH } from "@/lib/auth-paths";
 import { APIFY_CONSOLE_URL, APIFY_TOKENS_URL } from "@/lib/provider-key";
 
 export const metadata: Metadata = { title: "Provider Key · CareerLaunch" };
 
+const linkClass =
+  "inline-flex items-center gap-0.5 font-medium text-primary underline underline-offset-4";
+
+function Step({ n, children }: { n: number; children: React.ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <span
+        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-accent text-xs font-semibold text-accent-foreground"
+        aria-hidden="true"
+      >
+        {n}
+      </span>
+      <div className="pt-0.5">{children}</div>
+    </li>
+  );
+}
+
 // Protected by the proxy (signed-out visitors go to /login).
 export default function ProviderKeySettingsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={SETTINGS_PATH}>
-            ‹ Back
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Provider Key</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        CareerLaunch collects fresh LinkedIn Listings for you through your own Apify account,
-        so the runs are billed to that account. Your token is checked with Apify, stored
-        encrypted, and never shown again. You can browse the shared pool without one.
-      </p>
-      <section className="flex flex-col gap-3 rounded-lg border p-5" data-testid="provider-key-steps">
-        <h2 className="text-lg font-medium">Set it up in three steps</h2>
-        <ol className="flex list-decimal flex-col gap-2 pl-5 text-sm">
-          <li>
-            Create a free Apify account at{" "}
-            <a
-              className="underline"
-              href={APIFY_CONSOLE_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              the Apify console
-            </a>
-            .
-          </li>
-          <li>
-            In{" "}
-            <a
-              className="underline"
-              href={APIFY_TOKENS_URL}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Settings › API &amp; Integrations
-            </a>
-            , create a scoped token: give it the Run permission on the approved actors only,
-            choose restricted access, and set an expiry date.
-          </li>
-          <li>Paste the token below and save it.</li>
-        </ol>
-        <p className="text-xs text-muted-foreground">
-          Apify&apos;s free plan includes USD 5 of credit each month.
-        </p>
-      </section>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+      <PageHeader
+        eyebrow={<BackLink href={SETTINGS_PATH}>Back</BackLink>}
+        title="Provider Key"
+        description="CareerLaunch collects fresh LinkedIn Listings for you through your own Apify account, so the runs are billed to that account. Your token is checked with Apify, stored encrypted, and never shown again. You can browse the shared pool without one."
+      />
+      <Card data-testid="provider-key-steps">
+        <CardHeader>
+          <CardTitle>Set it up in three steps</CardTitle>
+          <CardDescription>Apify&apos;s free plan includes USD 5 of credit each month.</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {/* A real ordered list, numbered visually by <Step>. */}
+          <ol className="flex flex-col gap-4 text-sm">
+            <Step n={1}>
+              Create a free Apify account at{" "}
+              <a
+                className={linkClass}
+                href={APIFY_CONSOLE_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                the Apify console
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+              .
+            </Step>
+            <Step n={2}>
+              In{" "}
+              <a
+                className={linkClass}
+                href={APIFY_TOKENS_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Settings › API &amp; Integrations
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+              , create a scoped token: give it the Run permission on the approved actors only,
+              choose restricted access, and set an expiry date.
+            </Step>
+            <Step n={3}>Paste the token below and save it.</Step>
+          </ol>
+        </CardContent>
+      </Card>
       <ProviderKeyPanel />
-    </main>
+    </div>
   );
 }

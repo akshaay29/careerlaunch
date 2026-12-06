@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
+import { BackLink } from "@/components/app-shell/back-link";
 import { ListingDetail } from "@/components/listings/listing-detail";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { LISTINGS_PATH } from "@/lib/listings";
 
 export const metadata: Metadata = { title: "Listing · CareerLaunch" };
@@ -18,16 +18,13 @@ async function ListingFromParams({ params }: { params: PageProps<"/listings/[id]
 
 export default function ListingPage(props: PageProps<"/listings/[id]">) {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <Link className="text-sm text-muted-foreground underline" href={LISTINGS_PATH}>
-          ‹ All Listings
-        </Link>
-        <SignOutButton />
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
+      <div>
+        <BackLink href={LISTINGS_PATH}>All Listings</BackLink>
       </div>
-      <Suspense fallback={<p className="text-muted-foreground">Loading Listing…</p>}>
+      <Suspense fallback={<SkeletonList label="Loading Listing…" count={1} />}>
         <ListingFromParams params={props.params} />
       </Suspense>
-    </main>
+    </div>
   );
 }
