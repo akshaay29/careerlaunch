@@ -1,12 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { addExternalJob } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import {
   ADD_EXTERNAL_JOB_PATH,
   DESCRIPTION_MAX,
@@ -185,7 +184,6 @@ export function AddExternalJobForm() {
   const counterId = `${base}-description-counter`;
   const descriptionOver = codePoints(form.description.trim()) > DESCRIPTION_MAX;
   const announcement = counterAnnouncement(form.description);
-  const loginHref = `${LOGIN_PATH}?next=${encodeURIComponent(ADD_EXTERNAL_JOB_PATH)}`;
 
   return (
     <form className="flex flex-col gap-5" onSubmit={onSubmit} noValidate data-testid="add-external-job">
@@ -338,9 +336,7 @@ export function AddExternalJobForm() {
       {signedOut ? (
         <p role="alert" className="text-sm" data-testid="add-external-job-signed-out">
           Your session has ended. Your draft is kept in this tab.{" "}
-          <Link className="underline" href={loginHref}>
-            Log in again
-          </Link>{" "}
+          <LogInAgainLink next={ADD_EXTERNAL_JOB_PATH} />{" "}
           and come back to add it.
         </p>
       ) : null}

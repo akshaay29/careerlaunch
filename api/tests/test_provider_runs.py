@@ -11,7 +11,12 @@ from pydantic import SecretStr
 from app.core.config import get_settings
 from app.core.db import dispose_engine
 from app.modules.listings import service, tasks
-from app.ports.provider_runner import ProviderKeyInvalid, ProviderRejected, ProviderUnavailable
+from app.ports.provider_runner import (
+    ProviderKeyInvalid,
+    ProviderRejected,
+    ProviderResponseTooLarge,
+    ProviderUnavailable,
+)
 from app.ports.provider_runner import RunState
 from tests.conftest import AccountFactory
 from tests.fakes.provider_runner import FakeProviderRunner
@@ -656,6 +661,40 @@ async def test_fetch_unavailable_raises_and_leaves_running(
     with pytest.raises(ProviderUnavailable):
         await tasks.poll_provider_run(provider_run_id=run_id)
     assert runs_db.run(run_id)["status"] == "running"
+
+
+async def test_an_oversized_dataset_fails_the_run_without_retry(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """A dataset over APIFY_MAX_RESPONSE_BYTES: the run fails as ``oversized`` (the known
+    cost kept), the poll does not raise (so the job is not retried) and nothing is
+    ingested or rescheduled."""
+    owner = await make_student(accounts, runs_db)
+    run_id = await _running(owner, runner)
+    runner.queue(RunState("SUCCEEDED", 0.031, "ds1"))
+    runner.fetch_error = ProviderResponseTooLarge("too large")  # type: ignore[assignment]
+    outcome = await service.poll_provider_run(run_id)
+    assert outcome.status == "failed" and outcome.error_kind == "oversized"
+    row = runs_db.run(run_id)
+    assert row["status"] == "failed" and row["error_kind"] == "oversized"
+    assert row["cost_usd"] == Decimal("0.031000")
+    assert len(runner.fetches) == 1
+    # A later poll (a duplicate job) is a no-op: the run is never fetched again.
+    await tasks.poll_provider_run(provider_run_id=run_id)
+    assert len(runner.fetches) == 1 and runs_db.run(run_id)["error_kind"] == "oversized"
+
+
+async def test_an_oversized_run_state_fails_and_aborts_the_run(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    run_id = await _running(owner, runner)
+    runner.get_error = ProviderResponseTooLarge("too large")  # type: ignore[assignment]
+    outcome = await service.poll_provider_run(run_id)
+    assert outcome.status == "failed" and outcome.error_kind == "oversized"
+    assert runs_db.run(run_id)["error_kind"] == "oversized"
+    assert runner.aborted == [(TOKEN, "run1")]
+    assert runner.fetches == []
 
 
 async def test_succeeded_without_a_dataset(

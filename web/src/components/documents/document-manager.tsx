@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -10,6 +9,7 @@ import {
   listDocuments,
   uploadDocument,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -22,7 +22,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import {
   DOCUMENT_ACCEPT,
   documentTypeLabel,
@@ -190,9 +189,7 @@ export function DocumentManager() {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

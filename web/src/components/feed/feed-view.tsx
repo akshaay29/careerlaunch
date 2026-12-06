@@ -5,11 +5,11 @@ import { useRouter } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 import { type Feed, type FeedItem, getFeed } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { ListingCard } from "@/components/listings/listing-card";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import {
   BELOW_THRESHOLD_LABEL,
   SHOW_BELOW_LABEL,
@@ -210,9 +210,7 @@ export function FeedView({ showBelow }: { showBelow: boolean }) {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

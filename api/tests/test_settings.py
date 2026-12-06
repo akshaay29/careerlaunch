@@ -117,3 +117,119 @@ def test_a_larger_consistent_setup_passes(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("COLLECT_MAX_CHARGE_USD", "0.50")
     s = Settings(_env_file=None)
     assert s.collect_max_items == 500
+
+
+# --------------------------------------------------------------------------- pre-launch review
+
+# Low-entropy fake values only (never real credentials).
+FAKE_DB_PASSWORD = "db-password-not-shown"  # ggignore -- fake, low entropy
+FAKE_SECRETS = {
+    "DATABASE_URL": f"postgresql://postgres:{FAKE_DB_PASSWORD}@db.example.test:5432/postgres",
+    "DRAIN_SECRET": "drain-secret-not-shown",
+    "DRAIN_SECRET_PREVIOUS": "drain-previous-not-shown",
+    "SUPABASE_JWT_SECRET": "jwt-secret-not-shown",
+    "SUPABASE_SERVICE_ROLE_KEY": "service-role-not-shown",
+    "SEED_APIFY_TOKEN": "seed-token-not-shown",
+}
+
+
+def test_secret_values_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
+    import base64
+
+    key = "1:" + base64.b64encode(b"k" * 32).decode()
+    monkeypatch.setenv("DATABASE_URL", "  postgresql://u:p@host:5432/db\n")
+    monkeypatch.setenv("DRAIN_SECRET", " drain-value\r\n")
+    monkeypatch.setenv("SUPABASE_SERVICE_ROLE_KEY", "\tservice-role-value \n")
+    monkeypatch.setenv("SUPABASE_JWT_SECRET", " jwt-value ")
+    monkeypatch.setenv("CREDENTIALS_MASTER_KEYS", f" {key}\n")
+    monkeypatch.setenv("SEED_APIFY_TOKEN", "seed-value\n")
+    s = Settings(_env_file=None)
+    assert s.database_url.get_secret_value() == "postgresql://u:p@host:5432/db"
+    assert s.sqlalchemy_url == "postgresql+psycopg://u:p@host:5432/db"
+    assert s.drain_secret is not None and s.drain_secret.get_secret_value() == "drain-value"
+    assert s.supabase_service_role_key is not None
+    assert s.supabase_service_role_key.get_secret_value() == "service-role-value"
+    assert s.supabase_jwt_secret is not None
+    assert s.supabase_jwt_secret.get_secret_value() == "jwt-value"
+    assert s.credentials_master_keys is not None
+    assert s.credentials_master_keys.get_secret_value() == key
+    assert s.seed_apify_token is not None and s.seed_apify_token.get_secret_value() == "seed-value"
+
+
+@pytest.mark.parametrize("url", ["http://project.supabase.example", "ftp://project.supabase.example"])
+def test_prod_requires_an_https_supabase_url(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import ValidationError
+
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("SUPABASE_URL", url)
+    with pytest.raises(ValidationError, match="SUPABASE_URL must be an https:// URL"):
+        Settings(_env_file=None)
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    assert Settings(_env_file=None).supabase_url == url  # only prod requires https
+
+
+@pytest.mark.parametrize(
+    ("bad", "message"),
+    [
+        ({"CREDENTIALS_MASTER_KEYS": "1:not-base64-master-key-not-shown"}, "not valid base64"),
+        ({"CREDENTIALS_MASTER_KEYS": "nonsense-master-key-not-shown"}, "<version>:<base64>"),
+        ({"DRAIN_TIMEOUT_SECONDS": "secret-looking-number"}, "valid integer"),
+        ({"ENVIRONMENT": "prod", "SUPABASE_URL": "http://127.0.0.1:54321"}, "SUPABASE_URL"),
+    ],
+)
+def test_a_settings_error_never_shows_a_value(
+    bad: dict[str, str], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failing validator used to echo the input (every env value, secrets included) in the
+    ValidationError; now only the field and the problem are printed."""
+    import traceback
+
+    from pydantic import ValidationError
+
+    from app.core.config import get_settings
+
+    for key, value in {**FAKE_SECRETS, **bad}.items():
+        monkeypatch.setenv(key, value)
+    get_settings.cache_clear()
+    try:
+        with pytest.raises(ValidationError) as caught:
+            get_settings()
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    shown = "\n".join(
+        [str(caught.value), repr(caught.value), *traceback.format_exception(caught.value)]
+    )
+    assert message in shown
+    for value in [*FAKE_SECRETS.values(), FAKE_DB_PASSWORD, *bad.values()]:
+        if value not in ("prod",):
+            assert value not in shown, value
+    assert "input_value" not in shown
+
+
+def test_prod_cors_has_no_localhost_unless_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("CORS_EXTRA_ORIGINS", raising=False)
+    monkeypatch.setenv("WEB_ORIGIN", "https://careerlaunch.example")
+    monkeypatch.setenv("ENVIRONMENT", "prod")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.example")
+    assert Settings(_env_file=None).cors_origins == ["https://careerlaunch.example"]
+    monkeypatch.setenv("CORS_EXTRA_ORIGINS", "https://preview.example")
+    assert Settings(_env_file=None).cors_origins == [
+        "https://careerlaunch.example",
+        "https://preview.example",
+    ]
+    monkeypatch.setenv("ENVIRONMENT", "local")
+    monkeypatch.delenv("CORS_EXTRA_ORIGINS")
+    assert "http://localhost:3000" in Settings(_env_file=None).cors_origins
+
+
+def test_apify_response_cap_defaults_to_10_mib(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pydantic import ValidationError
+
+    monkeypatch.delenv("APIFY_MAX_RESPONSE_BYTES", raising=False)
+    assert Settings(_env_file=None).apify_max_response_bytes == 10 * 1024 * 1024
+    monkeypatch.setenv("APIFY_MAX_RESPONSE_BYTES", "1048576")
+    assert Settings(_env_file=None).apify_max_response_bytes == 1024 * 1024
+    monkeypatch.setenv("APIFY_MAX_RESPONSE_BYTES", "100")
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None)

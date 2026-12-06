@@ -103,6 +103,58 @@ async def record_event(
     return event_id
 
 
+_LOCK_KEY = text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))")
+_EXISTS = text(
+    """
+    SELECT EXISTS (
+        SELECT 1 FROM ops_events
+        WHERE owner_id = :owner_id AND kind = :kind
+          AND entity_type = :entity_type AND entity_id = :entity_id
+    )
+    """
+)
+
+
+async def record_event_once(
+    session: AsyncSession,
+    kind: str,
+    *,
+    owner_id: uuid.UUID,
+    entity_type: str,
+    entity_id: uuid.UUID,
+    counts: dict[str, int] | None = None,
+) -> bool:
+    """Like :func:`record_event`, unless an event with the same ``kind``, ``owner_id``,
+    ``entity_type`` and ``entity_id`` is already there: then nothing is written. Returns
+    whether the event was recorded. Concurrent callers are serialised by a transaction-level
+    advisory lock on that key (held until the caller's commit or rollback), so at most one
+    of them records it. Never commits."""
+    _check_name("kind", kind)
+    _check_name("entity_type", entity_type)
+    _check_id("owner_id", owner_id)
+    _check_id("entity_id", entity_id)
+    if owner_id is None or entity_id is None:
+        raise ValueError("record_event_once needs an owner_id and an entity_id")
+    params = {
+        "owner_id": owner_id,
+        "kind": kind,
+        "entity_type": entity_type,
+        "entity_id": entity_id,
+    }
+    await session.execute(_LOCK_KEY, {"key": f"{kind}:{owner_id}:{entity_type}:{entity_id}"})
+    if (await session.execute(_EXISTS, params)).scalar():
+        return False
+    await record_event(
+        session,
+        kind,
+        owner_id=owner_id,
+        entity_type=entity_type,
+        entity_id=entity_id,
+        counts=counts,
+    )
+    return True
+
+
 # --------------------------------------------------------------------------- admin audit
 
 _INSERT_AUDIT = text(

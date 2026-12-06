@@ -124,6 +124,7 @@ const FAILURES: Record<string, string> = {
   aborted: "Failed: aborted on Apify",
   no_dataset: "Failed: Apify returned no results",
   poll_exhausted: "Failed: stopped checking on the run",
+  oversized: "Failed: Apify returned too much data",
 };
 
 /** A plain-language outcome for one run. */

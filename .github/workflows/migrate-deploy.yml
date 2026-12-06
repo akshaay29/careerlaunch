@@ -36,18 +36,24 @@ jobs:
       ENVIRONMENT: prod
       # Supavisor SESSION pooler URL (port 5432).
       MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
+      # Alembic's env.py and check_exposed_schema.py load Settings, which refuse ENVIRONMENT=prod
+      # without the real (https) project URL. API-only secrets (DRAIN_SECRET,
+      # CREDENTIALS_MASTER_KEYS, ...) are checked when the api starts, never here.
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: astral-sh/setup-uv@v10.3.3
         with:
           version: ${{ env.UV_VERSION }}
 
-      - name: Check secret
+      - name: Check secrets
         run: |
-          if [ -z "$MIGRATION_DATABASE_URL" ]; then
-            echo "::error::MIGRATION_DATABASE_URL secret is not set"; exit 1
-          fi
+          for k in MIGRATION_DATABASE_URL SUPABASE_URL; do
+            if [ -z "${!k}" ]; then echo "::error::$k secret is not set"; exit 1; fi
+          done
 
       - name: Install dependencies
         run: uv sync --frozen --no-dev
@@ -62,7 +68,6 @@ jobs:
 
       - name: Ensure the private Storage bucket (idempotent, never public)
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           STORAGE_BUCKET: ${{ vars.STORAGE_BUCKET || 'private' }}
         run: |
@@ -135,6 +140,8 @@ jobs:
       VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@v7
         with:

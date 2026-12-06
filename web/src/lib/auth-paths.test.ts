@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { isProtectedPath, ONBOARDING_PATH, safeNextPath } from "./auth-paths.ts";
+import {
+  isConfirmOtpType,
+  isProtectedPath,
+  loginAgainHref,
+  ONBOARDING_PATH,
+  safeNextPath,
+} from "./auth-paths.ts";
 
 test("unsafe next values fall back to /onboarding", () => {
   const unsafe = [
@@ -24,9 +30,46 @@ test("unsafe next values fall back to /onboarding", () => {
   }
 });
 
+test("paths that normalise to a protocol-relative //host fall back to /onboarding", () => {
+  const unsafe = [
+    "/.//evil.com",
+    "/..//evil.com",
+    "/%2e//evil.com",
+    "/%2E//evil.com",
+    "/a/..//evil.com",
+    "/a/%2e%2e//evil.com",
+    "/././/evil.com/x?y=1#z",
+  ];
+  for (const next of unsafe) {
+    assert.equal(safeNextPath(next), ONBOARDING_PATH, next);
+  }
+});
+
 test("same-origin paths pass through", () => {
   assert.equal(safeNextPath("/onboarding/x?y=1"), "/onboarding/x?y=1");
   assert.equal(safeNextPath("/"), "/");
+  assert.equal(safeNextPath("/tracker/new#form"), "/tracker/new#form");
+});
+
+test("the parsed path is returned, not the raw value", () => {
+  assert.equal(safeNextPath("/a/../settings"), "/settings");
+  assert.equal(safeNextPath("/./feed?x=1"), "/feed?x=1");
+  assert.equal(safeNextPath("/listings?q=a b"), "/listings?q=a%20b");
+});
+
+test("/auth/confirm accepts only sign-up confirmation token types", () => {
+  assert.equal(isConfirmOtpType("email"), true);
+  assert.equal(isConfirmOtpType("signup"), true);
+  for (const type of ["magiclink", "recovery", "invite", "email_change", "", "EMAIL", null, undefined]) {
+    assert.equal(isConfirmOtpType(type), false, String(type));
+  }
+});
+
+test("Log in again keeps the current page as next", () => {
+  assert.equal(loginAgainHref("/tracker/new"), "/login?next=%2Ftracker%2Fnew");
+  assert.equal(loginAgainHref("/listings?q=go"), "/login?next=%2Flistings%3Fq%3Dgo");
+  assert.equal(loginAgainHref("//evil.com"), "/login?next=%2Fonboarding");
+  assert.equal(loginAgainHref(null), "/login?next=%2Fonboarding");
 });
 
 test("onboarding, settings, listings, feed and tracker pages are protected", () => {

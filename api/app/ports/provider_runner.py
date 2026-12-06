@@ -32,6 +32,12 @@ class ProviderUnavailable(ProviderError):
     """The provider could not answer: network error, timeout, 5xx or 429."""
 
 
+class ProviderResponseTooLarge(ProviderUnavailable):
+    """The provider's answer is over the size cap (``APIFY_MAX_RESPONSE_BYTES``), so it was
+    not read. Asking again gets the same answer: the poll fails the run as ``oversized``
+    instead of retrying it."""
+
+
 RejectionKind = Literal["credit", "permission", "blocked"]
 
 

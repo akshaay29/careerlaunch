@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { getProviderUsage, type ProviderUsage, putSpendCaps } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import {
   capsFailure,
   formatDateTime,
@@ -76,9 +75,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
     return (
       <p className="text-sm">
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

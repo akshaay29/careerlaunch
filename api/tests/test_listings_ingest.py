@@ -701,3 +701,38 @@ async def test_collect_stops_at_the_query_limit(engine: AsyncEngine, listing_db:
     assert await _collect(engine, adapter, collected_by=None, limit=4) == 4
     assert adapter.pulled == 4
     assert listing_db.count() == 4
+
+
+@pytest.mark.parametrize("environment", ["local", "ci"])
+def test_seed_script_refuses_a_database_that_is_not_local(
+    environment: str, listing_db: ListingDb, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever ENVIRONMENT says, a non-loopback DATABASE_URL host is refused (exit 2) before
+    anything connects or is written."""
+    from app.core.config import get_settings
+    from scripts import seed_demo_listings
+
+    reached: list[bool] = []
+
+    async def fake_main() -> int:
+        reached.append(True)
+        return 0
+
+    monkeypatch.setattr(seed_demo_listings, "_main", fake_main)
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://postgres:pw@db.project.supabase.example:5432/postgres"  # ggignore
+    )
+    get_settings.cache_clear()
+    try:
+        assert seed_demo_listings.main() == 2
+        assert reached == []
+        # The same environment with a local database is allowed.
+        monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:pw@localhost:5432/postgres")
+        get_settings.cache_clear()
+        assert seed_demo_listings.main() == 0
+        assert reached == [True]
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()
+    assert listing_db.count() == 0

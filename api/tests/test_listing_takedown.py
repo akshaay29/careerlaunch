@@ -431,3 +431,35 @@ def test_cli_entry_point_exit_codes(migrated_db: str, mdb: MaintenanceDb) -> Non
     assert run("unblock", "--company", "Umbrella Corp").returncode == 0
     assert run("unblock", "--company", "Umbrella Corp").returncode == 1
     assert run("block", "--listing", "nocolon").returncode == 2
+
+
+@pytest.mark.parametrize("environment", ["local", "ci"])
+def test_cli_refuses_a_remote_database_without_yes_prod(
+    environment: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A non-loopback DATABASE_URL host needs --yes-prod, whatever ENVIRONMENT says."""
+    monkeypatch.setenv("ENVIRONMENT", environment)
+    monkeypatch.setenv(
+        "DATABASE_URL", "postgresql://postgres:pw@db.project.supabase.example:5432/postgres"  # ggignore
+    )
+    get_settings.cache_clear()
+    reached: list[tuple] = []
+
+    async def fake_main(action: str, kind: str, value: str) -> int:
+        reached.append((action, kind, value))
+        return 0
+
+    monkeypatch.setattr(block_listing, "_main", fake_main)
+    try:
+        assert block_listing.main(["block", "--company", "Acme"]) == 2
+        assert reached == []
+        assert block_listing.main(["block", "--company", "Acme", "--yes-prod"]) == 0
+        assert reached == [("block", "company", "Acme")]
+        # A local database in local / ci needs no flag.
+        monkeypatch.setenv("DATABASE_URL", "postgresql://postgres:pw@127.0.0.1:5432/postgres")
+        get_settings.cache_clear()
+        assert block_listing.main(["unblock", "--company", "Acme"]) == 0
+        assert reached[-1] == ("unblock", "company", "Acme")
+    finally:
+        monkeypatch.undo()
+        get_settings.cache_clear()

@@ -37,16 +37,37 @@ const PROBE_ORIGIN = "http://x";
 
 /**
  * A post-login destination taken from the URL. Only same-origin absolute paths are allowed,
- * so `?next=` cannot be used as an open redirect.
+ * so `?next=` cannot be used as an open redirect. The value is parsed once and the parsed
+ * `pathname + search + hash` is returned, so what is checked is what is used. A pathname that
+ * normalises to `//...` (`/.//evil.com`, `/%2e//evil.com`, `/a/..//evil.com`) is refused: a
+ * browser would read it as a protocol-relative URL to another host.
  */
 export function safeNextPath(next: string | null | undefined): string {
   if (!next || !next.startsWith("/") || next.startsWith("//") || UNSAFE_CHARS.test(next)) {
     return ONBOARDING_PATH;
   }
+  let url: URL;
   try {
-    if (new URL(next, PROBE_ORIGIN).origin !== PROBE_ORIGIN) return ONBOARDING_PATH;
+    url = new URL(next, PROBE_ORIGIN);
   } catch {
     return ONBOARDING_PATH;
   }
-  return next;
+  if (url.origin !== PROBE_ORIGIN || url.pathname.startsWith("//")) return ONBOARDING_PATH;
+  return url.pathname + url.search + url.hash;
+}
+
+/** The email OTP types `/auth/confirm` accepts: sign-up confirmation only. */
+export const CONFIRM_OTP_TYPES = ["email", "signup"] as const;
+export type ConfirmOtpType = (typeof CONFIRM_OTP_TYPES)[number];
+
+export function isConfirmOtpType(type: string | null | undefined): type is ConfirmOtpType {
+  return (CONFIRM_OTP_TYPES as readonly string[]).includes(type ?? "");
+}
+
+/**
+ * Where a "Log in again" link goes: the login page, coming back to `path` (the current page)
+ * afterwards. `path` goes through {@link safeNextPath}.
+ */
+export function loginAgainHref(path: string | null | undefined): string {
+  return `${LOGIN_PATH}?next=${encodeURIComponent(safeNextPath(path))}`;
 }
