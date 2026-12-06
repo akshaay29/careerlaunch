@@ -1,10 +1,13 @@
 import type { Metadata } from "next";
+import { KanbanSquare, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
 import { ListingBrowser } from "@/components/listings/listing-browser";
-import { FEED_PATH, SETTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
+import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/ui/page-header";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { FEED_PATH, TRACKER_PATH } from "@/lib/auth-paths";
 import { NOT_AFFILIATED_NOTICE, queryFromParam } from "@/lib/listings";
 
 export const metadata: Metadata = { title: "Listings · CareerLaunch" };
@@ -25,31 +28,35 @@ async function ListingsFromSearchParams({
 // Protected by the proxy (signed-out visitors go to /login).
 export default function ListingsPage(props: PageProps<"/listings">) {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={SETTINGS_PATH}>
-            ‹ Settings
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Listings</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Jobs and internships from the shared pool, newest first, or best match first when you
-        search. &ldquo;Apply&rdquo; opens the original posting. {NOT_AFFILIATED_NOTICE}
-      </p>
-      <p className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
-        <Link className="underline" href={FEED_PATH} data-testid="listings-open-feed">
-          See Listings ranked for you
-        </Link>
-        <Link className="underline" href={TRACKER_PATH} data-testid="listings-open-tracker">
-          My Tracker
-        </Link>
-      </p>
-      <Suspense fallback={<p className="text-muted-foreground">Loading Listings…</p>}>
+    <>
+      <PageHeader
+        title="Listings"
+        description={
+          <>
+            Jobs and internships from the shared pool, newest first, or best match first when
+            you search. &ldquo;Apply&rdquo; opens the original posting. {NOT_AFFILIATED_NOTICE}
+          </>
+        }
+        actions={
+          <>
+            <Button asChild variant="outline" size="sm">
+              <Link href={FEED_PATH} data-testid="listings-open-feed">
+                <Sparkles aria-hidden="true" />
+                See Listings ranked for you
+              </Link>
+            </Button>
+            <Button asChild variant="ghost" size="sm">
+              <Link href={TRACKER_PATH} data-testid="listings-open-tracker">
+                <KanbanSquare aria-hidden="true" />
+                My Tracker
+              </Link>
+            </Button>
+          </>
+        }
+      />
+      <Suspense fallback={<SkeletonList label="Loading Listings…" />}>
         <ListingsFromSearchParams searchParams={props.searchParams} />
       </Suspense>
-    </main>
+    </>
   );
 }
