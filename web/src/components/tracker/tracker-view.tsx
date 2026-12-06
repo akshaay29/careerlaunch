@@ -1,5 +1,6 @@
 "use client";
 
+import { CalendarClock, Inbox, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
@@ -12,7 +13,16 @@ import {
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Skeleton, SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { ADDED_BY_YOU, formatDate } from "@/lib/listings";
 import {
   type DateBy,
@@ -36,21 +46,21 @@ import {
   trackerQuery,
 } from "@/lib/tracker";
 
+import { StatusBadge } from "./status-badge";
+
 function SignedOut() {
   return (
-    <p>
-      Your session has ended.{" "}
-      <LogInAgainLink />
-    </p>
+    <Alert variant="warning">
+      <AlertDescription className="text-foreground">
+        Your session has ended.{" "}
+        <LogInAgainLink />
+      </AlertDescription>
+    </Alert>
   );
 }
 
 function StatusChip({ status }: { status: TrackerItemOut["status"] }) {
-  return (
-    <span className="rounded-full border bg-muted/50 px-2 py-0.5 text-xs" data-testid="status-chip">
-      {statusLabel(status)}
-    </span>
-  );
+  return <StatusBadge status={status} data-testid="status-chip" />;
 }
 
 // --------------------------------------------------------------------------- upcoming deadlines
@@ -89,17 +99,21 @@ function UpcomingDeadlines() {
   let body;
   if (load.kind === "loading") {
     body = (
-      <p role="status" className="text-sm text-muted-foreground">
-        Loading deadlines…
-      </p>
+      <div role="status" className="flex flex-col gap-2">
+        <p className="text-sm text-muted-foreground">Loading deadlines…</p>
+        <Skeleton className="h-4 w-3/4" />
+        <Skeleton className="h-4 w-1/2" />
+      </div>
     );
   } else if (load.kind === "signed-out") {
     body = <SignedOut />;
   } else if (load.kind === "error") {
     body = (
-      <p role="alert" className="text-sm text-destructive">
-        Could not load upcoming deadlines.
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription className="text-destructive">
+          Could not load upcoming deadlines.
+        </AlertDescription>
+      </Alert>
     );
   } else if (load.items.length === 0) {
     body = (
@@ -109,20 +123,26 @@ function UpcomingDeadlines() {
     );
   } else {
     body = (
-      <ul className="flex flex-col gap-2">
+      <ul className="-my-1 flex flex-col divide-y">
         {load.items.map((item) => (
           <li
             key={item.id}
-            className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm"
+            className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
           >
             <span className="min-w-0 break-words">
-              <Link className="font-medium hover:underline" href={trackerPath(item.id)}>
+              <Link
+                className="font-medium underline-offset-4 hover:text-primary hover:underline"
+                href={trackerPath(item.id)}
+              >
                 {item.title}
               </Link>
               {item.company ? <span className="text-muted-foreground"> · {item.company}</span> : null}
             </span>
-            <span className="text-muted-foreground tabular-nums">
-              {formatDate(item.deadline) ?? item.deadline} ({daysLeftText(item.days_left)})
+            <span className="flex items-center gap-2 text-muted-foreground tabular-nums">
+              {formatDate(item.deadline) ?? item.deadline}
+              <Badge variant={item.days_left <= 3 ? "warning" : "muted"}>
+                ({daysLeftText(item.days_left)})
+              </Badge>
             </span>
           </li>
         ))}
@@ -130,16 +150,15 @@ function UpcomingDeadlines() {
     );
   }
   return (
-    <section
-      className="flex flex-col gap-3 rounded-lg border p-4"
-      aria-labelledby="deadlines-heading"
-      data-testid="upcoming-deadlines"
-    >
-      <h2 id="deadlines-heading" className="font-medium">
-        Upcoming deadlines
-      </h2>
-      {body}
-    </section>
+    <Card aria-labelledby="deadlines-heading" data-testid="upcoming-deadlines" role="region">
+      <CardHeader>
+        <CardTitle id="deadlines-heading" className="flex items-center gap-2">
+          <CalendarClock className="size-4 text-accent-foreground" aria-hidden="true" />
+          Upcoming deadlines
+        </CardTitle>
+      </CardHeader>
+      <CardContent>{body}</CardContent>
+    </Card>
   );
 }
 
@@ -205,17 +224,18 @@ function FilterBar({ filters }: { filters: TrackerFilters }) {
   return (
     <form
       onSubmit={onSubmit}
-      className="flex flex-col gap-3 rounded-lg border p-4"
+      className="flex flex-col gap-4 rounded-xl border bg-card p-4 shadow-xs sm:p-5"
       aria-label="Filter Applications"
       data-testid="tracker-filters"
     >
-      <fieldset className="flex flex-wrap gap-x-4 gap-y-2">
-        <legend className="mb-1 text-sm font-medium">Status</legend>
+      <fieldset className="flex flex-wrap gap-2">
+        <legend className="mb-2 text-sm font-medium">Status</legend>
         {STATUSES.map((status) => (
-          <label key={status} className="flex items-center gap-1.5 text-sm">
-            <input
-              type="checkbox"
-              className="size-4"
+          <label
+            key={status}
+            className="flex cursor-pointer items-center gap-2 rounded-md border bg-background px-2.5 py-1.5 text-sm transition-colors hover:bg-muted has-checked:border-primary/40 has-checked:bg-accent has-checked:text-accent-foreground"
+          >
+            <Checkbox
               checked={draft.statuses.includes(status)}
               onChange={(e) => toggleStatus(status, e.target.checked)}
             />
@@ -223,70 +243,79 @@ function FilterBar({ filters }: { filters: TrackerFilters }) {
           </label>
         ))}
       </fieldset>
-      <div className="flex flex-col gap-1">
+      <div className="flex flex-col gap-1.5">
         <label htmlFor={`${ids}-company`} className="text-sm font-medium">
           Company
         </label>
-        <input
-          id={`${ids}-company`}
-          type="search"
-          value={draft.company}
-          onChange={(e) => setDraft((d) => ({ ...d, company: e.target.value }))}
-          onBlur={() => apply()}
-          autoComplete="off"
-          spellCheck={false}
-          className="h-9 rounded-lg border border-input bg-background px-3 text-sm"
-        />
+        <div className="relative">
+          <Search
+            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            id={`${ids}-company`}
+            type="search"
+            value={draft.company}
+            onChange={(e) => setDraft((d) => ({ ...d, company: e.target.value }))}
+            onBlur={() => apply()}
+            autoComplete="off"
+            spellCheck={false}
+            className="pl-9"
+          />
+        </div>
       </div>
       <div className="flex flex-wrap items-end gap-3">
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <label htmlFor={`${ids}-by`} className="text-sm font-medium">
             Dates are
           </label>
-          <select
+          <Select
             id={`${ids}-by`}
             value={draft.dateBy}
             onChange={(e) => apply({ dateBy: e.target.value as DateBy })}
-            className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+            className="w-auto"
           >
             <option value="saved">saved</option>
             <option value="applied">applied</option>
-          </select>
+          </Select>
         </div>
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <label htmlFor={`${ids}-from`} className="text-sm font-medium">
             From
           </label>
-          <input
+          <Input
             id={`${ids}-from`}
             type="date"
             min={MIN_APPLIED_ON}
             value={draft.dateFrom}
             onChange={(e) => setDraft((d) => ({ ...d, dateFrom: e.target.value }))}
             onBlur={() => apply()}
-            className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+            className="w-auto"
           />
         </div>
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-1.5">
           <label htmlFor={`${ids}-to`} className="text-sm font-medium">
             To
           </label>
-          <input
+          <Input
             id={`${ids}-to`}
             type="date"
             min={MIN_APPLIED_ON}
             value={draft.dateTo}
             onChange={(e) => setDraft((d) => ({ ...d, dateTo: e.target.value }))}
             onBlur={() => apply()}
-            className="h-9 rounded-lg border border-input bg-background px-2 text-sm"
+            className="w-auto"
           />
         </div>
-        <Button type="submit" variant="outline">
-          Apply
-        </Button>
-        <Button type="button" variant="outline" onClick={onClear} disabled={!dirty}>
-          Clear
-        </Button>
+        <div className="flex gap-2">
+          <Button type="submit" variant="secondary">
+            Apply
+          </Button>
+          <Button type="button" variant="ghost" onClick={onClear} disabled={!dirty}>
+            <X aria-hidden="true" />
+            Clear
+          </Button>
+        </div>
       </div>
       {error ? (
         <p role="alert" className="text-sm text-destructive">
@@ -322,12 +351,15 @@ function ApplicationRow({ item }: { item: TrackerItemOut }) {
   const deadline = formatDate(item.deadline);
   return (
     <article
-      className="flex items-start justify-between gap-3 rounded-lg border p-4"
+      className="flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs transition-[box-shadow,border-color] hover:border-primary/30 hover:shadow-sm sm:p-5"
       data-testid={`application-${item.id}`}
     >
-      <div className="flex min-w-0 flex-col gap-1">
-        <h3 className="font-medium break-words">
-          <Link className="hover:underline" href={trackerPath(item.id)}>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        <h3 className="font-semibold tracking-tight break-words">
+          <Link
+            className="underline-offset-4 hover:text-primary hover:underline"
+            href={trackerPath(item.id)}
+          >
             {item.title}
           </Link>
         </h3>
@@ -336,9 +368,22 @@ function ApplicationRow({ item }: { item: TrackerItemOut }) {
         ) : null}
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <StatusChip status={item.status} />
-          {deadline ? <span>Apply by {deadline}</span> : null}
-          {item.is_manual ? <span data-testid="added-by-you">{ADDED_BY_YOU}</span> : null}
-          {item.in_pool ? null : <span data-testid="not-in-pool">{NOT_IN_POOL_LABEL}</span>}
+          {deadline ? (
+            <span className="inline-flex items-center gap-1">
+              <CalendarClock className="size-3.5" aria-hidden="true" />
+              Apply by {deadline}
+            </span>
+          ) : null}
+          {item.is_manual ? (
+            <Badge variant="outline" data-testid="added-by-you">
+              {ADDED_BY_YOU}
+            </Badge>
+          ) : null}
+          {item.in_pool ? null : (
+            <Badge variant="warning" data-testid="not-in-pool">
+              {NOT_IN_POOL_LABEL}
+            </Badge>
+          )}
         </div>
       </div>
       {item.score !== null && item.listing_id ? (
@@ -402,39 +447,37 @@ function ApplicationList({ filters }: { filters: TrackerFilters }) {
   }
 
   if (load.kind === "loading") {
-    return (
-      <p role="status" className="text-muted-foreground">
-        Loading Applications…
-      </p>
-    );
+    return <SkeletonList label="Loading Applications…" />;
   }
   if (load.kind === "signed-out") return <SignedOut />;
   if (load.kind === "error") {
     return (
-      <div className="flex flex-col items-start gap-3">
+      <Alert variant="destructive">
         <p role="alert" className="text-destructive">
           Could not load your Applications ({load.message}).
         </p>
-        <Button type="button" variant="outline" disabled={busy} onClick={retry}>
-          {busy ? "Loading…" : "Try again"}
-        </Button>
-      </div>
+        <div>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={retry}>
+            {busy ? <Spinner /> : null}
+            {busy ? "Loading…" : "Try again"}
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
   const { items, total, next } = load;
   return (
     <div className="flex flex-col gap-3" data-testid="tracker-list">
-      <p role="status" className="text-sm font-medium" data-testid="tracker-count">
+      <p role="status" className="text-sm font-medium text-muted-foreground" data-testid="tracker-count">
         {applicationCount(total)}
       </p>
       {items.length === 0 ? (
-        <p
-          className="rounded-lg border border-dashed p-5 text-sm text-muted-foreground"
+        <EmptyState
+          icon={Inbox}
+          description={trackerEmptyMessage(filters)}
           data-testid="tracker-empty"
-        >
-          {trackerEmptyMessage(filters)}
-        </p>
+        />
       ) : (
         <ul className="flex flex-col gap-3">
           {items.map((item) => (
@@ -452,6 +495,7 @@ function ApplicationList({ filters }: { filters: TrackerFilters }) {
       {next ? (
         <div>
           <Button type="button" variant="outline" disabled={busy} onClick={() => loadMore(next)}>
+            {busy ? <Spinner /> : null}
             {busy ? "Loading…" : "Load more"}
           </Button>
         </div>
