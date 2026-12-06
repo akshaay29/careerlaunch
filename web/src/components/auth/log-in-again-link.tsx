@@ -18,7 +18,7 @@ import { getSupabaseBrowserClient } from "@/lib/supabase/client";
  */
 export function LogInAgainLink({
   next,
-  className = "underline",
+  className = "font-medium text-primary underline underline-offset-4",
   children = "Log in again",
 }: {
   /** Where to come back to after logging in; defaults to the current page. */
