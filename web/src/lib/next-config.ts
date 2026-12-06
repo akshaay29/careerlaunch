@@ -31,10 +31,36 @@ export const REQUIRED_PRODUCTION_ENV = [
 
 type Env = Readonly<Record<string, string | undefined>>;
 
+/** Public URLs a production build must point at a real https host (never localhost). */
+export const HTTPS_PRODUCTION_ENV = ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL"] as const;
+
 /** The required keys that are unset or blank, only when `VERCEL_ENV` is `production`. */
 export function missingProductionEnv(env: Env): string[] {
   if (env.VERCEL_ENV !== "production") return [];
   return REQUIRED_PRODUCTION_ENV.filter((key) => !env[key]?.trim());
+}
+
+function isLocalHost(host: string): boolean {
+  const h = host.replace(/^\[|\]$/g, "").toLowerCase();
+  return (
+    h === "localhost" || h.endsWith(".localhost") || h === "::1" || h === "0.0.0.0" ||
+    /^127\./.test(h)
+  );
+}
+
+/** The URL keys that are set but not https or point at localhost (production only). */
+export function insecureProductionEnv(env: Env): string[] {
+  if (env.VERCEL_ENV !== "production") return [];
+  return HTTPS_PRODUCTION_ENV.filter((key) => {
+    const value = env[key]?.trim();
+    if (!value) return false; // reported as missing
+    try {
+      const url = new URL(value);
+      return url.protocol !== "https:" || isLocalHost(url.hostname);
+    } catch {
+      return true;
+    }
+  });
 }
 
 /**
@@ -43,9 +69,16 @@ export function missingProductionEnv(env: Env): string[] {
  */
 export function assertProductionEnv(env: Env): void {
   const missing = missingProductionEnv(env);
-  if (missing.length > 0) {
+  const insecure = insecureProductionEnv(env);
+  const problems = [
+    ...(missing.length ? [`is missing ${missing.join(", ")}`] : []),
+    ...(insecure.length
+      ? [`needs https:// URLs that are not localhost for ${insecure.join(", ")}`]
+      : []),
+  ];
+  if (problems.length > 0) {
     throw new Error(
-      `Production build (VERCEL_ENV=production) is missing ${missing.join(", ")}. ` +
+      `Production build (VERCEL_ENV=production) ${problems.join(" and ")}. ` +
         "Set them in the Vercel project (Settings > Environment Variables > Production) " +
         "and deploy again.",
     );

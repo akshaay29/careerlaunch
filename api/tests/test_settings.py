@@ -157,15 +157,18 @@ def test_secret_values_are_stripped(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("url", ["http://project.supabase.example", "ftp://project.supabase.example"])
-def test_prod_requires_an_https_supabase_url(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    from pydantic import ValidationError
+def test_prod_https_supabase_url_is_a_startup_check(
+    url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Settings load a non-https (non-loopback) SUPABASE_URL in prod, so migrations keep
+    working and the api's startup check reports it together with every other problem."""
+    from app.core.config import prod_config_problems
 
     monkeypatch.setenv("ENVIRONMENT", "prod")
     monkeypatch.setenv("SUPABASE_URL", url)
-    with pytest.raises(ValidationError, match="SUPABASE_URL must be an https:// URL"):
-        Settings(_env_file=None)
-    monkeypatch.setenv("ENVIRONMENT", "local")
-    assert Settings(_env_file=None).supabase_url == url  # only prod requires https
+    s = Settings(_env_file=None)
+    assert s.supabase_url == url
+    assert any("SUPABASE_URL must be an https:// URL" in p for p in prod_config_problems(s))
 
 
 @pytest.mark.parametrize(

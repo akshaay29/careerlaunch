@@ -211,7 +211,9 @@ async def record_breakdown_opened(
     ops event per Student, Listing and UTC day, with the Student's ``owner_id``,
     ``{"opened": 1}`` and an opaque per-day key (:func:`breakdown_view_key`), and no Listing
     id, score or skill. A repeat the same day writes nothing. Returns whether an event was
-    recorded. Never commits."""
+    recorded. A naive ``now`` is a ValueError. Never commits."""
+    if now is not None and now.tzinfo is None:
+        raise ValueError("now must be timezone-aware")
     await listings_service.get_listing(session, owner_id, listing_id)
     day = (now or utcnow()).astimezone(UTC).date()
     return await record_event_once(

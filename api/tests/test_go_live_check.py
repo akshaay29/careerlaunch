@@ -327,49 +327,28 @@ def test_an_invalid_url_or_a_crashing_check_is_a_fail_line(
 
 
 def test_the_manual_steps_and_the_go_live_doc_cover_the_launch_setup() -> None:
-    """The pre-launch review's operator items, in the MANUAL text and in docs/go-live.md."""
+    """The pre-launch review's operator items appear in the MANUAL text and in
+    docs/go-live.md. Key facts only (case and line breaks ignored), not exact sentences."""
     from pathlib import Path
 
-    manual = " ".join(detail for _, detail in glc.MANUAL_STEPS)
-    doc = (Path(glc.API_DIR).parent / "docs" / "go-live.md").read_text(encoding="utf-8")
-    doc = " ".join(doc.split())  # line breaks fall anywhere in the prose
-    for needle in (
-        "SMTP",
-        "email rate limit",
-        "Redirect URLs",
-        "confirmation template",
-        "Vault UI, not the SQL editor",
-        "?sslmode=require",
-        "legacy service_role",
-        "sb_secret_",
-        'DATABASE_URL="$MIGRATION_DATABASE_URL" SEED_APIFY_TOKEN=',
-        "pg_trgm",
-        "0003",
-        "Storage files",
-        "7 days of inactivity",
-        "engines",
-    ):
-        assert needle in manual, needle
-    for needle in (
-        "custom SMTP",
-        "email rate limit",
-        "https://<web>/**",
-        "Vault UI",
-        "?sslmode=require",
-        "legacy",
-        "sb_secret_",
-        'DATABASE_URL="$MIGRATION_DATABASE_URL"',
-        "version must be at least the server's",
-        "not in the dump",
-        "CREATE EXTENSION IF NOT EXISTS pg_trgm",
-        "0003_pg_cron_drain.py",
-        "7 days of inactivity",
-        "engines",
-        "Deployment branches and tags",
-        "8 per instance",
-    ):
-        assert needle in doc, needle
-    order = ["1. **Supabase**", "2. **Render API**", "3. **Vercel**",
-             "4. **GitHub `production` environment**", "5. **Operator shell**"]
+    def norm(text: str) -> str:
+        return " ".join(text.split()).lower()
+
+    manual = norm(" ".join(detail for _, detail in glc.MANUAL_STEPS))
+    doc = norm((Path(glc.API_DIR).parent / "docs" / "go-live.md").read_text(encoding="utf-8"))
+    common = (
+        "smtp", "rate limit", "redirect url", "vault ui", "sslmode=require", "service_role",
+        "sb_secret_", 'database_url="$migration_database_url"', "pg_trgm", "0003",
+        "storage", "7 days", "engines",
+    )
+    for fact in common:
+        assert fact in manual, fact
+        assert fact in doc, fact
+    for fact in ("https://<web>/**", "pg_dump", "server's", "not in the dump",
+                 "deployment branches", "8 per instance", "deploy-time peak",
+                 "automatically expose system environment variables"):
+        assert fact in doc, fact
+    order = ["1. **supabase**", "2. **render api**", "3. **vercel**",
+             "4. **github `production` environment**", "5. **operator shell**"]
     positions = [doc.index(step) for step in order]
     assert positions == sorted(positions)

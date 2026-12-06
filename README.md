@@ -540,7 +540,10 @@ not the whole pool). `/listings?q=...` runs the same search in the web app.
   `matching.breakdown_opened` ops event per Student, Listing and UTC day, with the Student's
   `owner_id`, `{"opened": 1}` and an opaque de-duplication key (`entity_type`
   `breakdown_view`, `entity_id` a UUIDv5 of the Student, the Listing and the day): no Listing
-  id, score or skill. Repeats the same day answer 204 and write nothing. The web app sends it
+  id, score or skill. Repeats the same day answer 204 and write nothing. The key is
+  **pseudonymous, not anonymous**: anyone who can read `ops_events` (the owner only) and
+  knows a Student and a Listing id can recompute it for a day and so tell which Listing was
+  opened. The web app sends it
   only after the breakdown has loaded, so the events count successful opens only (an open
   whose breakdown fails to load is not counted).
 - **Metrics note (SM-4, share of Students who open breakdowns):** the numerator is a distinct

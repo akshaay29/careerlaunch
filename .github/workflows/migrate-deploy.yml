@@ -37,7 +37,7 @@ jobs:
       # Supavisor SESSION pooler URL (port 5432).
       MIGRATION_DATABASE_URL: ${{ secrets.MIGRATION_DATABASE_URL }}
       # Alembic's env.py and check_exposed_schema.py load Settings, which refuse ENVIRONMENT=prod
-      # without the real (https) project URL. API-only secrets (DRAIN_SECRET,
+      # without the real project URL. API-only secrets (DRAIN_SECRET,
       # CREDENTIALS_MASTER_KEYS, ...) are checked when the api starts, never here.
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
     steps:

@@ -121,6 +121,10 @@ def configure_logging(level: str = "INFO") -> None:
         lg = logging.getLogger(name)
         lg.handlers[:] = []
         lg.propagate = True
+    # httpx logs every outgoing request line (method and full URL) at INFO: keep its and
+    # httpcore's loggers at WARNING so outgoing URLs (and anything in them) never reach logs.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
     access = logging.getLogger("uvicorn.access")
     if not any(isinstance(f, AccessLogQueryFilter) for f in access.filters):
         access.addFilter(AccessLogQueryFilter())

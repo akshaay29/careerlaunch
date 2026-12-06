@@ -174,3 +174,16 @@ async def test_openapi_documents_the_event(client: AsyncClient) -> None:
     assert op["operationId"] == "recordBreakdownViewed"
     assert op["tags"] == ["matching"]
     assert {"204", "401", "404"} <= set(op["responses"])
+
+
+async def test_a_naive_now_is_refused(engine: AsyncEngine, db: MatchDb, student: Student) -> None:
+    owner, _ = student
+    await ingest(engine, [draft(1)])
+    listing_id = db.id_of("job-1")
+    sessions = async_sessionmaker(engine, expire_on_commit=False)
+    async with sessions() as session:
+        with pytest.raises(ValueError, match="timezone-aware"):
+            await matching_service.record_breakdown_opened(
+                session, owner, listing_id, now=datetime(2026, 12, 1, 12, 0)
+            )
+    assert _events(db, owner) == []
