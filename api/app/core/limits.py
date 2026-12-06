@@ -1,9 +1,12 @@
-"""Request body size limits for specific routes, enforced BEFORE the body is parsed.
+"""Request body size limits, enforced BEFORE the body is parsed and before auth.
 
-Starlette receives and spools a whole multipart body before a route runs, so a route-level
-size check alone would accept a multi-GB upload first. :class:`BodySizeLimitMiddleware`
-answers 413 problem+json when ``Content-Length`` is over the limit, and otherwise stops
-reading (413) as soon as the received bytes pass it (chunked bodies).
+Every request body is capped: :data:`MAX_REQUEST_BODY_BYTES` (64 KiB) by default, and a larger
+per-route limit where a route needs one (file uploads). Starlette receives and spools a whole
+multipart body before a route runs, and FastAPI reads a JSON body before it resolves the auth
+dependency, so a route-level check alone would accept (and buffer) any size first, even from
+a client without a token. :class:`BodySizeLimitMiddleware` answers 413 problem+json when
+``Content-Length`` is over the limit, without reading the body, and otherwise stops reading
+(413) as soon as the received bytes pass it (chunked bodies).
 """
 
 from starlette.exceptions import HTTPException
@@ -11,6 +14,13 @@ from starlette.requests import Request
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.errors import problem_response
+
+# The default cap on any request body (JSON bodies are small: the largest, a manual Listing,
+# is a few KiB). Routes that take files declare their own, larger limit.
+MAX_REQUEST_BODY_BYTES = 64 * 1024
+DEFAULT_TOO_LARGE_DETAIL = (
+    f"The request body is too large (at most {MAX_REQUEST_BODY_BYTES // 1024} KiB)."
+)
 
 # (method, path) -> (max body bytes, problem detail)
 BodyLimits = dict[tuple[str, str], tuple[int, str]]
@@ -26,9 +36,20 @@ class BodyTooLargeError(HTTPException):
 
 
 class BodySizeLimitMiddleware:
-    def __init__(self, app: ASGIApp, limits: BodyLimits) -> None:
+    """``limits`` are per-route exceptions; every other request gets ``default_max_bytes``."""
+
+    def __init__(
+        self,
+        app: ASGIApp,
+        limits: BodyLimits | None = None,
+        default_max_bytes: int = MAX_REQUEST_BODY_BYTES,
+        default_detail: str = DEFAULT_TOO_LARGE_DETAIL,
+    ) -> None:
         self.app = app
-        self.limits = {(m.upper(), p.rstrip("/") or "/"): v for (m, p), v in limits.items()}
+        self.limits = {
+            (m.upper(), p.rstrip("/") or "/"): v for (m, p), v in (limits or {}).items()
+        }
+        self.default = (default_max_bytes, default_detail)
 
     async def _reject(self, scope: Scope, receive: Receive, send: Send, detail: str) -> None:
         response = problem_response(
@@ -41,11 +62,9 @@ class BodySizeLimitMiddleware:
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
-        limit = self.limits.get((scope["method"], scope["path"].rstrip("/") or "/"))
-        if limit is None:
-            await self.app(scope, receive, send)
-            return
-        max_bytes, detail = limit
+        max_bytes, detail = self.limits.get(
+            (scope["method"], scope["path"].rstrip("/") or "/"), self.default
+        )
 
         for name, value in scope.get("headers", []):
             if name == b"content-length":

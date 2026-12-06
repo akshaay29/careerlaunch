@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -12,6 +11,7 @@ import {
   resetSkillProfile,
   suggestSkills,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -24,7 +24,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { problemDetail } from "@/lib/resumes";
 import {
   POLL_INTERVAL_MS,
@@ -207,9 +206,7 @@ export function SkillProfileEditor() {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

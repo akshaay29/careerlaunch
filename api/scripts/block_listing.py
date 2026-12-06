@@ -12,8 +12,10 @@ wins) and keeps matching drafts from ever being ingested again. Both actions wri
 ``admin_audit`` row (``listings.block`` / ``listings.unblock``, ``actor_id`` NULL = the CLI) in
 the same transaction. ``unblock`` of a takedown that does not exist changes nothing (exit 1).
 
-Runs only with ``ENVIRONMENT`` local or ci unless ``--yes-prod`` is given. Uses DATABASE_URL via
-Settings, like the API. Exit codes: 0 done, 1 unblock found nothing, 2 bad usage or refused.
+Needs ``--yes-prod`` whenever it could touch production: with ``ENVIRONMENT=prod``, or whenever
+the database is not on this machine (the DATABASE_URL host is not loopback), whatever
+``ENVIRONMENT`` says. Uses DATABASE_URL via Settings, like the API. Exit codes: 0 done, 1
+unblock found nothing, 2 bad usage or refused.
 """
 
 import argparse
@@ -23,7 +25,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
+from app.core.config import get_settings, is_loopback_database_url  # noqa: E402
 from app.core.db import dispose_engine, get_sessionmaker  # noqa: E402
 from app.modules.listings import service  # noqa: E402
 
@@ -72,7 +74,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--yes-prod",
         action="store_true",
-        help="allow running with ENVIRONMENT=prod (local and ci only otherwise)",
+        help=(
+            "allow running against production: needed with ENVIRONMENT=prod and whenever the "
+            "database host is not loopback"
+        ),
     )
     args = parser.parse_args(argv)
     for kind in ("listing", "url", "company"):
@@ -86,10 +91,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    environment = get_settings().environment
+    settings = get_settings()
+    environment = settings.environment
     if environment not in ALLOWED_ENVIRONMENTS and not args.yes_prod:
         print(
             f"block-listing: refusing to run with ENVIRONMENT={environment} without --yes-prod",
+            file=sys.stderr,
+        )
+        return 2
+    if not is_loopback_database_url(settings.database_url.get_secret_value()) and not args.yes_prod:
+        print(
+            "block-listing: refusing to run against a database that is not on this machine "
+            "(DATABASE_URL host is not loopback) without --yes-prod",
             file=sys.stderr,
         )
         return 2

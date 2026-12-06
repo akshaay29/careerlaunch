@@ -22,10 +22,19 @@ services:
       # Secrets / per-deployment values: set in the Render dashboard (never committed).
       - key: DATABASE_URL
         sync: false
+      # Connection budget on the Supabase Free session pooler (docs/go-live.md): DB_POOL_SIZE +
+      # DB_MAX_OVERFLOW (SQLAlchemy) + JOBS_POOL_MAX_SIZE (Procrastinate) + 1 (the drain's
+      # advisory lock) = 8 connections at most.
+      - key: DB_POOL_SIZE
+        value: "3"
+      - key: DB_MAX_OVERFLOW
+        value: "2"
+      - key: JOBS_POOL_MAX_SIZE
+        value: "2"
+      # CORS allows only this origin in prod: CORS_EXTRA_ORIGINS is deliberately not set (with
+      # ENVIRONMENT=prod, unset means no extra origins; never add localhost here).
       - key: WEB_ORIGIN
         sync: false
-      - key: CORS_EXTRA_ORIGINS
-        value: http://localhost:3000
       # Drain secret for /internal/* (AD-4); same value as Vault `drain_secret` and the
       # DRAIN_SECRET GitHub secret. DRAIN_SECRET_PREVIOUS only while rotating.
       - key: DRAIN_SECRET

@@ -123,6 +123,19 @@ export function counterAnnouncement(description: string, locale = "en-GB"): stri
 /** Where the draft waits while the Student logs in again (the browser session only). */
 export const DRAFT_STORAGE_KEY = "careerlaunch.add-external-job.draft";
 
+/**
+ * Forget a kept draft (on sign-out and account deletion, so the next person using this tab
+ * never sees it). Best effort: blocked storage is ignored. `storage` defaults to the tab's
+ * sessionStorage.
+ */
+export function clearStoredDraft(storage?: Pick<Storage, "removeItem">): void {
+  try {
+    (storage ?? window.sessionStorage).removeItem(DRAFT_STORAGE_KEY);
+  } catch {
+    // Storage unavailable (or no window): nothing was kept.
+  }
+}
+
 /** The form as stored, or null when the stored value is not a draft. */
 export function parseStoredDraft(raw: string | null): ManualJobForm | null {
   if (!raw) return null;

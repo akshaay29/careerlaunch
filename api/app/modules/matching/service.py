@@ -24,12 +24,13 @@ import time
 import uuid
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Literal
 
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.clock import utcnow
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import InvalidInputError, NotFoundError
@@ -40,7 +41,7 @@ from app.core.events import (
     SkillProfileChanged,
 )
 from app.core.jobs import DEFAULT_QUEUE, PRIORITY_QUEUE, enqueue, job_pending
-from app.core.ops import record_event
+from app.core.ops import record_event, record_event_once
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo
 from app.modules.matching.schemas import MatchSource, ScoreBreakdown
@@ -58,6 +59,10 @@ SUPERSEDED_EVENT = "matching.recompute_superseded"
 
 
 BREAKDOWN_OPENED_EVENT = "matching.breakdown_opened"
+# The breakdown event's de-duplication key: ``entity_type`` and the namespace of its opaque
+# ``entity_id`` (a UUIDv5 of the Student, the Listing and the UTC day; never the Listing id).
+BREAKDOWN_VIEW_ENTITY = "breakdown_view"
+_BREAKDOWN_VIEW_NAMESPACE = uuid.UUID("6f6d2a1e-4c1b-5d3e-9a7f-2b8c0d4e5f61")
 # The most distinct Listing ids one ``getMatchScores`` call may ask for, and the most raw
 # ``ids`` values (duplicates included) the router accepts before de-duplicating.
 MAX_BATCH_IDS = 50
@@ -188,15 +193,35 @@ async def stored_scores(
     return {listing_id: value for listing_id, (value, _) in stored.items()}
 
 
+def breakdown_view_key(owner_id: uuid.UUID, listing_id: uuid.UUID, day: date) -> uuid.UUID:
+    """The opaque de-duplication key of one Student opening one Listing's breakdown on one
+    UTC day (a UUIDv5; the Listing id itself is never stored in the event)."""
+    return uuid.uuid5(_BREAKDOWN_VIEW_NAMESPACE, f"{owner_id}:{listing_id}:{day.isoformat()}")
+
+
 async def record_breakdown_opened(
-    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
-) -> None:
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    listing_id: uuid.UUID,
+    *,
+    now: datetime | None = None,
+) -> bool:
     """Record that the Student opened "Why this score" for a Listing they can see
-    (``NotFoundError`` otherwise, recording nothing): one ``matching.breakdown_opened`` ops
-    event with the Student's ``owner_id`` and ``{"opened": 1}``, and no Listing, score or
-    skill. Never commits."""
+    (``NotFoundError`` otherwise, recording nothing): at most one ``matching.breakdown_opened``
+    ops event per Student, Listing and UTC day, with the Student's ``owner_id``,
+    ``{"opened": 1}`` and an opaque per-day key (:func:`breakdown_view_key`), and no Listing
+    id, score or skill. A repeat the same day writes nothing. Returns whether an event was
+    recorded. Never commits."""
     await listings_service.get_listing(session, owner_id, listing_id)
-    await record_event(session, BREAKDOWN_OPENED_EVENT, owner_id=owner_id, counts={"opened": 1})
+    day = (now or utcnow()).astimezone(UTC).date()
+    return await record_event_once(
+        session,
+        BREAKDOWN_OPENED_EVENT,
+        owner_id=owner_id,
+        entity_type=BREAKDOWN_VIEW_ENTITY,
+        entity_id=breakdown_view_key(owner_id, listing_id, day),
+        counts={"opened": 1},
+    )
 
 
 # --------------------------------------------------------------------------- stale (Story 3.2)

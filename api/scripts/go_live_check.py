@@ -21,8 +21,8 @@ reason, and the remaining checks still run):
 * the pool has at least ``--min-pool`` active pool Listings;
 * the ``pg_cron`` drain job exists and succeeded in the last 30 minutes (MANUAL when the
   ``cron`` schema does not exist, e.g. plain Postgres), and pg_net's ``net._http_response``
-  holds an HTTP 200 from that window (MANUAL when the table does not exist: the
-  health-drain workflow covers the HTTP result);
+  holds an HTTP 2xx (the drain answers 202) from that window (MANUAL when the table does not
+  exist: the health-drain workflow covers the HTTP result);
 * ``GET /api/v1/public/health`` returns 200;
 * the exposed-schema check (``scripts/check_exposed_schema.py``) passes, including the
   ``anon`` / ``authenticated`` read probe of every ``app`` relation;
@@ -163,7 +163,8 @@ def check_drain_cron(conn: psycopg.Connection) -> Result:
 
 def check_drain_http(conn: psycopg.Connection) -> Result:
     """pg_cron only records that the HTTP request was queued; pg_net's
-    ``net._http_response`` records whether the drain answered. A 200 in the window passes."""
+    ``net._http_response`` records whether the drain answered. Any 2xx in the window passes
+    (``POST /internal/jobs/drain`` answers 202 and drains after responding)."""
     name = "drain HTTP result"
     if not _relation_exists(conn, "net._http_response"):
         return Result(
@@ -172,19 +173,21 @@ def check_drain_http(conn: psycopg.Connection) -> Result:
             "no net._http_response here: the drain's HTTP result is covered by the "
             "health-drain workflow (see the 'drain health workflow' step)",
         )
-    (recent,) = conn.execute(
-        "SELECT max(created) FROM net._http_response "
-        "WHERE status_code = 200 AND created > now() - make_interval(mins => %s)",
+    row = conn.execute(
+        "SELECT created, status_code FROM net._http_response "
+        "WHERE status_code BETWEEN 200 AND 299 AND created > now() - make_interval(mins => %s) "
+        "ORDER BY created DESC LIMIT 1",
         (DRAIN_FRESH_MINUTES,),
-    ).fetchone()  # type: ignore[misc]
-    if recent is None:
+    ).fetchone()
+    if row is None:
         return Result(
             "FAIL",
             name,
-            f"no HTTP 200 in net._http_response in the last {DRAIN_FRESH_MINUTES} minutes "
+            f"no HTTP 2xx in net._http_response in the last {DRAIN_FRESH_MINUTES} minutes "
             "(see its status_code and error_msg, and the Render logs)",
         )
-    return Result("PASS", name, f"last HTTP 200 at {recent.isoformat()}")
+    created, status_code = row
+    return Result("PASS", name, f"last HTTP {status_code} at {created.isoformat()}")
 
 
 def check_exposed_schema(conn: psycopg.Connection) -> Result:
@@ -293,20 +296,36 @@ MANUAL_STEPS: tuple[tuple[str, str], ...] = (
     ),
     (
         "backup",
-        'take a backup: `pg_dump "$MIGRATION_DATABASE_URL" --schema=app --schema=auth '
+        "with a pg_dump whose major version is at least the server's (Postgres 17), take a "
+        'backup: `pg_dump "$MIGRATION_DATABASE_URL" --schema=app --schema=auth '
         "--format=custom --no-owner --file careerlaunch-$(date +%Y%m%d).dump` and keep the "
-        "file offline (restore notes in docs/go-live.md)",
+        "file offline. Storage files (Resumes, Documents) are not in the dump: download the "
+        "private bucket too, or accept losing them. A restore needs `CREATE EXTENSION pg_trgm` "
+        "first and migration 0003's pg_cron SQL re-run after (docs/go-live.md)",
     ),
     (
         "production secrets",
-        "Render env has CREDENTIALS_MASTER_KEYS and SUPABASE_SERVICE_ROLE_KEY; the GitHub "
-        "`production` environment has SUPABASE_SERVICE_ROLE_KEY (`gh secret list --env "
-        "production`); SEED_APIFY_TOKEN is set only in your shell for the seed run",
+        "work through the secrets checklist in docs/go-live.md, in order: Supabase (custom "
+        "SMTP and a raised email rate limit, Site URL and Redirect URLs `https://<web>/**`, the "
+        "confirmation template, Vault secrets created in the Vault UI, not the SQL editor), "
+        "Render (DATABASE_URL with ?sslmode=require, CREDENTIALS_MASTER_KEYS, DRAIN_SECRET, "
+        "SUPABASE_SERVICE_ROLE_KEY = the legacy service_role JWT, not an sb_secret_ key), "
+        "Vercel (NEXT_PUBLIC_* values, a Node version that satisfies web/package.json "
+        "engines), the GitHub `production` environment (MIGRATION_DATABASE_URL with "
+        "?sslmode=require, SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY; `gh secret list --env "
+        "production`; deployment branch and tag rules), then your shell (SEED_APIFY_TOKEN "
+        "only for the seed run)",
+    ),
+    (
+        "Supabase free plan",
+        "a Free project is paused after 7 days of inactivity: open the Supabase dashboard "
+        "at least weekly and restore the project if it shows as paused",
     ),
     (
         "seed run",
-        'from api/: `SEED_APIFY_TOKEN=... uv run python scripts/seed_pool.py --role "<role>" '
-        '--location "<location>"`, then re-run this check until the pool size passes',
+        'from api/: `DATABASE_URL="$MIGRATION_DATABASE_URL" SEED_APIFY_TOKEN=... uv run python '
+        'scripts/seed_pool.py --role "<role>" --location "<location>"`, then re-run this '
+        "check until the pool size passes",
     ),
 )
 

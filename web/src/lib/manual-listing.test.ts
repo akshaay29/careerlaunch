@@ -9,7 +9,9 @@ import {
   INVALID_LINK_MESSAGE,
   type ManualJobForm,
   TITLE_REQUIRED_MESSAGE,
+  DRAFT_STORAGE_KEY,
   addedJobPath,
+  clearStoredDraft,
   codePoints,
   counterAnnouncement,
   derivedTitle,
@@ -156,4 +158,19 @@ test("problemFieldErrors maps 422 errors to fields", () => {
   assert.deepEqual(problemFieldErrors({ errors: "x" }, "Could not add"), { form: "Could not add" });
   assert.equal(hasErrors({}), false);
   assert.equal(hasErrors({ title: "x" }), true);
+});
+
+test("sign-out and account deletion forget the kept draft (best effort)", () => {
+  const removed: string[] = [];
+  clearStoredDraft({ removeItem: (key: string) => void removed.push(key) });
+  assert.deepEqual(removed, [DRAFT_STORAGE_KEY]);
+  // Blocked storage, or no window at all (this test runs in Node): never throws.
+  assert.doesNotThrow(() =>
+    clearStoredDraft({
+      removeItem: () => {
+        throw new Error("SecurityError");
+      },
+    }),
+  );
+  assert.doesNotThrow(() => clearStoredDraft());
 });

@@ -10,9 +10,9 @@ import {
   listApplications,
   listUpcomingDeadlines,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { ADDED_BY_YOU, formatDate } from "@/lib/listings";
 import {
   type DateBy,
@@ -40,9 +40,7 @@ function SignedOut() {
   return (
     <p>
       Your session has ended.{" "}
-      <Link className="underline" href={LOGIN_PATH}>
-        Log in again
-      </Link>
+      <LogInAgainLink />
     </p>
   );
 }

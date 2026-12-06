@@ -1,27 +1,19 @@
 // Email confirmation link target (supabase/templates/confirmation.html):
 // /auth/confirm?token_hash=...&type=email verifies the token hash and sets the cookie session.
-import type { EmailOtpType } from "@supabase/supabase-js";
 import { type NextRequest, NextResponse } from "next/server";
 
-import { AUTH_ERROR_PATH, safeNextPath } from "@/lib/auth-paths";
+import { AUTH_ERROR_PATH, isConfirmOtpType, safeNextPath } from "@/lib/auth-paths";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
-
-const EMAIL_OTP_TYPES: readonly EmailOtpType[] = [
-  "email",
-  "signup",
-  "magiclink",
-  "recovery",
-  "invite",
-  "email_change",
-];
 
 export async function GET(request: NextRequest) {
   const { searchParams, origin } = request.nextUrl;
   const tokenHash = searchParams.get("token_hash");
-  const type = searchParams.get("type") as EmailOtpType | null;
+  const type = searchParams.get("type");
   const next = safeNextPath(searchParams.get("next"));
 
-  if (tokenHash && type && EMAIL_OTP_TYPES.includes(type)) {
+  // Only sign-up confirmation links: the app sends no magic-link, recovery, invite or
+  // email-change mails, so those token types are refused here.
+  if (tokenHash && isConfirmOtpType(type)) {
     const supabase = await getSupabaseServerClient();
     const { error } = await supabase.auth.verifyOtp({ type, token_hash: tokenHash });
     if (!error) {

@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
@@ -11,10 +10,10 @@ import {
   listListings,
   searchListings,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { matchScoreIds, mergeScores } from "@/lib/breakdown";
 import {
   LISTINGS_EMPTY_MESSAGE,
@@ -290,9 +289,7 @@ export function ListingBrowser({ query = "" }: { query?: string }) {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }
