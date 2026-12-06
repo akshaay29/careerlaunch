@@ -90,6 +90,7 @@ test("every run gets a plain-language outcome", () => {
     "Skipped: the platform's monthly limit is reached",
   );
   assert.equal(runOutcome(run("refused", "exhausted")), "Skipped: Apify credit used up");
+  assert.equal(runOutcome(run("failed", "oversized")), "Failed: Apify returned too much data");
   assert.equal(runOutcome(run("refused", "paused")), "Skipped: collection is paused");
   assert.equal(runOutcome(run("refused", "something_new")), "Skipped");
   assert.equal(runOutcome(run("failed", "key_invalid")), "Failed: Apify rejected your token");

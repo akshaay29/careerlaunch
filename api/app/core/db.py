@@ -48,9 +48,12 @@ def install_search_path_hook(engine: AsyncEngine, schema: str = APP_SCHEMA) -> N
 
 
 def make_engine(url: str | None = None, **kwargs: Any) -> AsyncEngine:
+    """An engine with ``search_path=app``. ``hide_parameters``: a failing statement's bound
+    values (Student data, ids) never appear in the exception text or logs."""
     engine = create_async_engine(
         url or get_settings().sqlalchemy_url,
         pool_pre_ping=True,
+        hide_parameters=True,
         **kwargs,
     )
     install_search_path_hook(engine)
@@ -58,9 +61,16 @@ def make_engine(url: str | None = None, **kwargs: Any) -> AsyncEngine:
 
 
 def get_engine() -> AsyncEngine:
+    """The process-wide engine. Its pool stays inside the connection budget: at most
+    ``DB_POOL_SIZE`` + ``DB_MAX_OVERFLOW`` connections (docs/go-live.md)."""
     global _engine, _sessionmaker
     if _engine is None:
-        _engine = make_engine()
+        settings = get_settings()
+        _engine = make_engine(
+            settings.sqlalchemy_url,
+            pool_size=settings.db_pool_size,
+            max_overflow=settings.db_max_overflow,
+        )
         _sessionmaker = async_sessionmaker(_engine, expire_on_commit=False)
     return _engine
 

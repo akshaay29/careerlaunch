@@ -63,6 +63,7 @@ from app.ports.provider_runner import (
     TERMINAL_FAILURES,
     ProviderKeyInvalid,
     ProviderRejected,
+    ProviderResponseTooLarge,
     ProviderRunner,
     ProviderUnavailable,
     get_provider_runner,
@@ -1081,6 +1082,10 @@ async def start_provider_run(
     except ProviderRejected as exc:
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
+    except ProviderResponseTooLarge:
+        # Apify accepted the start (a 2xx) but its answer was too large to read: the run may be
+        # live and billing, its id unknown. Fail it as start_unknown (counted at its cap).
+        return await _fail_run(run_id, owner_id, "start_unknown")
     except ProviderUnavailable:
         return await _fail_run(run_id, owner_id, "unavailable")
     except ValueError:
@@ -1132,6 +1137,10 @@ async def start_provider_run(
     return RunOutcome(run_id, "running")
 
 
+# ``error_kind`` of a run whose provider answer was over the size cap (never retried).
+OVERSIZED = "oversized"
+
+
 async def poll_provider_run(
     run_id: uuid.UUID, *, token: SecretStr | None = None, reschedule: bool = True
 ) -> RunOutcome:
@@ -1152,6 +1161,9 @@ async def poll_provider_run(
     * ``ProviderUnavailable`` propagates (the job retries); a rejected or invalid key, a
       missing or unreadable key, or no master key fails the run (keeping the last known cost).
       An invalid key or a rejection also pauses the Student (seed runs never pause).
+    * An answer over the size cap (``ProviderResponseTooLarge``, e.g. a huge dataset) fails
+      the run as ``oversized`` (keeping the known cost) instead of retrying: asking again
+      gets the same answer. Too large a run state also aborts the run (best effort).
     """
     async with get_sessionmaker()() as session:
         run = await repo.get_run(session, run_id)
@@ -1186,6 +1198,9 @@ async def poll_provider_run(
     except ProviderRejected as exc:
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
+    except ProviderResponseTooLarge:
+        await _abort(token, apify_run_id)
+        return await _fail_run(run_id, owner_id, OVERSIZED)
 
     if state.status in ("READY", "RUNNING"):
         now = utcnow()
@@ -1231,6 +1246,8 @@ async def poll_provider_run(
         return await _fail_run(
             run_id, owner_id, "rejected", cost_usd=state.usage_usd, pause=pause
         )
+    except ProviderResponseTooLarge:
+        return await _fail_run(run_id, owner_id, OVERSIZED, cost_usd=state.usage_usd)
     items = items[:max_items]
     item_count = len(items)
     drafts, bad_items = get_provider_source().drafts_from_items(actor, items)

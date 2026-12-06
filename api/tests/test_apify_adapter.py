@@ -20,6 +20,7 @@ from app.ports.provider_runner import (
     ProviderAccount,
     ProviderKeyInvalid,
     ProviderRejected,
+    ProviderResponseTooLarge,
     ProviderRunner,
     ProviderUnavailable,
     RunState,
@@ -166,6 +167,8 @@ def test_from_settings_uses_the_configured_base_and_platform() -> None:
     assert runner._base == "https://api.apify.example"
     assert runner._platform == "cl-x"
     assert Settings().apify_api_base == "https://api.apify.com"
+    assert runner._max_bytes == 10 * 1024 * 1024
+    assert from_settings(Settings(apify_max_response_bytes=123456))._max_bytes == 123456
 
 
 @pytest.fixture
@@ -358,7 +361,9 @@ async def test_fetch_items() -> None:
     assert got == [{"id": "1"}, {"id": "2"}]
     (req,) = requests
     assert req.url.path == "/v2/datasets/fakedataset0001/items"
-    assert dict(req.url.params) == {"format": "json", "clean": "true", "limit": "3"}
+    assert dict(req.url.params) == {
+        "format": "json", "clean": "true", "offset": "0", "limit": "3"
+    }
     assert req.headers["authorization"] == f"Bearer {TOKEN}"
     runner, _ = runner_with(lambda r: httpx.Response(200, json={"items": []}))
     with pytest.raises(ProviderUnavailable):
@@ -486,3 +491,142 @@ async def test_lazy_runner_forwards_billing_cycle_end() -> None:
     lazy = LazyProviderRunner(lambda: fake)
     assert await lazy.billing_cycle_end(SecretStr(TOKEN)) is None
     assert fake.cycle_calls == 1
+
+
+# --------------------------------------------------------------------------- response size cap
+
+MIB = 1024 * 1024
+
+
+def capped_runner(responder, max_bytes: int | None = None) -> ApifyProviderRunner:
+    kwargs = {} if max_bytes is None else {"max_response_bytes": max_bytes}
+    return ApifyProviderRunner(
+        BASE, "careerlaunch", transport=httpx.MockTransport(responder), **kwargs
+    )
+
+
+async def test_a_dataset_over_10_mib_is_refused_by_content_length(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    body = b"[" + b" " * (10 * MIB) + b"]"  # valid JSON, just over 10 MiB
+    runner = capped_runner(lambda r: httpx.Response(200, content=body))
+    with caplog.at_level(logging.DEBUG), pytest.raises(ProviderResponseTooLarge) as caught:
+        await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=100)
+    assert isinstance(caught.value, ProviderUnavailable)
+    assert TOKEN not in str(caught.value) and TOKEN not in caplog.text
+    (record,) = [r for r in caplog.records if r.getMessage() == "apify_response_too_large"]
+    assert record.exc_type == "ProviderResponseTooLarge"  # type: ignore[attr-defined]
+
+
+async def test_a_streamed_body_over_the_cap_is_never_read_whole() -> None:
+    """No Content-Length (chunked): reading stops right after the cap."""
+    pulled: list[int] = []
+
+    async def chunks():
+        for _ in range(64):  # 16 MiB in all
+            pulled.append(1)
+            yield b" " * (256 * 1024)
+
+    runner = capped_runner(lambda r: httpx.Response(200, content=chunks()))
+    with pytest.raises(ProviderResponseTooLarge):
+        await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=100)
+    assert len(pulled) <= 41  # 10 MiB + one chunk, never the whole 16 MiB
+
+
+async def test_every_json_call_is_capped() -> None:
+    big = json.dumps({"data": {"id": "u1", "pad": "x" * 2000}}).encode()
+    runner = capped_runner(lambda r: httpx.Response(200, content=big), max_bytes=1024)
+    with pytest.raises(ProviderResponseTooLarge):
+        await runner.validate_token(SecretStr(TOKEN))
+    with pytest.raises(ProviderResponseTooLarge):
+        await runner.get_run(SecretStr(TOKEN), "fakerun0001")
+    assert await runner.billing_cycle_end(SecretStr(TOKEN)) is None  # never raises
+    await runner.abort_run(SecretStr(TOKEN), "fakerun0001")  # best effort, never raises
+
+
+async def test_a_body_at_the_cap_is_read() -> None:
+    items = [{"id": str(i)} for i in range(3)]
+    body = json.dumps(items).encode()
+    runner = capped_runner(lambda r: httpx.Response(200, content=body), max_bytes=len(body))
+    assert await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=3) == items
+
+
+async def test_a_gzipped_body_is_capped_after_decoding() -> None:
+    import gzip
+
+    raw = b"[" + b" " * (2 * MIB) + b"]"
+    compressed = gzip.compress(raw)
+    assert len(compressed) < 64 * 1024
+    runner = capped_runner(
+        lambda r: httpx.Response(200, content=compressed, headers={"Content-Encoding": "gzip"}),
+        max_bytes=MIB,
+    )
+    with pytest.raises(ProviderResponseTooLarge):
+        await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=3)
+    small = gzip.compress(json.dumps([{"id": "1"}]).encode())
+    runner = capped_runner(
+        lambda r: httpx.Response(200, content=small, headers={"Content-Encoding": "gzip"}),
+        max_bytes=MIB,
+    )
+    assert await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=3) == [{"id": "1"}]
+
+
+def test_the_cap_must_be_positive() -> None:
+    with pytest.raises(ValueError):
+        ApifyProviderRunner(BASE, "careerlaunch", max_response_bytes=0)
+
+
+async def test_fetch_items_is_paged_so_each_response_stays_small() -> None:
+    """250 items of ~20 KiB each (~5 MiB in all) under a 3 MiB cap: each page of 100 stays
+    under it, so a normal large run never hits the cap."""
+    dataset = [{"id": str(i), "pad": "x" * 20_000} for i in range(250)]
+
+    def responder(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        limit = int(request.url.params["limit"])
+        return httpx.Response(200, json=dataset[offset : offset + limit])
+
+    runner, requests = runner_with(responder)
+    runner._max_bytes = 3 * MIB
+    items = await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=1000)
+    assert [i["id"] for i in items] == [str(i) for i in range(250)]
+    assert [(r.url.params["offset"], r.url.params["limit"]) for r in requests] == [
+        ("0", "100"), ("100", "100"), ("200", "100")  # a short page ends the dataset
+    ]
+    runner, requests = runner_with(responder)
+    assert len(await runner.fetch_items(SecretStr(TOKEN), "fakedataset0001", limit=150)) == 150
+    assert [(r.url.params["offset"], r.url.params["limit"]) for r in requests] == [
+        ("0", "100"), ("100", "50")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(401, ProviderKeyInvalid), (402, ProviderRejected), (403, ProviderRejected), (500, ProviderUnavailable)],
+)
+async def test_a_huge_error_body_is_classified_by_status(status: int, error: type) -> None:
+    """A non-2xx answer is never 'too large': only a prefix is read, the status decides."""
+    body = json.dumps({"error": {"type": "x", "message": "y" * (2 * MIB)}}).encode()
+    runner = capped_runner(lambda r: httpx.Response(status, content=body), max_bytes=64 * 1024)
+    with pytest.raises(error) as caught:
+        await runner.get_run(SecretStr(TOKEN), "fakerun0001")
+    assert not isinstance(caught.value, ProviderResponseTooLarge)
+
+
+async def test_a_huge_401_on_validation_is_still_an_invalid_key() -> None:
+    body = b"{" + b" " * (2 * MIB) + b"}"
+    runner = capped_runner(lambda r: httpx.Response(401, content=body), max_bytes=64 * 1024)
+    with pytest.raises(ProviderKeyInvalid):
+        await runner.validate_token(SecretStr(TOKEN))
+
+
+async def test_an_oversized_validation_answer_is_a_502_not_try_again() -> None:
+    from app.core.errors import ProviderBadResponseError
+    from app.modules.accounts.service import validate_provider_key
+
+    big = json.dumps({"data": {"id": "u1", "pad": "x" * 200_000}}).encode()
+    runner = capped_runner(lambda r: httpx.Response(200, content=big), max_bytes=64 * 1024)
+    with pytest.raises(ProviderBadResponseError) as caught:
+        await validate_provider_key(runner, SecretStr(TOKEN))
+    assert caught.value.status == 502
+    assert "Try again" not in caught.value.detail and "will not help" in caught.value.detail

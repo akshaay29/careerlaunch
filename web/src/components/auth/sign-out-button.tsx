@@ -1,14 +1,13 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { LOGIN_PATH } from "@/lib/auth-paths";
+import { clearStoredDraft } from "@/lib/manual-listing";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 export function SignOutButton() {
-  const router = useRouter();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -28,8 +27,10 @@ export function SignOutButton() {
       setPending(false);
       return;
     }
-    router.replace(LOGIN_PATH);
-    router.refresh();
+    // Nothing of this Student stays in the tab: no kept draft, and a full page load (not a
+    // client-side navigation) so no rendered page or client cache survives.
+    clearStoredDraft();
+    window.location.replace(LOGIN_PATH);
   }
 
   return (

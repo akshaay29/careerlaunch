@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -10,10 +9,10 @@ import {
   getListing,
   getListingMatch,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
@@ -124,9 +123,7 @@ export function ListingDetail({ id }: { id: string }) {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

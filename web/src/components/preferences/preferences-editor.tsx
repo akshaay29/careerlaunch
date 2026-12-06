@@ -1,11 +1,10 @@
 "use client";
 
-import Link from "next/link";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from "react";
 
 import { type DegreeOut, getPreferences, listDegrees, savePreferences } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import {
   ALERT_FREQUENCY_OPTIONS,
   BATCH_YEAR_MAX,
@@ -144,9 +143,7 @@ export function PreferencesEditor({
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

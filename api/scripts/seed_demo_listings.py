@@ -10,7 +10,9 @@ under the System collector (``collected_by`` NULL, contributes to the pool), as 
 checked locally and fake Listings never carry a real job board's name. Idempotent: the
 drafts have fixed ``source_job_id`` values (``demo-NNN``), so running it again refreshes the
 same rows instead of adding new ones. The companies are invented; "Apply" opens a LinkedIn
-job search for the title. Runs only with ENVIRONMENT=local or ci. Uses DATABASE_URL via
+job search for the title. Runs only with ENVIRONMENT=local or ci AND a database on this
+machine (a loopback host or a Unix socket): any other database host is refused (exit 2),
+whatever ENVIRONMENT says, so fake Listings never reach a hosted pool. Uses DATABASE_URL via
 Settings, like the API.
 """
 
@@ -23,7 +25,7 @@ from urllib.parse import quote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.config import get_settings  # noqa: E402
+from app.core.config import get_settings, is_loopback_database_url  # noqa: E402
 from app.core.db import dispose_engine, get_sessionmaker  # noqa: E402
 from app.modules.listings.service import (  # noqa: E402
     collect_and_ingest,
@@ -186,11 +188,19 @@ async def _main() -> int:
 
 
 def main() -> int:
-    environment = get_settings().environment
+    settings = get_settings()
+    environment = settings.environment
     if environment not in ALLOWED_ENVIRONMENTS:
         print(
             f"seed-demo-listings: refusing to seed fake Listings with ENVIRONMENT={environment}"
             " (local or ci only)",
+            file=sys.stderr,
+        )
+        return 2
+    if not is_loopback_database_url(settings.database_url.get_secret_value()):
+        print(
+            "seed-demo-listings: refusing to seed fake Listings into a database that is not on "
+            "this machine (DATABASE_URL host is not loopback)",
             file=sys.stderr,
         )
         return 2

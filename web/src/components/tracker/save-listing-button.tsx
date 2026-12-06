@@ -4,8 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { saveListing } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { SAVED_LABEL, SAVE_LABEL, SAVING_LABEL, trackerPath } from "@/lib/tracker";
 
 /**
@@ -79,9 +79,7 @@ export function SaveListingButton({
       {signedOut ? (
         <span role="alert" className="text-xs">
           Your session has ended.{" "}
-          <Link className="underline" href={LOGIN_PATH}>
-            Log in again
-          </Link>
+          <LogInAgainLink />
         </span>
       ) : null}
       {error ? (

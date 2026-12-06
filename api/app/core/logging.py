@@ -81,6 +81,36 @@ class JsonFormatter(logging.Formatter):
         return json.dumps(redact(payload), default=str)
 
 
+QUERY_REDACTED = "?…"
+
+
+def strip_query(path: str) -> str:
+    """``path`` with its query string replaced by ``?…`` (a search term, a cursor or a token
+    in a query string never reaches the logs)."""
+    base, sep, _ = path.partition("?")
+    return base + QUERY_REDACTED if sep else path
+
+
+class AccessLogQueryFilter(logging.Filter):
+    """On ``uvicorn.access``: replaces the query part of the logged request line with ``?…``.
+
+    uvicorn logs ``'%s - "%s %s HTTP/%s" %d'`` with ``(client, method, path_with_query,
+    http_version, status)``; the path argument is rewritten. Any other string argument that
+    looks like a path with a query is rewritten too, so a changed uvicorn format still never
+    logs a query string."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        args = record.args
+        if isinstance(args, tuple) and args:
+            record.args = tuple(
+                strip_query(a) if isinstance(a, str) and a.startswith("/") and "?" in a else a
+                for a in args
+            )
+        elif isinstance(record.msg, str) and "?" in record.msg and not args:
+            record.msg = re.sub(r"(\s/[^\s?\"]*)\?[^\s\"]*", r"\1" + QUERY_REDACTED, record.msg)
+        return True
+
+
 def configure_logging(level: str = "INFO") -> None:
     handler = logging.StreamHandler(sys.stdout)
     handler.setFormatter(JsonFormatter())
@@ -91,6 +121,13 @@ def configure_logging(level: str = "INFO") -> None:
         lg = logging.getLogger(name)
         lg.handlers[:] = []
         lg.propagate = True
+    # httpx logs every outgoing request line (method and full URL) at INFO: keep its and
+    # httpcore's loggers at WARNING so outgoing URLs (and anything in them) never reach logs.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
+    access = logging.getLogger("uvicorn.access")
+    if not any(isinstance(f, AccessLogQueryFilter) for f in access.filters):
+        access.addFilter(AccessLogQueryFilter())
 
 
 class RequestIdMiddleware:

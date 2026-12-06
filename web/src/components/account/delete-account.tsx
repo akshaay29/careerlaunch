@@ -1,13 +1,13 @@
 "use client";
 
-import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useId, useState } from "react";
 
 import { deleteMe, getMe } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
 import { confirmationMatches, confirmEmailError } from "@/lib/account-deletion";
-import { ACCOUNT_DELETED_PATH, LOGIN_PATH } from "@/lib/auth-paths";
+import { ACCOUNT_DELETED_PATH } from "@/lib/auth-paths";
+import { clearStoredDraft } from "@/lib/manual-listing";
 import { problemDetail } from "@/lib/resumes";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -26,7 +26,6 @@ const FAILURE = "Could not delete your account. Try again.";
  * on the public /account-deleted page.
  */
 export function DeleteAccount() {
-  const router = useRouter();
   const inputId = useId();
   const errorId = `${inputId}-error`;
   const titleId = `${inputId}-title`;
@@ -60,9 +59,7 @@ export function DeleteAccount() {
     return (
       <p className="text-sm">
         You are signed out.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in
-        </Link>
+        <LogInAgainLink>Log in</LogInAgainLink>
       </p>
     );
   }
@@ -91,8 +88,9 @@ export function DeleteAccount() {
         } catch {
           // The API refuses these tokens now anyway; go on to the goodbye page.
         }
-        router.replace(ACCOUNT_DELETED_PATH);
-        router.refresh();
+        // No kept draft, and a full page load so no rendered page or client cache survives.
+        clearStoredDraft();
+        window.location.replace(ACCOUNT_DELETED_PATH);
         return;
       }
       if (response?.status === 422) {

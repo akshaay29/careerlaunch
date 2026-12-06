@@ -7,10 +7,14 @@ default:
 * ``/api/v1/admin/*``   -- valid token + DB role ``admin`` (``include_admin_router``)
 * ``/api/v1/public/*``  -- no token (``include_public_router``)
 * ``/internal/*``       -- drain secret, not in the OpenAPI schema (``include_internal_router``)
+
+With ``ENVIRONMENT=prod`` the app refuses to start when its configuration cannot work
+(:func:`app.core.config.check_prod_config`, run by the lifespan) and serves no interactive docs
+or OpenAPI schema (``app.openapi()`` still builds it for ``scripts/export_openapi.py``).
 """
 
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Literal
 
 from fastapi import APIRouter, Depends, FastAPI
@@ -19,7 +23,7 @@ from pydantic import BaseModel
 
 from app.adapters import apify, supabase_auth, supabase_storage
 from app.core.auth import JwksCache, current_actor, install_auth, require_admin
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, check_prod_config, get_settings
 from app.core.db import dispose_engine
 from app.core.errors import install_error_handlers
 from app.core.limits import BodySizeLimitMiddleware
@@ -98,10 +102,19 @@ def include_internal_router(app: FastAPI, router: APIRouter) -> None:
     app.include_router(router, prefix=INTERNAL, include_in_schema=False)
 
 
-@asynccontextmanager
-async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    yield
-    await dispose_engine()
+def _lifespan_for(settings: Settings) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The app's lifespan. Startup fails fast (uvicorn exits) when ``ENVIRONMENT=prod`` and
+    the configuration cannot work, with one message listing every problem and no value. It
+    runs here, not in Settings, so migrations and scripts that load Settings with
+    ``ENVIRONMENT=prod`` but without the api's runtime secrets are unaffected."""
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        check_prod_config(settings)
+        yield
+        await dispose_engine()
+
+    return lifespan
 
 
 def install_files(app: FastAPI, store: FileStore | None = None) -> FileStore:
@@ -176,14 +189,21 @@ def create_app(
     settings = settings or get_settings()
     configure_logging(settings.log_level)
 
+    prod = settings.environment == "prod"
     app = FastAPI(
         title="CareerLaunch API",
         version="0.1.0",
-        lifespan=_lifespan,
+        lifespan=_lifespan_for(settings),
+        # Prod serves no interactive docs and no schema URL; web's client is generated from
+        # the exported schema (scripts/export_openapi.py calls app.openapi(), which still works).
+        docs_url=None if prod else "/docs",
+        redoc_url=None if prod else "/redoc",
+        openapi_url=None if prod else "/openapi.json",
     )
 
     install_error_handlers(app)  # first => its middleware is innermost
-    # Inside CORS (added below), so a browser can read the 413 detail.
+    # Inside CORS (added below), so a browser can read the 413 detail. Every body is capped
+    # (MAX_REQUEST_BODY_BYTES) before parsing and auth; the uploads below get more room.
     app.add_middleware(
         BodySizeLimitMiddleware,
         limits={

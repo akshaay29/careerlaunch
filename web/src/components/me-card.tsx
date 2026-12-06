@@ -1,10 +1,9 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { getMe, type Me } from "@/api";
-import { LOGIN_PATH } from "@/lib/auth-paths";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 
 type State =
   | { kind: "loading" }
@@ -40,9 +39,7 @@ export function MeCard() {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }

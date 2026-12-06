@@ -16,6 +16,7 @@ import {
   transitionApplication,
   updateApplication,
 } from "@/api";
+import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,7 +29,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { LOGIN_PATH } from "@/lib/auth-paths";
 import { ADDED_BY_YOU, formatDate, listingPath, safeExternalUrl } from "@/lib/listings";
 import { ALREADY_ADDED_NOTICE } from "@/lib/manual-listing";
 import {
@@ -306,9 +306,7 @@ export function ApplicationView({ id }: { id: string }) {
     return (
       <p>
         Your session has ended.{" "}
-        <Link className="underline" href={LOGIN_PATH}>
-          Log in again
-        </Link>
+        <LogInAgainLink />
       </p>
     );
   }
