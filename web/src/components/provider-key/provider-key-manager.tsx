@@ -251,7 +251,7 @@ export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {
             {meta.needs_reentry ? null : (
               <Badge variant="success">
                 <CircleCheck aria-hidden="true" />
-                Active
+                Saved
               </Badge>
             )}
           </div>

@@ -223,7 +223,16 @@ export function ResumeManager() {
           Could not load your Resumes ({load.message}).
         </AlertDescription>
         <div>
-          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setMessage(null);
+              setLoad({ kind: "loading" });
+              fetchPage().then(setLoad);
+            }}
+          >
             <RotateCw aria-hidden="true" />
             Try again
           </Button>

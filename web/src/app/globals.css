@@ -145,6 +145,8 @@
   html {
     @apply font-sans;
     -webkit-text-size-adjust: 100%;
+    /* The sticky header never covers focused or anchored content. */
+    scroll-padding-top: 4.5rem;
   }
   ::selection {
     @apply bg-primary/20;

@@ -167,7 +167,7 @@ function AccountMenus({ pathname }: { pathname: string | null }) {
       <div className="hidden md:block">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="max-w-56" aria-label="Account menu">
+            <Button variant="ghost" size="sm" className="max-w-56" aria-label={email ? `Account menu, ${email}` : "Account menu"}>
               <CircleUser aria-hidden="true" />
               <span className="truncate">{email ?? "Account"}</span>
             </Button>
