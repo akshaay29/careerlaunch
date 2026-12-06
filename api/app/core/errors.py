@@ -189,6 +189,22 @@ class ProviderUnavailableError(DomainError):
         super().__init__(detail or "Apify could not be reached. Try again in a few minutes.")
 
 
+class ProviderBadResponseError(DomainError):
+    """The external provider answered, but with something unusable (e.g. far too large):
+    retrying will not help."""
+
+    status = 502
+    slug = "provider-bad-response"
+    title = "Provider bad response"
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(
+            detail
+            or "Apify sent an answer too large to read, so the token could not be checked. "
+            "Check the token's Apify account; trying again will not help."
+        )
+
+
 _STATUS_SLUGS: dict[int, str] = {
     400: "bad-request",
     401: "unauthorized",

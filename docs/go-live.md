@@ -46,14 +46,19 @@ Each value is set in exactly the places listed. Never put a real value in a file
      `SUPABASE_JWT_SECRET` only while the project still signs with the legacy HS256 secret.
      `PLATFORM_MONTHLY_CAP_USD` is optional.
    - With `ENVIRONMENT=prod` the api refuses to start, with one message listing every problem
-     (never a value), when `DATABASE_URL` points at a loopback host or uses port 6543,
-     `WEB_ORIGIN` or `SUPABASE_URL` is not `https://`, or `DRAIN_SECRET`,
+     (never a value), when `DATABASE_URL` points at a loopback host, uses port 6543 or lacks
+     `sslmode=require` (or `verify-ca` / `verify-full`), `WEB_ORIGIN` is not a bare `https://`
+     origin, `SUPABASE_URL` is not `https://`, `CORS_EXTRA_ORIGINS` is set, or `DRAIN_SECRET`,
      `SUPABASE_SERVICE_ROLE_KEY` or `CREDENTIALS_MASTER_KEYS` is missing. The deploy then
      fails instead of serving a broken api. Its CORS allows only `WEB_ORIGIN`.
 3. **Vercel** (project, Settings, Environment Variables, Production)
    - `NEXT_PUBLIC_API_URL=https://<api>`, `NEXT_PUBLIC_SUPABASE_URL=https://<ref>.supabase.co`,
      `NEXT_PUBLIC_SUPABASE_ANON_KEY` (the anon key). A production build fails with a clear
-     error when one of them is missing.
+     error when one of them is missing, or when the API or Supabase URL is not https or points
+     at localhost.
+   - Settings, Environment Variables: keep **"Automatically expose System Environment
+     Variables"** on. The build guard reads `VERCEL_ENV` to know it is a production build;
+     with it off the guard never runs.
    - Settings, Build and Deployment, Node.js Version: it must satisfy `engines` in
      `web/package.json` (currently `>=26 <27`). If Vercel does not offer such a version yet,
      the build cannot run there: wait for it, or change `engines` (and `.nvmrc`) to a
@@ -78,8 +83,6 @@ Each value is set in exactly the places listed. Never put a real value in a file
   inactivity; a paused project stops sign-in and the drain. Check the dashboard at least
   weekly (before launch too, while there is little traffic), and restore the project there if
   it shows as paused.
-- **Render free instance hours.** The 5-minute drain keeps the one free service awake (about
-  744 of the 750 monthly hours), so there must be no second free service.
 - **Database connection budget.** Each api instance opens at most `DB_POOL_SIZE` (3) +
   `DB_MAX_OVERFLOW` (2) SQLAlchemy connections, `JOBS_POOL_MAX_SIZE` (2) Procrastinate
   connections and 1 connection that holds the drain's advisory lock while a drain runs:
@@ -87,6 +90,9 @@ Each value is set in exactly the places listed. Never put a real value in a file
   connection for a moment and closes it). Keep that, plus the release workflow (1 at a time),
   the operator scripts and any SQL editor sessions, under the session pooler's pool size
   (Database, Settings, Connection pooling). Lower these values before adding an instance.
+  **Deploy-time peak:** during a release the migrate job (1), the old instance (8) and the new
+  instance (8) can all be connected at once, about **17** plus any operator sessions: the pool
+  size must cover that peak, not just one instance.
 
 ## 1. Run the automatic check
 

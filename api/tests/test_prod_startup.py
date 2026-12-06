@@ -77,11 +77,16 @@ def test_a_good_prod_config_has_no_problems() -> None:
 @pytest.mark.parametrize(
     ("overrides", "problem"),
     [
-        ({"database_url": f"postgresql://postgres:{DB_PASSWORD}@127.0.0.1:5432/postgres"}, "loopback"),
-        ({"database_url": f"postgresql://postgres:{DB_PASSWORD}@localhost:5432/postgres"}, "loopback"),
-        ({"database_url": None}, "loopback"),  # unset: the local CLI default
+        ({"database_url": f"postgresql://postgres:{DB_PASSWORD}@127.0.0.1:5432/postgres?sslmode=require"}, "loopback"),
+        ({"database_url": f"postgresql://postgres:{DB_PASSWORD}@localhost:5432/postgres?sslmode=require"}, "loopback"),
         ({"database_url": POOLER_URL.replace(":5432/", ":6543/")}, "port 6543"),
-        ({"web_origin": "http://careerlaunch.example"}, "WEB_ORIGIN must be an https:// URL"),
+        ({"database_url": POOLER_URL.replace("?sslmode=require", "")}, "sslmode=require"),
+        ({"database_url": POOLER_URL.replace("sslmode=require", "sslmode=prefer")}, "sslmode=require"),
+        ({"web_origin": "http://careerlaunch.example"}, "WEB_ORIGIN must be an https:// origin"),
+        ({"web_origin": "https://"}, "WEB_ORIGIN must be an https:// origin"),
+        ({"web_origin": "https://careerlaunch.example/app"}, "WEB_ORIGIN must be an https:// origin"),
+        ({"supabase_url": "http://project.supabase.example"}, "SUPABASE_URL must be an https:// URL"),
+        ({"cors_extra_origins": "https://preview.example"}, "CORS_EXTRA_ORIGINS must be unset"),
         ({"drain_secret": None}, "DRAIN_SECRET is not set"),
         ({"drain_secret": "   "}, "DRAIN_SECRET is not set"),
         ({"supabase_service_role_key": None}, "SUPABASE_SERVICE_ROLE_KEY is not set"),
@@ -93,16 +98,26 @@ def test_each_rule(overrides: dict[str, object], problem: str, monkeypatch: pyte
         monkeypatch.delenv(key, raising=False)
     problems = prod_config_problems(prod_settings(**overrides))
     assert len(problems) == 1 and problem in problems[0], problems
+    assert prod_config_problems(prod_settings(web_origin="https://careerlaunch.example/")) == []
     with pytest.raises(ProdConfigError, match=re.escape(problem)):
         check_prod_config(prod_settings(**overrides))
 
 
-def test_supabase_url_must_be_https() -> None:
-    # Settings already refuse it with ENVIRONMENT=prod; the startup check does too.
-    settings = prod_settings().model_copy(update={"supabase_url": "http://project.supabase.example"})
-    assert prod_config_problems(settings) == [
-        "SUPABASE_URL must be an https:// URL (the Supabase project URL)"
-    ]
+def test_unset_database_url_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    problems = prod_config_problems(prod_settings(database_url=None))  # the local CLI default
+    assert any("loopback" in p for p in problems) and any("sslmode" in p for p in problems)
+
+
+def test_an_http_supabase_url_loads_and_is_reported_with_the_rest() -> None:
+    """Settings accept it, so the startup check can report it together with every other
+    problem instead of a lone validation error."""
+    settings = prod_settings(supabase_url="http://project.supabase.example", drain_secret=None)
+    assert settings.supabase_url == "http://project.supabase.example"
+    with pytest.raises(ProdConfigError) as caught:
+        check_prod_config(settings)
+    assert "SUPABASE_URL must be an https:// URL" in str(caught.value)
+    assert "DRAIN_SECRET is not set" in str(caught.value)
 
 
 def test_bad_prod_config_lists_every_problem_once_and_no_value() -> None:
@@ -117,9 +132,10 @@ def test_bad_prod_config_lists_every_problem_once_and_no_value() -> None:
     message = str(caught.value)
     assert message.startswith("Refusing to start with ENVIRONMENT=prod")
     assert "DATABASE_URL points at a loopback host" in message
-    assert "WEB_ORIGIN must be an https:// URL" in message
+    assert "sslmode=require" in message
+    assert "WEB_ORIGIN must be an https:// origin" in message
     assert "DRAIN_SECRET is not set" in message
-    assert message.count("\n  - ") == 3
+    assert message.count("\n  - ") == 4
     _no_secrets(message)
     _no_secrets("".join(traceback.format_exception(caught.value)))
 
@@ -157,10 +173,38 @@ def test_migrations_and_scripts_load_prod_settings_without_api_secrets(
         ("postgresql://u:p@db.example.com/db", False),
         ("postgresql://u:p@127.0.0.1:5432,db.example.com:5432/db", False),
         ("postgresql://u@localhost/db?host=db.example.com", False),
+        ("postgresql://u@localhost/db?hostaddr=10.0.0.5", False),
+        ("postgresql://u@localhost/db?hostaddr=127.0.0.1", True),
+        ("postgresql://u@localhost/db?service=prod", False),
+        ("postgresql://u:p@[::1/db", False),  # does not parse: fail closed
+        ("postgresql://u:p@localhost:notaport/db", False),
     ],
 )
 def test_loopback_database_hosts(url: str, loopback: bool) -> None:
-    assert is_loopback_database_url(url) is loopback
+    assert is_loopback_database_url(url, environ={}) is loopback
+
+
+@pytest.mark.parametrize(
+    ("environ", "loopback"),
+    [
+        ({}, True),
+        ({"PGHOST": "localhost"}, True),
+        ({"PGHOST": "db.example.com"}, False),
+        ({"PGHOST": "localhost,db.example.com"}, False),
+        ({"PGHOSTADDR": "10.0.0.5"}, False),
+        ({"PGHOSTADDR": "127.0.0.1"}, True),
+        ({"PGSERVICE": "prod"}, False),
+    ],
+)
+def test_an_empty_host_follows_the_libpq_environment(
+    environ: dict[str, str], loopback: bool
+) -> None:
+    assert is_loopback_database_url("postgresql:///db", environ=environ) is loopback
+
+
+def test_the_default_environ_is_the_process_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("PGSERVICE", "prod")
+    assert is_loopback_database_url("postgresql:///db") is False
 
 
 def test_database_ports_from_the_authority_or_the_query() -> None:
@@ -224,7 +268,7 @@ def test_uvicorn_exits_with_one_message_on_a_bad_prod_config() -> None:
         ENVIRONMENT="prod",
         DATABASE_URL=f"postgresql://postgres:{DB_PASSWORD}@127.0.0.1:5432/postgres",
         WEB_ORIGIN="http://careerlaunch.example",
-        SUPABASE_URL="https://project.supabase.example",
+        SUPABASE_URL="http://project.supabase.example",
         SUPABASE_SERVICE_ROLE_KEY=SERVICE_ROLE,
         CREDENTIALS_MASTER_KEYS=MASTER_KEYS,
     )
@@ -236,7 +280,8 @@ def test_uvicorn_exits_with_one_message_on_a_bad_prod_config() -> None:
     output = done.stdout + done.stderr
     assert done.returncode == 3, output
     assert "Refusing to start with ENVIRONMENT=prod" in output
-    for problem in ("DATABASE_URL points at a loopback host", "WEB_ORIGIN must be an https://",
+    for problem in ("DATABASE_URL points at a loopback host", "sslmode=require",
+                    "WEB_ORIGIN must be an https://", "SUPABASE_URL must be an https://",
                     "DRAIN_SECRET is not set"):
         assert problem in output, problem
     _no_secrets(output)
@@ -299,6 +344,29 @@ def test_access_log_filter_is_installed_once_on_uvicorn_access() -> None:
     finally:
         logging.getLogger().removeHandler(handler)
     assert seen and "secret" not in seen[-1] and "/api/v1/listings/search?…" in seen[-1]
+
+
+def test_access_log_filter_rewrites_a_preformatted_message() -> None:
+    """The fallback branch: a record with no args keeps no query string either."""
+    record = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access", logging.INFO, __file__, 1,
+        '203.0.113.5:4000 - "GET /api/v1/listings/search?q=secret+term HTTP/1.1" 200', None, None,
+    )
+    AccessLogQueryFilter().filter(record)
+    assert record.getMessage() == (
+        '203.0.113.5:4000 - "GET /api/v1/listings/search?… HTTP/1.1" 200'
+    )
+
+
+def test_outgoing_request_urls_are_never_logged() -> None:
+    configure_logging("DEBUG")
+    try:
+        for name in ("httpx", "httpcore"):
+            logger = logging.getLogger(name)
+            assert logger.getEffectiveLevel() == logging.WARNING, name
+            assert not logger.isEnabledFor(logging.INFO)
+    finally:
+        configure_logging("INFO")
 
 
 def test_prod_cors_allows_only_the_web_origin(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -406,7 +474,10 @@ def test_release_migrate_job_env_loads_settings(monkeypatch: pytest.MonkeyPatch)
 
 
 def test_every_checkout_drops_its_credentials() -> None:
-    for workflow in sorted((REPO_DIR / ".github" / "workflows").glob("*.yml")):
+    workflows = REPO_DIR / ".github" / "workflows"
+    files = sorted([*workflows.glob("*.yml"), *workflows.glob("*.yaml")])
+    assert files
+    for workflow in files:
         lines = workflow.read_text(encoding="utf-8").splitlines()
         for i, line in enumerate(lines):
             if "uses: actions/checkout@" in line:

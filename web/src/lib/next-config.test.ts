@@ -5,6 +5,7 @@ import { test } from "node:test";
 import config, { nextConfig } from "../../next.config.ts";
 import {
   assertProductionEnv,
+  insecureProductionEnv,
   missingProductionEnv,
   PRODUCTION_BUILD_PHASE,
   SECURITY_HEADERS,
@@ -80,4 +81,24 @@ test("local builds, CI and preview builds are not checked", () => {
   assert.deepEqual(missingProductionEnv({}), []);
   assert.deepEqual(missingProductionEnv({ VERCEL_ENV: "preview" }), []);
   assert.deepEqual(missingProductionEnv({ NEXT_PUBLIC_API_URL: "http://localhost:8000" }), []);
+});
+
+test("a Vercel production build needs https API and Supabase URLs that are not localhost", () => {
+  assert.deepEqual(insecureProductionEnv(FULL_ENV), []);
+  for (const bad of [
+    "http://api.example.test",
+    "https://localhost:8000",
+    "https://127.0.0.1",
+    "https://[::1]:8000",
+    "not a url",
+  ]) {
+    const env = { ...FULL_ENV, NEXT_PUBLIC_API_URL: bad, NEXT_PUBLIC_SUPABASE_URL: bad };
+    assert.deepEqual(insecureProductionEnv(env), ["NEXT_PUBLIC_API_URL", "NEXT_PUBLIC_SUPABASE_URL"], bad);
+    assert.throws(() => assertProductionEnv(env), /https:\/\/ URLs that are not localhost/);
+  }
+  // Outside a Vercel production build, local URLs are fine (local builds and CI).
+  assert.deepEqual(
+    insecureProductionEnv({ NEXT_PUBLIC_API_URL: "http://localhost:8000" }),
+    [],
+  );
 });

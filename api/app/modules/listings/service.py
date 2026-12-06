@@ -1082,6 +1082,10 @@ async def start_provider_run(
     except ProviderRejected as exc:
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
+    except ProviderResponseTooLarge:
+        # Apify accepted the start (a 2xx) but its answer was too large to read: the run may be
+        # live and billing, its id unknown. Fail it as start_unknown (counted at its cap).
+        return await _fail_run(run_id, owner_id, "start_unknown")
     except ProviderUnavailable:
         return await _fail_run(run_id, owner_id, "unavailable")
     except ValueError:

@@ -2,6 +2,7 @@
 
 import base64
 import ipaddress
+import os
 import re
 from decimal import Decimal
 from functools import lru_cache
@@ -246,9 +247,7 @@ class Settings(BaseSettings):
         # The default is the local CLI URL; in prod it would silently reject every real token.
         if self.environment == "prod" and _is_loopback(self.supabase_url):
             raise ValueError("SUPABASE_URL must be set to the project URL when ENVIRONMENT=prod")
-        # Tokens and the service-role key go to it: never in cleartext in prod.
-        if self.environment == "prod" and urlsplit(self.supabase_url).scheme != "https":
-            raise ValueError("SUPABASE_URL must be an https:// URL when ENVIRONMENT=prod")
+        # https is checked at api startup (prod_config_problems), with every other problem.
         return self
 
     @property
@@ -343,16 +342,29 @@ def _is_loopback_host(host: str) -> bool:
         return False
 
 
-def database_endpoints(url: str) -> list[tuple[str, int | None]]:
+# Stands for a host that cannot be known from the URL (a parse error, a pg_service.conf entry):
+# never local, so the guards fail closed.
+NOT_LOCAL_HOST = "<not local>"
+
+
+def database_endpoints(
+    url: str, environ: "os._Environ[str] | dict[str, str] | None" = None
+) -> list[tuple[str, int | None]]:
     """The ``(host, port)`` pairs a libpq-style database URL connects to, in order: a
-    ``host1:5432,host2:5433`` list, bracketed IPv6 hosts, and the ``host`` / ``port`` query
-    parameters (which win over the authority). An empty host is the local Unix socket; an
-    absent or unparsable port is None. Never raises."""
+    ``host1:5432,host2:5433`` list, bracketed IPv6 hosts, and the ``host`` / ``port`` /
+    ``hostaddr`` query parameters (``host`` wins over the authority; every ``hostaddr`` is
+    added). Fails closed: a URL that does not parse, a ``service`` parameter or a ``PGSERVICE``
+    gives :data:`NOT_LOCAL_HOST`. An empty host is the local Unix socket only when ``PGHOST``,
+    ``PGHOSTADDR`` and ``PGSERVICE`` are unset; otherwise their hosts are used. An absent or
+    unparsable port is None. Never raises."""
+    env = os.environ if environ is None else environ
     try:
         parts = urlsplit(url)
         query = parse_qs(parts.query)
     except ValueError:
-        return [("", None)]
+        return [(NOT_LOCAL_HOST, None)]
+    if "service" in query:
+        return [(NOT_LOCAL_HOST, None)]
     authority = parts.netloc.rpartition("@")[2]
     endpoints: list[tuple[str, int | None]] = []
     for item in authority.split(","):
@@ -361,6 +373,8 @@ def database_endpoints(url: str) -> list[tuple[str, int | None]]:
             port_text = rest[1:] if rest.startswith(":") else ""
         else:
             host, _, port_text = item.partition(":")
+        if port_text and _port(port_text) is None:
+            return [(NOT_LOCAL_HOST, None)]  # a malformed port: fail closed
         endpoints.append((unquote(host), _port(port_text)))
     if "host" in query:
         hosts = [h for value in query["host"] for h in value.split(",")]
@@ -374,7 +388,29 @@ def database_endpoints(url: str) -> list[tuple[str, int | None]]:
             (host, _port(ports[i]) if i < len(ports) else None)
             for i, (host, _) in enumerate(endpoints)
         ]
-    return endpoints or [("", None)]
+    hostaddrs = [a for value in query.get("hostaddr", []) for a in value.split(",") if a]
+    port = endpoints[0][1] if endpoints else None
+    endpoints += [(addr, port) for addr in hostaddrs]
+    resolved: list[tuple[str, int | None]] = []
+    for host, port in endpoints or [("", None)]:
+        if host:
+            resolved.append((host, port))
+            continue
+        # No host in the URL: libpq falls back to the environment, then the local socket.
+        if env.get("PGSERVICE", "").strip():
+            resolved.append((NOT_LOCAL_HOST, port))
+            continue
+        env_hosts = [
+            h.strip()
+            for key in ("PGHOST", "PGHOSTADDR")
+            for h in env.get(key, "").split(",")
+            if h.strip()
+        ]
+        if env_hosts:
+            resolved.extend((h, port) for h in env_hosts)
+        else:
+            resolved.append(("", port))
+    return resolved
 
 
 def _port(text: str) -> int | None:
@@ -382,10 +418,18 @@ def _port(text: str) -> int | None:
     return int(text) if text.isascii() and text.isdecimal() else None
 
 
-def is_loopback_database_url(url: str) -> bool:
+def is_loopback_database_url(
+    url: str, environ: "os._Environ[str] | dict[str, str] | None" = None
+) -> bool:
     """True when every host the database URL connects to is on this machine (a loopback
-    address, ``localhost`` or a Unix socket)."""
-    return all(_is_loopback_host(host) for host, _ in database_endpoints(url))
+    address, ``localhost`` or a Unix socket). Anything unknown counts as not local."""
+    return all(
+        host != NOT_LOCAL_HOST and _is_loopback_host(host)
+        for host, _ in database_endpoints(url, environ)
+    )
+
+
+SECURE_SSLMODES = ("require", "verify-ca", "verify-full")
 
 
 class ProdConfigError(RuntimeError):
@@ -398,8 +442,9 @@ def prod_config_problems(settings: Settings) -> list[str]:
     startup, not by Settings, so migrations and scripts that run with ENVIRONMENT=prod but
     without the api's runtime secrets are unaffected. Messages name keys, never values."""
     problems: list[str] = []
-    endpoints = database_endpoints(settings.database_url.get_secret_value())
-    if any(_is_loopback_host(host) for host, _ in endpoints):
+    database_url = settings.database_url.get_secret_value()
+    endpoints = database_endpoints(database_url)
+    if any(host != NOT_LOCAL_HOST and _is_loopback_host(host) for host, _ in endpoints):
         problems.append(
             "DATABASE_URL points at a loopback host (is it unset?): use the Supabase session "
             "pooler URL"
@@ -409,10 +454,23 @@ def prod_config_problems(settings: Settings) -> list[str]:
             f"DATABASE_URL uses port {TRANSACTION_POOLER_PORT}, the transaction pooler: use "
             "the session pooler (port 5432)"
         )
-    if urlsplit(settings.web_origin.strip()).scheme != "https":
-        problems.append("WEB_ORIGIN must be an https:// URL (the Vercel production origin)")
+    try:
+        sslmodes = parse_qs(urlsplit(database_url).query).get("sslmode", [])
+    except ValueError:
+        sslmodes = []
+    if not sslmodes or sslmodes[-1] not in SECURE_SSLMODES:
+        problems.append(
+            "DATABASE_URL must carry sslmode=require (or verify-ca / verify-full)"
+        )
+    if not _is_https_origin(settings.web_origin):
+        problems.append(
+            "WEB_ORIGIN must be an https:// origin with a host and no path (the Vercel "
+            "production origin)"
+        )
     if urlsplit(settings.supabase_url).scheme != "https":
         problems.append("SUPABASE_URL must be an https:// URL (the Supabase project URL)")
+    if settings.cors_extra_origins is not None and settings.cors_extra_origins.strip():
+        problems.append("CORS_EXTRA_ORIGINS must be unset in prod (CORS allows WEB_ORIGIN only)")
     for key, value in (
         ("DRAIN_SECRET", settings.drain_secret),
         ("SUPABASE_SERVICE_ROLE_KEY", settings.supabase_service_role_key),
@@ -421,6 +479,20 @@ def prod_config_problems(settings: Settings) -> list[str]:
         if value is None:
             problems.append(f"{key} is not set")
     return problems
+
+
+def _is_https_origin(value: str) -> bool:
+    try:
+        parts = urlsplit(value.strip())
+        return (
+            parts.scheme == "https"
+            and bool(parts.hostname)
+            and parts.path in ("", "/")
+            and not parts.query
+            and not parts.fragment
+        )
+    except ValueError:
+        return False
 
 
 def check_prod_config(settings: Settings) -> None:

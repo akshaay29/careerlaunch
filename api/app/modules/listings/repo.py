@@ -667,12 +667,16 @@ class MonthSpend:
 _COST = func.coalesce(ProviderRun.cost_usd, 0)
 _IN_FLIGHT = ("starting", "running")
 # A failed run that reached Apify but never recorded a cost (start_unknown, timeout, reaped)
-# may have spent up to its cap: count it at the cap.
+# may have spent up to its cap: count it at the cap. A start_unknown run may have started with
+# its id never known, so it counts at the cap even without one.
 _SPENT = case(
     (
         (ProviderRun.status == "failed")
         & ProviderRun.cost_usd.is_(None)
-        & ProviderRun.apify_run_id.is_not(None),
+        & (
+            ProviderRun.apify_run_id.is_not(None)
+            | (ProviderRun.error_kind == "start_unknown")
+        ),
         ProviderRun.max_charge_usd,
     ),
     else_=_COST,

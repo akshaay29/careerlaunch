@@ -684,6 +684,18 @@ async def test_an_oversized_dataset_fails_the_run_without_retry(
     assert len(runner.fetches) == 1 and runs_db.run(run_id)["error_kind"] == "oversized"
 
 
+async def test_an_oversized_start_reply_fails_as_start_unknown(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """Apify accepted the start but its answer was too large to read: the run may be live,
+    so it fails as start_unknown (counted at its cap), not unavailable."""
+    owner = await make_student(accounts, runs_db)
+    runner.start_error = ProviderResponseTooLarge("too large")
+    outcome = await _start(owner)
+    assert outcome.status == "failed" and outcome.error_kind == "start_unknown"
+    assert runs_db.run(outcome.run_id)["error_kind"] == "start_unknown"
+
+
 async def test_an_oversized_run_state_fails_and_aborts_the_run(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
