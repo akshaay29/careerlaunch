@@ -1,5 +1,6 @@
 "use client";
 
+import { Download, FileText, RotateCw, Star, Trash2, Upload } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
@@ -22,7 +23,13 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   RESUME_ACCEPT,
   formatBytes,
@@ -198,108 +205,141 @@ export function ResumeManager() {
   }
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading your Resumes…</p>;
+    return <SkeletonList label="Loading your Resumes…" count={2} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended. <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <p role="alert" className="text-destructive">
-        Could not load your Resumes ({load.message}).
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription className="text-destructive">
+          Could not load your Resumes ({load.message}).
+        </AlertDescription>
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
   const { items, nextCursor } = load;
   return (
     <div className="flex flex-col gap-6" data-testid="resume-manager">
-      <section className="flex flex-col gap-3 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">Upload a Resume</h2>
-        <p className="text-sm text-muted-foreground">
-          PDF or DOCX, 5 MB or smaller. You can keep several versions; one of them is active.
-        </p>
-        <div>
-          <input
-            ref={fileInput}
-            type="file"
-            accept={RESUME_ACCEPT}
-            className="sr-only"
-            id="resume-file"
-            data-testid="resume-file"
-            disabled={busy !== null}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) void upload(file);
-            }}
-          />
-          <Button
-            type="button"
-            disabled={busy !== null}
-            onClick={() => fileInput.current?.click()}
-          >
-            {busy === "upload" ? "Uploading…" : "Choose a file"}
-          </Button>
-        </div>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Upload a Resume</CardTitle>
+          <CardDescription>
+            PDF or DOCX, 5 MB or smaller. You can keep several versions; one of them is active.
+          </CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed bg-muted/30 px-4 py-6 text-center">
+            <span className="flex size-10 items-center justify-center rounded-full bg-accent text-accent-foreground">
+              <Upload className="size-5" aria-hidden="true" />
+            </span>
+            <input
+              ref={fileInput}
+              type="file"
+              accept={RESUME_ACCEPT}
+              className="sr-only"
+              id="resume-file"
+              data-testid="resume-file"
+              disabled={busy !== null}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) void upload(file);
+              }}
+            />
+            <Button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => fileInput.current?.click()}
+            >
+              {busy === "upload" ? <Spinner /> : null}
+              {busy === "upload" ? "Uploading…" : "Choose a file"}
+            </Button>
+          </div>
+        </CardContent>
+      </Card>
 
       {message ? (
-        <p role="alert" className="text-sm text-destructive" data-testid="resume-error">
-          {message}
-        </p>
+        <Alert variant="destructive" role="alert" data-testid="resume-error">
+          <AlertDescription className="text-destructive">{message}</AlertDescription>
+        </Alert>
       ) : null}
       {notice ? (
-        <p role="status" className="text-sm" data-testid="resume-notice">
-          {notice}
-        </p>
+        <Alert variant="success" role="status" data-testid="resume-notice">
+          <AlertDescription className="text-foreground">{notice}</AlertDescription>
+        </Alert>
       ) : null}
 
       <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Your versions</h2>
+        <h2 className="text-lg font-semibold tracking-tight">Your versions</h2>
         {items.length === 0 ? (
-          <p className="text-sm text-muted-foreground">You have not uploaded a Resume yet.</p>
+          <EmptyState icon={FileText} description="You have not uploaded a Resume yet." />
         ) : (
-          <ul className="flex flex-col gap-3">
+          <ul className="flex flex-col divide-y overflow-hidden rounded-xl border bg-card shadow-xs">
             {items.map((item) => (
               <li
                 key={item.id}
-                className="flex flex-col gap-3 rounded-lg border p-4"
+                className="flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between"
                 data-testid={`resume-${item.id}`}
               >
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <p className="font-medium break-all">{item.filename}</p>
-                  {item.is_active ? (
-                    <span className="rounded-full border px-2 py-0.5 text-xs" data-testid="resume-active">
-                      Active
-                    </span>
-                  ) : null}
+                <div className="flex min-w-0 items-start gap-3">
+                  <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+                    <FileText className="size-4" aria-hidden="true" />
+                  </span>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="font-medium break-all">{item.filename}</p>
+                      {item.is_active ? (
+                        <Badge variant="success" data-testid="resume-active">
+                          Active
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {resumeTypeLabel(item.content_type)} · {formatBytes(item.size_bytes)} ·
+                      uploaded {formatTime(item.created_at)}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-muted-foreground">
-                  {resumeTypeLabel(item.content_type)} · {formatBytes(item.size_bytes)} · uploaded{" "}
-                  {formatTime(item.created_at)}
-                </p>
-                <div className="flex flex-wrap gap-2">
+                <div className="flex shrink-0 flex-wrap gap-2 sm:justify-end">
                   {!item.is_active ? (
-                    <Button type="button" onClick={() => makeActive(item)} disabled={busy !== null}>
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => makeActive(item)}
+                      disabled={busy !== null}
+                    >
+                      <Star aria-hidden="true" />
                       Make active
                     </Button>
                   ) : null}
                   <Button
                     type="button"
                     variant="outline"
+                    size="sm"
                     onClick={() => download(item)}
                     disabled={busy !== null}
                   >
+                    <Download aria-hidden="true" />
                     Download
                   </Button>
                   <AlertDialog>
                     <AlertDialogTrigger asChild>
-                      <Button type="button" variant="destructive" disabled={busy !== null}>
+                      <Button type="button" variant="destructive" size="sm" disabled={busy !== null}>
+                        <Trash2 aria-hidden="true" />
                         Delete
                       </Button>
                     </AlertDialogTrigger>
@@ -328,9 +368,11 @@ export function ResumeManager() {
             <Button
               type="button"
               variant="outline"
+              size="sm"
               disabled={busy !== null}
               onClick={() => loadMore(nextCursor)}
             >
+              {busy === "more" ? <Spinner /> : null}
               Show older versions
             </Button>
           </div>

@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  BriefcaseBusiness,
+  GraduationCap,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Undo2,
+  Wrench,
+  X,
+} from "lucide-react";
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
@@ -23,7 +33,20 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import { problemDetail } from "@/lib/resumes";
 import {
   POLL_INTERVAL_MS,
@@ -200,21 +223,30 @@ export function SkillProfileEditor() {
   }
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading your Skill Profile…</p>;
+    return <SkeletonList label="Loading your Skill Profile…" count={2} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended. <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <p role="alert" className="text-destructive">
-        Could not load your Skill Profile ({load.message}).
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription className="text-destructive">
+          Could not load your Skill Profile ({load.message}).
+        </AlertDescription>
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
@@ -223,196 +255,254 @@ export function SkillProfileEditor() {
   return (
     <div className="flex flex-col gap-6" data-testid="skill-profile">
       {statusText ? (
-        <p role="status" className="text-sm text-muted-foreground" data-testid="skill-status">
+        <div
+          role="status"
+          className="flex items-center gap-2 text-sm text-muted-foreground"
+          data-testid="skill-status"
+        >
+          {profile.status === "pending" && !timedOut ? <Spinner /> : null}
           {statusText}
-        </p>
-      ) : null}
-      {profile.status === "pending" && timedOut ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <p className="text-sm">This is taking longer than usual.</p>
-          <Button type="button" variant="outline" onClick={checkAgain}>
-            Check again
-          </Button>
         </div>
       ) : null}
-      {profile.message ? (
-        <p role="alert" className="text-sm text-destructive" data-testid="skill-message">
-          {profile.message}
-        </p>
-      ) : null}
-      {sourceResumeDeleted(profile) ? (
-        <p className="text-sm text-muted-foreground" data-testid="skill-source-deleted">
-          The Resume these skills came from was deleted. Your skills are kept; making another
-          Resume active reads it again.
-        </p>
-      ) : null}
-
-      <section className="flex flex-col gap-3 rounded-lg border p-5">
-        <h2 className="text-lg font-medium">Skills</h2>
-        {profile.skills.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No skills yet. Add some below.</p>
-        ) : (
-          <ul className="flex flex-wrap gap-2" data-testid="skill-chips">
-            {profile.skills.map((skill) => (
-              <li
-                key={skill.id}
-                className="flex items-center gap-2 rounded-full border px-3 py-1 text-sm"
-                data-testid={`skill-${skill.id}`}
-              >
-                <span>{skill.label}</span>
-                <span className="text-xs text-muted-foreground">
-                  {skillSourceLabel(skill.source)}
-                </span>
-                <button
-                  type="button"
-                  className="rounded-full px-1 text-muted-foreground hover:text-foreground disabled:opacity-50"
-                  aria-label={`Remove ${skill.label}`}
-                  disabled={busy}
-                  onClick={() =>
-                    void edit({ remove: [skill.id] }, "Could not remove this skill. Try again.")
-                  }
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        <form className="flex flex-col gap-2" onSubmit={onSubmit}>
-          <label htmlFor={inputId} className="text-sm font-medium">
-            Add a skill
-          </label>
-          <div className="flex flex-wrap gap-2">
-            <input
-              id={inputId}
-              className="min-w-0 flex-1 rounded-md border bg-transparent px-3 py-2 text-sm"
-              value={term}
-              maxLength={SKILL_TERM_MAX_CHARS}
-              autoComplete="off"
-              aria-controls={suggestions.length > 0 ? listId : undefined}
-              placeholder="e.g. TypeScript"
-              data-testid="skill-input"
-              disabled={busy}
-              onChange={(e) => setTerm(e.target.value)}
-            />
-            <Button type="submit" disabled={busy || !cleanSkillTerm(term)}>
-              Add
+      {profile.status === "pending" && timedOut ? (
+        <Alert variant="warning">
+          <AlertDescription className="text-foreground">
+            This is taking longer than usual.
+          </AlertDescription>
+          <div>
+            <Button type="button" variant="outline" size="sm" onClick={checkAgain}>
+              <RotateCw aria-hidden="true" />
+              Check again
             </Button>
           </div>
-          {suggestions.length > 0 ? (
-            <ul id={listId} className="flex flex-wrap gap-2" aria-label="Suggestions">
-              {suggestions.map((s) => (
-                <li key={s.id}>
+        </Alert>
+      ) : null}
+      {profile.message ? (
+        <Alert variant="destructive" role="alert" data-testid="skill-message">
+          <AlertDescription className="text-destructive">{profile.message}</AlertDescription>
+        </Alert>
+      ) : null}
+      {sourceResumeDeleted(profile) ? (
+        <Alert variant="info" data-testid="skill-source-deleted">
+          <AlertDescription>
+            The Resume these skills came from was deleted. Your skills are kept; making another
+            Resume active reads it again.
+          </AlertDescription>
+        </Alert>
+      ) : null}
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Skills</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          {profile.skills.length === 0 ? (
+            <EmptyState
+              icon={Wrench}
+              className="py-6"
+              description="No skills yet. Add some below."
+            />
+          ) : (
+            <ul className="flex flex-wrap gap-2" data-testid="skill-chips">
+              {profile.skills.map((skill) => (
+                <li
+                  key={skill.id}
+                  className="flex items-center gap-1.5 rounded-full border bg-secondary py-1 pr-1 pl-3 text-sm text-secondary-foreground"
+                  data-testid={`skill-${skill.id}`}
+                >
+                  <span className="font-medium">{skill.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {skillSourceLabel(skill.source)}
+                  </span>
+                  <button
+                    type="button"
+                    className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-background hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40 disabled:pointer-events-none disabled:opacity-50"
+                    aria-label={`Remove ${skill.label}`}
+                    disabled={busy}
+                    onClick={() =>
+                      void edit({ remove: [skill.id] }, "Could not remove this skill. Try again.")
+                    }
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          <form className="flex flex-col gap-2 border-t pt-5" onSubmit={onSubmit}>
+            <Label htmlFor={inputId}>Add a skill</Label>
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id={inputId}
+                className="flex-1 basis-48"
+                value={term}
+                maxLength={SKILL_TERM_MAX_CHARS}
+                autoComplete="off"
+                aria-controls={suggestions.length > 0 ? listId : undefined}
+                placeholder="e.g. TypeScript"
+                data-testid="skill-input"
+                disabled={busy}
+                onChange={(e) => setTerm(e.target.value)}
+              />
+              <Button type="submit" disabled={busy || !cleanSkillTerm(term)}>
+                <Plus aria-hidden="true" />
+                Add
+              </Button>
+            </div>
+            {suggestions.length > 0 ? (
+              <ul id={listId} className="flex flex-wrap gap-2" aria-label="Suggestions">
+                {suggestions.map((s) => (
+                  <li key={s.id}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="rounded-full"
+                      disabled={busy}
+                      onClick={() => void add(s.label)}
+                    >
+                      <Plus aria-hidden="true" />
+                      {s.label}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <p className="text-xs text-muted-foreground">
+              Skills we don&apos;t recognise are kept as custom skills. They are shown on your
+              profile but not used for matching.
+            </p>
+          </form>
+
+          {message ? (
+            <Alert variant="destructive" role="alert" data-testid="skill-error">
+              <AlertDescription className="text-destructive">{message}</AlertDescription>
+            </Alert>
+          ) : null}
+        </CardContent>
+      </Card>
+
+      {profile.custom.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Custom skills</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-col divide-y" data-testid="custom-skills">
+              {profile.custom.map((custom) => (
+                <li
+                  key={custom}
+                  className="flex items-center justify-between gap-2 py-2 text-sm first:pt-0 last:pb-0"
+                >
+                  <span className="break-all">{custom}</span>
                   <Button
                     type="button"
-                    variant="outline"
+                    variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => void add(s.label)}
+                    onClick={() =>
+                      void edit(
+                        { remove_custom: [custom] },
+                        "Could not remove this skill. Try again.",
+                      )
+                    }
                   >
-                    {s.label}
+                    <X aria-hidden="true" />
+                    Remove
                   </Button>
                 </li>
               ))}
             </ul>
-          ) : null}
-          <p className="text-xs text-muted-foreground">
-            Skills we don&apos;t recognise are kept as custom skills. They are shown on your
-            profile but not used for matching.
-          </p>
-        </form>
-
-        {message ? (
-          <p role="alert" className="text-sm text-destructive" data-testid="skill-error">
-            {message}
-          </p>
-        ) : null}
-      </section>
-
-      {profile.custom.length > 0 ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-medium">Custom skills</h2>
-          <ul className="flex flex-col gap-2" data-testid="custom-skills">
-            {profile.custom.map((custom) => (
-              <li key={custom} className="flex items-center justify-between gap-2 text-sm">
-                <span className="break-all">{custom}</span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() =>
-                    void edit(
-                      { remove_custom: [custom] },
-                      "Could not remove this skill. Try again.",
-                    )
-                  }
-                >
-                  Remove
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
+          </CardContent>
+        </Card>
       ) : null}
 
       {profile.removed.length > 0 ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-lg font-medium">Removed skills</h2>
-          <ul className="flex flex-wrap gap-2" data-testid="removed-skills">
-            {profile.removed.map((skill) => (
-              <li key={skill.id}>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => void add(skill.label)}
-                >
-                  Restore {skill.label}
-                </Button>
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>Removed skills</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <ul className="flex flex-wrap gap-2" data-testid="removed-skills">
+              {profile.removed.map((skill) => (
+                <li key={skill.id}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    disabled={busy}
+                    onClick={() => void add(skill.label)}
+                  >
+                    <Undo2 aria-hidden="true" />
+                    Restore {skill.label}
+                  </Button>
+                </li>
+              ))}
+            </ul>
+          </CardContent>
+        </Card>
       ) : null}
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Education</h2>
-        {profile.education.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing found in your Resume.</p>
-        ) : (
-          <ul className="flex flex-col gap-2" data-testid="education">
-            {profile.education.map((entry, i) => (
-              <li key={i} className="rounded-md border p-3 text-sm whitespace-pre-line">
-                {entry}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+      <div className="grid gap-6 md:grid-cols-2">
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <GraduationCap className="size-4 text-muted-foreground" aria-hidden="true" />
+              Education
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {profile.education.length === 0 ? (
+              <CardDescription>Nothing found in your Resume.</CardDescription>
+            ) : (
+              <ul className="flex flex-col gap-2" data-testid="education">
+                {profile.education.map((entry, i) => (
+                  <li
+                    key={i}
+                    className="rounded-lg border bg-muted/30 p-3 text-sm whitespace-pre-line"
+                  >
+                    {entry}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
 
-      <section className="flex flex-col gap-3">
-        <h2 className="text-lg font-medium">Experience</h2>
-        {profile.experience.length === 0 ? (
-          <p className="text-sm text-muted-foreground">Nothing found in your Resume.</p>
-        ) : (
-          <ul className="flex flex-col gap-2" data-testid="experience">
-            {profile.experience.map((entry, i) => (
-              <li key={i} className="rounded-md border p-3 text-sm whitespace-pre-line">
-                {entry}
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <BriefcaseBusiness className="size-4 text-muted-foreground" aria-hidden="true" />
+              Experience
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            {profile.experience.length === 0 ? (
+              <CardDescription>Nothing found in your Resume.</CardDescription>
+            ) : (
+              <ul className="flex flex-col gap-2" data-testid="experience">
+                {profile.experience.map((entry, i) => (
+                  <li
+                    key={i}
+                    className="rounded-lg border bg-muted/30 p-3 text-sm whitespace-pre-line"
+                  >
+                    {entry}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent>
+        </Card>
+      </div>
 
       {hasEdits(profile) ? (
         <div>
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button type="button" variant="outline" disabled={busy}>
+                <RotateCcw aria-hidden="true" />
                 Reset to extracted
               </Button>
             </AlertDialogTrigger>

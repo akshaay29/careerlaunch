@@ -1,5 +1,6 @@
 "use client";
 
+import { CircleCheck, RotateCw, Scale } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 
@@ -23,7 +24,19 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardFooter,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   canAgree,
   canWithdraw,
@@ -146,21 +159,30 @@ export function ConsentPanel({
   }
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading consent options…</p>;
+    return <SkeletonList label="Loading consent options…" count={2} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended. <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <p role="alert" className="text-destructive">
-        Could not load your consent options ({load.message}).
-      </p>
+      <Alert variant="destructive" role="alert">
+        <AlertDescription className="text-destructive">
+          Could not load your consent options ({load.message}).
+        </AlertDescription>
+        <div>
+          <Button type="button" variant="outline" size="sm" onClick={() => void refresh()}>
+            <RotateCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
@@ -168,74 +190,91 @@ export function ConsentPanel({
   return (
     <div className="flex flex-col gap-6">
       {message ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
+        <Alert variant="destructive" role="alert">
+          <AlertDescription className="text-destructive">{message}</AlertDescription>
+        </Alert>
       ) : null}
 
       {overview.purposes.map((item) => {
         const grantedAt = formatTime(item.granted_at);
         const revokedAt = formatTime(item.revoked_at);
+        const pending = busy === item.purpose;
         return (
-          <section
-            key={item.purpose}
-            className="flex flex-col gap-3 rounded-lg border p-5"
-            data-testid={`consent-${item.purpose}`}
-          >
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <h2 className="text-lg font-medium">{item.title}</h2>
-              <span
-                className="rounded-full border px-2 py-0.5 text-xs"
+          <Card key={item.purpose} data-testid={`consent-${item.purpose}`}>
+            <CardHeader className="grid-cols-[1fr_auto] gap-x-3">
+              <CardTitle>{item.title}</CardTitle>
+              <Badge
+                variant={
+                  item.status === "granted"
+                    ? "success"
+                    : item.status === "revoked"
+                      ? "warning"
+                      : "outline"
+                }
+                className="col-start-2 row-start-1 self-start"
                 data-testid={`consent-status-${item.purpose}`}
               >
+                {item.status === "granted" ? <CircleCheck aria-hidden="true" /> : null}
                 {consentStatusLabel(item.status)}
-              </span>
-            </div>
-            {item.body.map((paragraph, i) => (
-              <p key={i} className="text-sm leading-relaxed">
-                {paragraph}
-              </p>
-            ))}
-            <p className="text-xs text-muted-foreground">
-              Version {item.version}
-              {item.status === "granted" && grantedAt ? ` · agreed ${grantedAt}` : null}
-              {item.status === "revoked" && revokedAt ? ` · withdrawn ${revokedAt}` : null}
-            </p>
-            <div className="flex flex-wrap gap-2">
-              {canAgree(item.status) ? (
-                <Button type="button" onClick={() => agree(item)} disabled={busy !== null}>
-                  I agree
-                </Button>
-              ) : null}
-              {allowWithdraw && canWithdraw(item.status) ? (
-                <AlertDialog>
-                  <AlertDialogTrigger asChild>
-                    <Button type="button" variant="destructive" disabled={busy !== null}>
-                      Withdraw consent
-                    </Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>Withdraw this consent?</AlertDialogTitle>
-                      <AlertDialogDescription>
-                        {`You are withdrawing consent for "${item.title}". Work that depends on it will stop. You can agree again later.`}
-                      </AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <AlertDialogFooter>
-                      <AlertDialogCancel>Cancel</AlertDialogCancel>
-                      <AlertDialogAction onClick={() => withdraw(item)}>Withdraw</AlertDialogAction>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-              ) : null}
-            </div>
-          </section>
+              </Badge>
+              <CardDescription className="col-span-2 text-xs">
+                Version {item.version}
+                {item.status === "granted" && grantedAt ? ` · agreed ${grantedAt}` : null}
+                {item.status === "revoked" && revokedAt ? ` · withdrawn ${revokedAt}` : null}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              {item.body.map((paragraph, i) => (
+                <p key={i} className="text-sm leading-relaxed text-foreground/90">
+                  {paragraph}
+                </p>
+              ))}
+            </CardContent>
+            {canAgree(item.status) || (allowWithdraw && canWithdraw(item.status)) ? (
+              <CardFooter className="border-t pt-5">
+                {canAgree(item.status) ? (
+                  <Button type="button" onClick={() => agree(item)} disabled={busy !== null}>
+                    {pending ? <Spinner /> : null}
+                    I agree
+                  </Button>
+                ) : null}
+                {allowWithdraw && canWithdraw(item.status) ? (
+                  <AlertDialog>
+                    <AlertDialogTrigger asChild>
+                      <Button type="button" variant="destructive" disabled={busy !== null}>
+                        {pending ? <Spinner /> : null}
+                        Withdraw consent
+                      </Button>
+                    </AlertDialogTrigger>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Withdraw this consent?</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          {`You are withdrawing consent for "${item.title}". Work that depends on it will stop. You can agree again later.`}
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancel</AlertDialogCancel>
+                        <AlertDialogAction onClick={() => withdraw(item)}>Withdraw</AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                ) : null}
+              </CardFooter>
+            ) : null}
+          </Card>
         );
       })}
 
-      <section className="flex flex-col gap-2 rounded-lg bg-muted/50 p-5" data-testid="rights-notice">
-        <h2 className="text-base font-medium">{overview.rights.title}</h2>
-        <ul className="flex list-disc flex-col gap-1 pl-5 text-sm">
+      <section
+        className="flex flex-col gap-3 rounded-xl border bg-muted/40 p-5"
+        data-testid="rights-notice"
+      >
+        <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+          <Scale className="size-4 text-muted-foreground" aria-hidden="true" />
+          {overview.rights.title}
+        </h2>
+        <ul className="flex list-disc flex-col gap-1.5 pl-5 text-sm marker:text-muted-foreground">
           {overview.rights.body.map((line, i) => (
             <li key={i}>{line}</li>
           ))}

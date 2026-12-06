@@ -1,10 +1,17 @@
 "use client";
 
+import { Gauge, History } from "lucide-react";
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
 import { getProviderUsage, type ProviderUsage, putSpendCaps } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
 import {
   capsFailure,
   formatDateTime,
@@ -69,21 +76,43 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
   }, [refreshKey]);
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading your usage…</p>;
+    return <SkeletonList label="Loading your usage…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p className="text-sm">
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended. <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "error") {
     return (
-      <p role="alert" className="text-sm text-destructive">
-        Could not load your usage ({load.message}).
-      </p>
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+          <span role="alert" className="text-destructive">
+            Could not load your usage ({load.message}).
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoad({ kind: "loading" });
+              fetchUsage().then((next) => {
+                setLoad(next);
+                if (next.kind === "ok") {
+                  setPerRun(next.usage.caps.per_run_usd.toFixed(2));
+                  setMonthly(next.usage.caps.monthly_usd.toFixed(2));
+                }
+              });
+            }}
+          >
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
     );
   }
 
@@ -129,109 +158,117 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
   }
 
   return (
-    <section className="flex flex-col gap-4 rounded-lg border p-5" data-testid="provider-usage">
-      <h2 className="text-lg font-medium">Usage and spend caps</h2>
-
-      {banner ? (
-        <div
-          role="alert"
-          className="flex flex-col gap-1 rounded-md border border-destructive/50 p-3"
-          data-testid="provider-usage-paused"
-        >
-          <p className="text-sm font-medium">{banner.title}</p>
-          <p className="text-sm">{banner.body}</p>
-          <p className="text-xs text-muted-foreground">You can still browse the shared pool.</p>
-        </div>
-      ) : null}
-
-      <p className="text-sm" data-testid="provider-usage-month">
-        {monthLine(usage.month)}
-      </p>
-
-      <form className="flex flex-col gap-3" onSubmit={onSaveCaps} noValidate>
-        <p className="text-sm text-muted-foreground">
-          A run is skipped before it starts when its estimate is above your per-run cap, or when
-          it could take this month&apos;s spend above your monthly cap.
-          {usage.caps.is_default ? " You're using the default caps." : null}
-        </p>
-        <div className="flex flex-wrap gap-4">
-          <label htmlFor={perRunId} className="flex flex-col gap-1 text-sm font-medium">
-            Per-run cap (USD)
-            <input
-              id={perRunId}
-              inputMode="decimal"
-              value={perRun}
-              onChange={(e) => {
-                setPerRun(e.target.value);
-                setCapsError(null);
-              }}
-              disabled={pending}
-              className="w-32 rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </label>
-          <label htmlFor={monthlyId} className="flex flex-col gap-1 text-sm font-medium">
-            Monthly cap (USD)
-            <input
-              id={monthlyId}
-              inputMode="decimal"
-              value={monthly}
-              onChange={(e) => {
-                setMonthly(e.target.value);
-                setCapsError(null);
-              }}
-              disabled={pending}
-              className="w-32 rounded-md border bg-background px-3 py-2 text-sm"
-            />
-          </label>
-        </div>
-        {capsError ? (
-          <p role="alert" className="text-sm text-destructive">
-            {capsError}
-          </p>
+    <Card data-testid="provider-usage">
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Gauge className="size-4 text-muted-foreground" aria-hidden="true" />
+          Usage and spend caps
+        </CardTitle>
+        <CardDescription data-testid="provider-usage-month" className="text-foreground">
+          {monthLine(usage.month)}
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-6">
+        {banner ? (
+          <Alert variant="destructive" role="alert" data-testid="provider-usage-paused">
+            <AlertTitle>{banner.title}</AlertTitle>
+            <AlertDescription className="flex flex-col gap-1">
+              <p className="text-foreground">{banner.body}</p>
+              <p className="text-xs">You can still browse the shared pool.</p>
+            </AlertDescription>
+          </Alert>
         ) : null}
-        {notice ? (
-          <p role="status" className="text-sm">
-            {notice}
-          </p>
-        ) : null}
-        <div>
-          <Button type="submit" disabled={pending}>
-            {pending ? "Saving…" : "Save caps"}
-          </Button>
-        </div>
-      </form>
 
-      <div className="flex flex-col gap-2">
-        <h3 className="text-sm font-medium">Recent runs</h3>
-        {usage.runs.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No collection runs yet.</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm" data-testid="provider-usage-runs">
-              <thead className="text-xs text-muted-foreground">
-                <tr>
-                  <th className="py-1 pr-3 font-medium">When</th>
-                  <th className="py-1 pr-3 font-medium">Outcome</th>
-                  <th className="py-1 pr-3 font-medium">Estimate</th>
-                  <th className="py-1 pr-3 font-medium">Actual</th>
-                  <th className="py-1 font-medium">Items</th>
-                </tr>
-              </thead>
-              <tbody>
-                {usage.runs.map((run, i) => (
-                  <tr key={`${run.created_at}-${i}`} className="border-t">
-                    <td className="py-1 pr-3 whitespace-nowrap">{formatDateTime(run.created_at)}</td>
-                    <td className="py-1 pr-3">{runOutcome(run)}</td>
-                    <td className="py-1 pr-3 whitespace-nowrap">{formatUsd(run.estimated_cost_usd)}</td>
-                    <td className="py-1 pr-3 whitespace-nowrap">{formatUsd(run.cost_usd)}</td>
-                    <td className="py-1">{run.items ?? "—"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+        <form className="flex flex-col gap-4 rounded-lg border bg-muted/30 p-4" onSubmit={onSaveCaps} noValidate>
+          <p className="text-sm text-muted-foreground">
+            A run is skipped before it starts when its estimate is above your per-run cap, or
+            when it could take this month&apos;s spend above your monthly cap.
+            {usage.caps.is_default ? " You're using the default caps." : null}
+          </p>
+          <div className="flex flex-wrap gap-4">
+            <label htmlFor={perRunId} className="flex flex-col gap-1.5 text-sm font-medium">
+              Per-run cap (USD)
+              <Input
+                id={perRunId}
+                inputMode="decimal"
+                value={perRun}
+                onChange={(e) => {
+                  setPerRun(e.target.value);
+                  setCapsError(null);
+                }}
+                disabled={pending}
+                className="w-36 font-normal tabular-nums"
+              />
+            </label>
+            <label htmlFor={monthlyId} className="flex flex-col gap-1.5 text-sm font-medium">
+              Monthly cap (USD)
+              <Input
+                id={monthlyId}
+                inputMode="decimal"
+                value={monthly}
+                onChange={(e) => {
+                  setMonthly(e.target.value);
+                  setCapsError(null);
+                }}
+                disabled={pending}
+                className="w-36 font-normal tabular-nums"
+              />
+            </label>
           </div>
-        )}
-      </div>
-    </section>
+          {capsError ? (
+            <p role="alert" className="text-sm text-destructive">
+              {capsError}
+            </p>
+          ) : null}
+          {notice ? (
+            <p role="status" className="text-sm text-success">
+              {notice}
+            </p>
+          ) : null}
+          <div>
+            <Button type="submit" disabled={pending}>
+              {pending ? <Spinner /> : null}
+              {pending ? "Saving…" : "Save caps"}
+            </Button>
+          </div>
+        </form>
+
+        <div className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold">Recent runs</h3>
+          {usage.runs.length === 0 ? (
+            <EmptyState icon={History} description="No collection runs yet." className="py-6" />
+          ) : (
+            <div className="overflow-x-auto rounded-lg border">
+              <table className="w-full text-left text-sm" data-testid="provider-usage-runs">
+                <thead className="bg-muted/50 text-xs text-muted-foreground">
+                  <tr>
+                    <th className="px-3 py-2 font-medium">When</th>
+                    <th className="px-3 py-2 font-medium">Outcome</th>
+                    <th className="px-3 py-2 text-right font-medium">Estimate</th>
+                    <th className="px-3 py-2 text-right font-medium">Actual</th>
+                    <th className="px-3 py-2 text-right font-medium">Items</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {usage.runs.map((run, i) => (
+                    <tr key={`${run.created_at}-${i}`} className="border-t hover:bg-muted/30">
+                      <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(run.created_at)}</td>
+                      <td className="px-3 py-2">{runOutcome(run)}</td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                        {formatUsd(run.estimated_cost_usd)}
+                      </td>
+                      <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
+                        {formatUsd(run.cost_usd)}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{run.items ?? "—"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      </CardContent>
+    </Card>
   );
 }
