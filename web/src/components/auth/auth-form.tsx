@@ -1,11 +1,17 @@
 "use client";
 
+import { MailCheck } from "lucide-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useState } from "react";
 
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Spinner } from "@/components/ui/spinner";
 import { LOGIN_PATH, SIGNUP_PATH } from "@/lib/auth-paths";
+import { GOOGLE_AUTH_ENABLED } from "@/lib/google-auth";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 import { authRedirects } from "./auth-redirects";
@@ -18,8 +24,6 @@ type State =
   | { kind: "pending" }
   | { kind: "error"; message: string; unconfirmed?: boolean }
   | { kind: "check-email"; email: string };
-
-const inputClass = "h-9 rounded-lg border border-input bg-background px-3";
 
 export function AuthForm({ mode }: { mode: Mode }) {
   const router = useRouter();
@@ -79,35 +83,46 @@ export function AuthForm({ mode }: { mode: Mode }) {
   if (state.kind === "check-email") {
     return (
       <section className="flex flex-col gap-4" aria-live="polite">
-        <h2 className="text-xl font-semibold">Check your email</h2>
-        <p className="text-sm text-muted-foreground">
-          We sent a confirmation link to <span className="font-medium">{state.email}</span>. Open
-          it to finish signing up.
-        </p>
+        <div className="flex flex-col items-center gap-3 rounded-lg border border-success/25 bg-success/5 px-4 py-6 text-center">
+          <span className="flex size-10 items-center justify-center rounded-full bg-success/15 text-success">
+            <MailCheck className="size-5" aria-hidden="true" />
+          </span>
+          <h2 className="text-lg font-semibold tracking-tight">Check your email</h2>
+          <p className="text-sm text-muted-foreground">
+            We sent a confirmation link to{" "}
+            <span className="font-medium break-all text-foreground">{state.email}</span>. Open it
+            to finish signing up.
+          </p>
+        </div>
         <ResendConfirmation initialEmail={state.email} />
       </section>
     );
   }
 
   const pending = state.kind === "pending";
+  const failed = state.kind === "error";
   return (
     <div className="flex flex-col gap-6">
-      <form onSubmit={onSubmit} className="flex flex-col gap-3">
-        <label className="flex flex-col gap-1 text-sm">
-          Email
-          <input
+      <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${mode}-email`}>Email</Label>
+          <Input
+            id={`${mode}-email`}
             type="email"
             name="email"
             required
             autoComplete="email"
+            placeholder="you@example.com"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className={inputClass}
+            aria-invalid={failed || undefined}
+            aria-describedby={failed ? `${mode}-error` : undefined}
           />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Password
-          <input
+        </div>
+        <div className="flex flex-col gap-2">
+          <Label htmlFor={`${mode}-password`}>Password</Label>
+          <Input
+            id={`${mode}-password`}
             type="password"
             name="password"
             required
@@ -115,39 +130,58 @@ export function AuthForm({ mode }: { mode: Mode }) {
             autoComplete={mode === "signup" ? "new-password" : "current-password"}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className={inputClass}
+            aria-invalid={failed || undefined}
+            aria-describedby={
+              failed ? `${mode}-error` : mode === "signup" ? `${mode}-password-hint` : undefined
+            }
           />
-        </label>
-        <Button type="submit" size="lg" disabled={pending}>
+          {mode === "signup" ? (
+            <p id={`${mode}-password-hint`} className="text-xs text-muted-foreground">
+              At least 8 characters.
+            </p>
+          ) : null}
+        </div>
+        {state.kind === "error" ? (
+          <Alert variant="destructive" role="alert" id={`${mode}-error`} className="py-2.5">
+            <AlertDescription className="text-destructive">{state.message}</AlertDescription>
+          </Alert>
+        ) : null}
+        <Button type="submit" size="lg" className="w-full" disabled={pending}>
+          {pending ? <Spinner /> : null}
           {mode === "signup" ? "Sign up" : "Log in"}
         </Button>
-        {state.kind === "error" ? (
-          <p role="alert" className="text-sm text-destructive">
-            {state.message}
-          </p>
-        ) : null}
       </form>
       {state.kind === "error" && state.unconfirmed ? (
         <ResendConfirmation initialEmail={email.trim()} />
       ) : null}
-      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-        <span className="h-px flex-1 bg-border" />
-        or
-        <span className="h-px flex-1 bg-border" />
-      </div>
-      <GoogleButton next={next} />
-      <p className="text-sm text-muted-foreground">
+      {GOOGLE_AUTH_ENABLED ? (
+        <>
+          <div className="flex items-center gap-3 text-xs text-muted-foreground">
+            <span className="h-px flex-1 bg-border" />
+            or
+            <span className="h-px flex-1 bg-border" />
+          </div>
+          <GoogleButton next={next} />
+        </>
+      ) : null}
+      <p className="text-center text-sm text-muted-foreground">
         {mode === "signup" ? (
           <>
             Already have an account?{" "}
-            <Link className="underline" href={LOGIN_PATH}>
+            <Link
+              className="font-medium text-primary underline-offset-4 hover:underline"
+              href={LOGIN_PATH}
+            >
               Log in
             </Link>
           </>
         ) : (
           <>
             New to CareerLaunch?{" "}
-            <Link className="underline" href={SIGNUP_PATH}>
+            <Link
+              className="font-medium text-primary underline-offset-4 hover:underline"
+              href={SIGNUP_PATH}
+            >
               Sign up
             </Link>
           </>
