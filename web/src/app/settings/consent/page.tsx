@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { Suspense } from "react";
 
-import { SignOutButton } from "@/components/auth/sign-out-button";
+import { BackLink } from "@/components/app-shell/back-link";
 import { ConsentPanel } from "@/components/consent/consent-panel";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { PageHeader } from "@/components/ui/page-header";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { SETTINGS_PATH } from "@/lib/auth-paths";
 import { consentReturnTarget } from "@/lib/consent";
 
@@ -25,9 +27,11 @@ async function ConsentFromSearchParams({
   return (
     <>
       {returnTo ? (
-        <p className="text-sm" data-testid="consent-return-note">
-          After you agree to this purpose, you will go back to where you were.
-        </p>
+        <Alert variant="info" data-testid="consent-return-note">
+          <AlertDescription className="text-foreground">
+            After you agree to this purpose, you will go back to where you were.
+          </AlertDescription>
+        </Alert>
       ) : null}
       <ConsentPanel allowWithdraw returnTo={returnTo} />
     </>
@@ -37,23 +41,15 @@ async function ConsentFromSearchParams({
 // Protected by the proxy (signed-out visitors go to /login).
 export default function ConsentSettingsPage(props: PageProps<"/settings/consent">) {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={SETTINGS_PATH}>
-            ‹ Back
-          </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Consent</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <p className="text-sm text-muted-foreground">
-        Agree to or withdraw each consent at any time. Withdrawing stops the work that depends
-        on it.
-      </p>
-      <Suspense fallback={<p className="text-muted-foreground">Loading consent options…</p>}>
+    <div className="mx-auto flex w-full max-w-3xl flex-col gap-8">
+      <PageHeader
+        eyebrow={<BackLink href={SETTINGS_PATH}>Back</BackLink>}
+        title="Consent"
+        description="Agree to or withdraw each consent at any time. Withdrawing stops the work that depends on it."
+      />
+      <Suspense fallback={<SkeletonList label="Loading consent options…" count={2} />}>
         <ConsentFromSearchParams searchParams={props.searchParams} />
       </Suspense>
-    </main>
+    </div>
   );
 }

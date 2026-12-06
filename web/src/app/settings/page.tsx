@@ -1,7 +1,21 @@
 import type { Metadata } from "next";
+import {
+  ChevronRight,
+  FileText,
+  Files,
+  KanbanSquare,
+  KeyRound,
+  LayoutList,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  UserRound,
+  Wrench,
+} from "lucide-react";
 import Link from "next/link";
 
 import { SignOutButton } from "@/components/auth/sign-out-button";
+import { PageHeader } from "@/components/ui/page-header";
 import { SETTINGS_ACCOUNT_PATH } from "@/lib/account-deletion";
 import { FEED_PATH, LISTINGS_PATH, ONBOARDING_PATH, TRACKER_PATH } from "@/lib/auth-paths";
 import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
@@ -16,51 +30,61 @@ export const metadata: Metadata = { title: "Settings · CareerLaunch" };
 const PAGES = [
   {
     href: FEED_PATH,
+    icon: Sparkles,
     title: "My feed",
     description: "Listings ranked by how well they match your skills and Preferences.",
   },
   {
     href: LISTINGS_PATH,
+    icon: LayoutList,
     title: "Listings",
     description: "Browse jobs and internships from the shared pool.",
   },
   {
     href: TRACKER_PATH,
+    icon: KanbanSquare,
     title: "My Tracker",
     description: "Your saved Listings, their Status and upcoming deadlines.",
   },
   {
     href: SETTINGS_CONSENT_PATH,
+    icon: ShieldCheck,
     title: "Consent",
     description: "Agree to or withdraw consent for provider runs and the shared pool.",
   },
   {
     href: SETTINGS_PROVIDER_KEY_PATH,
+    icon: KeyRound,
     title: "Provider Key",
     description: "Add, replace or delete the Apify token used to collect fresh Listings.",
   },
   {
     href: SETTINGS_RESUMES_PATH,
+    icon: FileText,
     title: "Resumes",
     description: "Upload Resume versions and choose the active one.",
   },
   {
     href: SETTINGS_DOCUMENTS_PATH,
+    icon: Files,
     title: "Documents",
     description: "Store cover letters, transcripts and certificates, and download them.",
   },
   {
     href: SETTINGS_SKILLS_PATH,
+    icon: Wrench,
     title: "Skill Profile",
     description: "Check the skills read from your Resume and add or remove skills.",
   },
   {
     href: SETTINGS_PREFERENCES_PATH,
+    icon: SlidersHorizontal,
     title: "Preferences",
     description: "Roles, locations, eligibility, Match Score threshold, alerts and time zone.",
   },
   {
     href: SETTINGS_ACCOUNT_PATH,
+    icon: UserRound,
     title: "Account",
     description: "Delete your account and all of your data.",
   },
@@ -70,29 +94,44 @@ const PAGES = [
 // link comes here.
 export default function SettingsPage() {
   return (
-    <main className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-6 px-6 py-16">
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <Link className="text-sm text-muted-foreground underline" href={ONBOARDING_PATH}>
+    <>
+      <PageHeader
+        eyebrow={
+          <Link
+            className="rounded-md text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
+            href={ONBOARDING_PATH}
+          >
             ‹ Onboarding
           </Link>
-          <h1 className="text-2xl font-semibold tracking-tight">Settings</h1>
-        </div>
-        <SignOutButton />
-      </div>
-      <ul className="flex flex-col gap-3" data-testid="settings-hub">
-        {PAGES.map((page) => (
-          <li key={page.href}>
+        }
+        title="Settings"
+        description="Your profile, consents, files and account."
+        actions={<SignOutButton />}
+      />
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="settings-hub">
+        {PAGES.map(({ href, icon: Icon, title, description }) => (
+          <li key={href} className="flex">
             <Link
-              href={page.href}
-              className="flex flex-col gap-1 rounded-lg border p-5 hover:bg-muted/50"
+              href={href}
+              className="group flex w-full items-start gap-4 rounded-xl border bg-card p-5 shadow-xs outline-none transition-[box-shadow,border-color] hover:border-primary/30 hover:shadow-md focus-visible:ring-3 focus-visible:ring-ring/40"
             >
-              <span className="font-medium">{page.title}</span>
-              <span className="text-sm text-muted-foreground">{page.description}</span>
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-accent text-accent-foreground">
+                <Icon className="size-5" aria-hidden="true" />
+              </span>
+              <span className="flex min-w-0 flex-1 flex-col gap-1">
+                <span className="flex items-center gap-1 font-medium">
+                  {title}
+                  <ChevronRight
+                    className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                    aria-hidden="true"
+                  />
+                </span>
+                <span className="text-sm text-muted-foreground">{description}</span>
+              </span>
             </Link>
           </li>
         ))}
       </ul>
-    </main>
+    </>
   );
 }
