@@ -24,6 +24,7 @@ from app.core.errors import (
     ConsentVersionMismatchError,
     InvalidInputError,
     NotFoundError,
+    ProviderBadResponseError,
     ProviderKeyUnreadableError,
     ProviderUnavailableError,
     UnauthorizedError,
@@ -37,6 +38,7 @@ from app.modules.accounts.models import Account, Consent, ProviderCredential
 from app.ports.provider_runner import (
     ProviderAccount,
     ProviderKeyInvalid,
+    ProviderResponseTooLarge,
     ProviderRunner,
     ProviderUnavailable,
 )
@@ -320,6 +322,8 @@ async def validate_provider_key(runner: ProviderRunner, token: SecretStr) -> Pro
         return await runner.validate_token(token)
     except ProviderKeyInvalid:
         raise InvalidInputError(["body", "token"], INVALID_PROVIDER_KEY) from None
+    except ProviderResponseTooLarge:
+        raise ProviderBadResponseError() from None
     except ProviderUnavailable:
         raise ProviderUnavailableError() from None
 

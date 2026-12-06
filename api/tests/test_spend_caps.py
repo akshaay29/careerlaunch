@@ -303,6 +303,12 @@ async def test_failed_run_with_no_recorded_cost_counts_at_its_cap(
     insert_run(runs_db, owner, "failed", error_kind="failed", cost="0.03")
     spend = await _month(owner)
     assert spend.spent == Decimal("0.28") and spend.committed == Decimal("0.28")
+    # start_unknown with no run id (Apify accepted the start but its answer was unreadable):
+    # it may be live and billing, so it counts at its cap too.
+    unknown = insert_run(runs_db, owner, "failed", error_kind="start_unknown", max_charge="0.10")
+    runs_db.execute("UPDATE app.provider_runs SET apify_run_id = NULL WHERE id = %s", (unknown,))
+    spend = await _month(owner)
+    assert spend.spent == Decimal("0.38")
 
 
 async def test_failed_null_cost_runs_count_against_the_monthly_cap(

@@ -62,8 +62,8 @@ npm run dev
 | `uv run python scripts/check_exposed_schema.py` | AD-1 check: nothing in `public`/`graphql_public`, RLS on, no grants to `anon`/`authenticated` |
 | `uv run python scripts/drain_local.py` | Run one job drain locally (`--every 300` to loop every 5 minutes, like pg_cron) |
 | `uv run python scripts/promote_admin.py <email>` | Make an existing account an admin (audited; see "Auth and roles") |
-| `uv run python scripts/block_listing.py block\|unblock --listing SOURCE:ID \| --url URL \| --company NAME` | Owner takedown of a Listing, URL or company (audited; local/ci only unless `--yes-prod`; see "Expiry, eviction and takedown") |
-| `uv run python scripts/seed_demo_listings.py` | Put ~30 fake demo Listings in the shared pool (local/ci only; idempotent; see "Listings") |
+| `uv run python scripts/block_listing.py block\|unblock --listing SOURCE:ID \| --url URL \| --company NAME` | Owner takedown of a Listing, URL or company (audited; `--yes-prod` needed with `ENVIRONMENT=prod` or a database host that is not loopback; see "Expiry, eviction and takedown") |
+| `uv run python scripts/seed_demo_listings.py` | Put ~30 fake demo Listings in the shared pool (local/ci and a loopback database host only; idempotent; see "Listings") |
 | `uv run alembic revision -m "..."` | New migration. Call `migrations.helpers.create_app_table_rls(table)` for every new table. |
 
 | Command (from `web/`) | Purpose |
@@ -114,14 +114,10 @@ during rotation) and is never in the OpenAPI schema.
 2. **Render env:** `DRAIN_SECRET=<secret>`.
 3. **GitHub `production` environment secrets:** `DRAIN_SECRET=<secret>` and
    `API_BASE_URL=https://<your-render-service>.onrender.com`.
-4. **Supabase Vault** (SQL editor; run once, placeholders only — never commit real values):
-
-   ```sql
-   select vault.create_secret('https://<your-render-service>.onrender.com/internal/jobs/drain', 'drain_url');
-   select vault.create_secret('<secret>', 'drain_secret');
-   -- to change a value later:
-   -- select vault.update_secret((select id from vault.secrets where name = 'drain_secret'), '<new secret>');
-   ```
+4. **Supabase Vault:** in the dashboard's **Vault UI** (Integrations, Vault, Add new secret),
+   not the SQL editor (it keeps every query you run, secret values included), create
+   `drain_url` = `https://<your-render-service>.onrender.com/internal/jobs/drain` and
+   `drain_secret` = the secret. Change a value later by editing the secret there.
 
    Then run the migrations (release workflow). Migration `0003` enables `pg_cron` + `pg_net`
    and schedules `careerlaunch-drain` (`*/5 * * * *`, `timeout_milliseconds := 90000`), which
@@ -184,6 +180,8 @@ Supabase dashboard → Authentication:
   `https://<vercel-domain>/**` (plus `http://localhost:3000/**` if you test locally against prod).
 - **Emails → Confirm signup:** paste `supabase/templates/confirmation.html` (links to
   `/auth/confirm`). "Confirm email" stays enabled (the default).
+- **Emails → SMTP Settings:** a custom SMTP sender. The built-in one only delivers to the
+  project's team members; then raise the email rate limit (Authentication → Rate Limits).
 - **Render env:** `SUPABASE_URL=https://<project-ref>.supabase.co`, and `SUPABASE_JWT_SECRET`
   only while the project still signs with the legacy HS256 secret.
 - **Vercel env:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`.
@@ -328,8 +326,9 @@ Supabase dashboard → Authentication:
   `uv run python scripts/seed_demo_listings.py` from `api/`. It creates (or relabels) a
   `demo` Source labelled "Demo data" and ingests ~30 invented Listings (`source_job_id`
   `demo-001`...) under it into the pool as the System collector, through the real pipeline;
-  running it again refreshes the same rows. It runs only with `ENVIRONMENT` `local` or `ci`.
-  Then sign in and open `/listings`.
+  running it again refreshes the same rows. It runs only with `ENVIRONMENT` `local` or `ci`
+  and a `DATABASE_URL` whose host is loopback (any other host exits 2, whatever `ENVIRONMENT`
+  says). Then sign in and open `/listings`.
 
 ## Provider Key (FR-28, AD-6, AD-12, Story 2.2)
 
@@ -502,8 +501,9 @@ ones too: a takedown wins) and writes an `admin_audit` row (`listings.block`, `a
 no query, fragment or trailing slash); a company on its trimmed, case-folded name. A matching
 draft is then never ingested again: it counts as `rejected`, is not an error and is not stored.
 `unblock` lifts it (audited as `listings.unblock`; deleted Listings are not restored; exit
-code 1 when there was no such takedown). The script runs only with `ENVIRONMENT` local or ci
-unless you pass `--yes-prod`.
+code 1 when there was no such takedown). The script needs `--yes-prod` whenever it could touch
+production: with `ENVIRONMENT=prod`, or when the `DATABASE_URL` host is not loopback (whatever
+`ENVIRONMENT` says).
 
 ## Search (FR-13, NFR-2, Story 2.6)
 
@@ -536,10 +536,16 @@ not the whole pool). `/listings?q=...` runs the same search in the web app.
 - `GET /api/v1/matches?ids=…` (`getMatchScores`, at most 50 ids, duplicates count once) returns
   `{listing_id, score, source}` for each id the Student can see; others are left out. The web
   app calls it once per search results page; on-request scores are never stored.
-- `POST /api/v1/listings/{id}/match/viewed` (`recordBreakdownViewed`, 204) records one
-  `matching.breakdown_opened` ops event with the Student's `owner_id` and `{"opened": 1}`: no
-  Listing, score or skill. The web app sends it only after the breakdown has loaded, so the
-  events count successful opens only (an open whose breakdown fails to load is not counted).
+- `POST /api/v1/listings/{id}/match/viewed` (`recordBreakdownViewed`, 204) records at most one
+  `matching.breakdown_opened` ops event per Student, Listing and UTC day, with the Student's
+  `owner_id`, `{"opened": 1}` and an opaque de-duplication key (`entity_type`
+  `breakdown_view`, `entity_id` a UUIDv5 of the Student, the Listing and the day): no Listing
+  id, score or skill. Repeats the same day answer 204 and write nothing. The key is
+  **pseudonymous, not anonymous**: anyone who can read `ops_events` (the owner only) and
+  knows a Student and a Listing id can recompute it for a day and so tell which Listing was
+  opened. The web app sends it
+  only after the breakdown has loaded, so the events count successful opens only (an open
+  whose breakdown fails to load is not counted).
 - **Metrics note (SM-4, share of Students who open breakdowns):** the numerator is a distinct
   count of `owner_id` over these events, e.g.
   `SELECT count(DISTINCT owner_id) FROM app.ops_events WHERE kind = 'matching.breakdown_opened'

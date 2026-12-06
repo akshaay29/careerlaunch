@@ -26,7 +26,8 @@ Runs (Story 2.3), same headers and the same transport mapping:
 * ``get_run``: ``GET /v2/actor-runs/<id>``: ``data.status``, ``data.usageTotalUsd`` and
   ``data.defaultDatasetId``. The transitional ``TIMING-OUT`` and ``ABORTING`` read as
   ``RUNNING`` (poll again).
-* ``fetch_items``: ``GET /v2/datasets/<id>/items?format=json&clean=true&limit=<n>``.
+* ``fetch_items``: ``GET /v2/datasets/<id>/items?format=json&clean=true&offset=<o>&limit=<n>``,
+  paged by :data:`FETCH_PAGE_SIZE` items so each response stays far under the size cap.
 * ``abort_run``: ``POST /v2/actor-runs/<id>/abort``; best effort: any error is logged (type
   and status only) and swallowed, and aborting a finished run is harmless.
 * Status mapping for run calls: 401 :class:`ProviderKeyInvalid`; 402 and 403
@@ -39,11 +40,20 @@ Runs (Story 2.3), same headers and the same transport mapping:
 Billing cycle (Story 2.4): ``billing_cycle_end`` reads ``data.monthlyUsageCycle.endAt``
 (ISO 8601, UTC) from ``GET /v2/users/me/limits``. It never raises: any failure is logged and
 gives None.
+
+Response size: every response body is streamed and read up to ``max_response_bytes``
+(``APIFY_MAX_RESPONSE_BYTES``, 10 MiB by default), the dataset download included. A body over
+the cap (by ``Content-Length``, or while streaming, counting decoded bytes) is never held
+whole: :class:`ProviderResponseTooLarge` (a :class:`ProviderUnavailable`) is raised and logged
+by its type only. A non-2xx answer is never "too large": only its first
+:data:`ERROR_PREFIX_BYTES` are read, and it is mapped by its status as usual.
 """
 
+import json as jsonlib
 import logging
 import math
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
@@ -51,11 +61,12 @@ from typing import Any
 import httpx
 from pydantic import SecretStr
 
-from app.core.config import ACTOR_RE, Settings, get_settings
+from app.core.config import ACTOR_RE, DEFAULT_APIFY_MAX_RESPONSE_BYTES, Settings, get_settings
 from app.ports.provider_runner import (
     ProviderAccount,
     ProviderKeyInvalid,
     ProviderRejected,
+    ProviderResponseTooLarge,
     ProviderUnavailable,
     RejectionKind,
     RunState,
@@ -65,6 +76,10 @@ from app.ports.provider_runner import (
 logger = logging.getLogger("app.adapters.apify")
 
 DEFAULT_TIMEOUT_SECONDS = 15.0
+# Dataset items fetched per request: a normal page is far under the response size cap.
+FETCH_PAGE_SIZE = 100
+# How much of a non-2xx body is read (enough for Apify's error type).
+ERROR_PREFIX_BYTES = 64 * 1024
 INTEGRATION_HEADER = "x-apify-integration-platform"
 INSUFFICIENT_PERMISSIONS = "insufficient-permissions"
 # Error types about exhausted usage or credit (Apify uses e.g.
@@ -83,7 +98,19 @@ _STATUSES: dict[str, RunStatus] = {
 }
 
 
-def _error_type(response: httpx.Response) -> str | None:
+@dataclass(frozen=True)
+class _Reply:
+    """A response read within the size cap: its status and its (decoded) body."""
+
+    status_code: int
+    content: bytes
+
+    def json(self) -> Any:
+        """The body as JSON (``ValueError`` when it is not)."""
+        return jsonlib.loads(self.content)
+
+
+def _error_type(response: _Reply) -> str | None:
     try:
         body = response.json()
     except ValueError:
@@ -123,11 +150,15 @@ class ApifyProviderRunner:
         *,
         transport: httpx.AsyncBaseTransport | None = None,
         timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        max_response_bytes: int = DEFAULT_APIFY_MAX_RESPONSE_BYTES,
     ) -> None:
+        if max_response_bytes < 1:
+            raise ValueError("max_response_bytes must be positive")
         self._base = api_base.rstrip("/")
         self._platform = integration_platform
         self._transport = transport
         self._timeout = timeout
+        self._max_bytes = max_response_bytes
 
     def __repr__(self) -> str:
         return f"ApifyProviderRunner(api_base={self._base!r})"
@@ -140,9 +171,11 @@ class ApifyProviderRunner:
         *,
         params: dict[str, str] | None = None,
         json: dict[str, Any] | None = None,
-    ) -> httpx.Response:
-        """One request with the bearer token and the integration header. Transport failures
-        are :class:`ProviderUnavailable`; mapping the status is the caller's job."""
+    ) -> _Reply:
+        """One request with the bearer token and the integration header, its body streamed
+        and read up to the size cap. Transport failures are :class:`ProviderUnavailable` and
+        a body over the cap :class:`ProviderResponseTooLarge`; mapping the status is the
+        caller's job."""
         if not isinstance(token, SecretStr):
             raise TypeError("token must be a SecretStr")
         try:
@@ -152,7 +185,7 @@ class ApifyProviderRunner:
                 timeout=self._timeout,
                 follow_redirects=False,
             ) as client:
-                return await client.request(
+                async with client.stream(
                     method,
                     path,
                     params=params,
@@ -162,13 +195,41 @@ class ApifyProviderRunner:
                         INTEGRATION_HEADER: self._platform,
                         "Accept": "application/json",
                     },
-                )
+                ) as response:
+                    return _Reply(response.status_code, await self._read_capped(response))
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             # HTTPError covers timeouts, transport errors and UnsupportedProtocol; a malformed
             # base URL raises InvalidURL, which is not an HTTPError.
             # Only the exception type: an httpx message can echo the request.
             logger.warning("apify_request_failed", extra={"exc_type": type(exc).__name__})
             raise ProviderUnavailable(f"Apify request failed: {type(exc).__name__}") from None
+
+    async def _read_capped(self, response: httpx.Response) -> bytes:
+        """The body, refused as soon as it is over the cap: first by ``Content-Length``, then
+        while streaming (decoded bytes), so an oversized body is never held whole. A non-2xx
+        body is cut to its first :data:`ERROR_PREFIX_BYTES` instead (never refused)."""
+        if not 200 <= response.status_code < 300:
+            prefix = bytearray()
+            async for chunk in response.aiter_bytes():
+                prefix += chunk
+                if len(prefix) >= ERROR_PREFIX_BYTES:
+                    break
+            return bytes(prefix[:ERROR_PREFIX_BYTES])
+        declared = response.headers.get("content-length", "").strip()
+        if declared.isascii() and declared.isdecimal() and int(declared) > self._max_bytes:
+            self._too_large()
+        body = bytearray()
+        async for chunk in response.aiter_bytes():
+            body += chunk
+            if len(body) > self._max_bytes:
+                self._too_large()
+        return bytes(body)
+
+    def _too_large(self) -> None:
+        logger.warning(
+            "apify_response_too_large", extra={"exc_type": ProviderResponseTooLarge.__name__}
+        )
+        raise ProviderResponseTooLarge(f"Apify response is larger than {self._max_bytes} bytes")
 
     async def validate_token(self, token: SecretStr) -> ProviderAccount:
         response = await self._send("GET", "/v2/users/me", token)
@@ -291,18 +352,30 @@ class ApifyProviderRunner:
         self, token: SecretStr, dataset_id: str, *, limit: int
     ) -> list[dict[str, Any]]:
         _check_id(dataset_id, "dataset_id")
-        if limit < 1:
-            return []
-        body = await self._run_call(
-            "GET",
-            f"/v2/datasets/{dataset_id}/items",
-            token,
-            params={"format": "json", "clean": "true", "limit": str(limit)},
-        )
-        if not isinstance(body, list):
-            logger.warning("apify_bad_response", extra={"call": "fetch_items"})
-            raise ProviderUnavailable("Apify returned an unexpected dataset response")
-        return [item for item in body[:limit] if isinstance(item, dict)]
+        items: list[dict[str, Any]] = []
+        offset = 0
+        while offset < limit:
+            page_limit = min(FETCH_PAGE_SIZE, limit - offset)
+            body = await self._run_call(
+                "GET",
+                f"/v2/datasets/{dataset_id}/items",
+                token,
+                params={
+                    "format": "json",
+                    "clean": "true",
+                    "offset": str(offset),
+                    "limit": str(page_limit),
+                },
+            )
+            if not isinstance(body, list):
+                logger.warning("apify_bad_response", extra={"call": "fetch_items"})
+                raise ProviderUnavailable("Apify returned an unexpected dataset response")
+            page = body[:page_limit]
+            items.extend(item for item in page if isinstance(item, dict))
+            offset += len(page)
+            if len(page) < page_limit:
+                break  # the dataset has no more items
+        return items
 
     async def abort_run(self, token: SecretStr, run_id: str) -> None:
         _check_id(run_id, "run_id")
@@ -330,4 +403,8 @@ class ApifyProviderRunner:
 def from_settings(settings: Settings | None = None) -> ApifyProviderRunner:
     """The production adapter, from ``APIFY_API_BASE`` and ``APIFY_INTEGRATION_PLATFORM``."""
     settings = settings or get_settings()
-    return ApifyProviderRunner(settings.apify_api_base, settings.apify_integration_platform)
+    return ApifyProviderRunner(
+        settings.apify_api_base,
+        settings.apify_integration_platform,
+        max_response_bytes=settings.apify_max_response_bytes,
+    )

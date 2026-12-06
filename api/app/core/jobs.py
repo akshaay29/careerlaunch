@@ -68,10 +68,13 @@ async def _configure_connection(conn: psycopg.AsyncConnection[Any]) -> None:
 
 
 def _make_connector() -> PsycopgConnector:
+    """Procrastinate's own pool: at most ``JOBS_POOL_MAX_SIZE`` connections (part of the
+    connection budget in docs/go-live.md)."""
+    settings = get_settings()
     return PsycopgConnector(
-        conninfo=to_libpq_url(get_settings().sqlalchemy_url),
+        conninfo=to_libpq_url(settings.sqlalchemy_url),
         min_size=1,
-        max_size=4,
+        max_size=settings.jobs_pool_max_size,
         configure=_configure_connection,
     )
 

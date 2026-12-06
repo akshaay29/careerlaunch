@@ -277,12 +277,17 @@ def test_the_drain_http_result_is_read_from_pg_net(sync_conn: psycopg.Connection
     sync_conn.execute("CREATE TABLE net._http_response (status_code int, created timestamptz)")
     sync_conn.execute(
         "INSERT INTO net._http_response VALUES (503, now() - interval '1 minute'), "
-        "(200, now() - interval '2 hours')"
+        "(302, now() - interval '1 minute'), (202, now() - interval '2 hours')"
     )
     failing = glc.check_drain_http(sync_conn)
-    assert failing.status == "FAIL" and "no HTTP 200" in failing.detail
-    sync_conn.execute("INSERT INTO net._http_response VALUES (200, now() - interval '3 minutes')")
-    assert glc.check_drain_http(sync_conn).status == "PASS"
+    assert failing.status == "FAIL" and "no HTTP 2xx" in failing.detail
+    # The drain answers 202 (it drains after responding): any 2xx in the window passes.
+    sync_conn.execute("INSERT INTO net._http_response VALUES (202, now() - interval '3 minutes')")
+    passing = glc.check_drain_http(sync_conn)
+    assert passing.status == "PASS" and "HTTP 202" in passing.detail
+    sync_conn.execute("INSERT INTO net._http_response VALUES (200, now() - interval '1 minute')")
+    passing = glc.check_drain_http(sync_conn)
+    assert passing.status == "PASS" and "HTTP 200" in passing.detail  # the latest 2xx
 
 
 def test_a_database_error_is_a_fail_line_and_later_checks_still_run(
@@ -319,3 +324,31 @@ def test_an_invalid_url_or_a_crashing_check_is_a_fail_line(
 
     crashed = glc.guarded(sync_conn, "custom", crashing)
     assert crashed == glc.Result("FAIL", "custom", "check failed: RuntimeError")
+
+
+def test_the_manual_steps_and_the_go_live_doc_cover_the_launch_setup() -> None:
+    """The pre-launch review's operator items appear in the MANUAL text and in
+    docs/go-live.md. Key facts only (case and line breaks ignored), not exact sentences."""
+    from pathlib import Path
+
+    def norm(text: str) -> str:
+        return " ".join(text.split()).lower()
+
+    manual = norm(" ".join(detail for _, detail in glc.MANUAL_STEPS))
+    doc = norm((Path(glc.API_DIR).parent / "docs" / "go-live.md").read_text(encoding="utf-8"))
+    common = (
+        "smtp", "rate limit", "redirect url", "vault ui", "sslmode=require", "service_role",
+        "sb_secret_", 'database_url="$migration_database_url"', "pg_trgm", "0003",
+        "storage", "7 days", "engines",
+    )
+    for fact in common:
+        assert fact in manual, fact
+        assert fact in doc, fact
+    for fact in ("https://<web>/**", "pg_dump", "server's", "not in the dump",
+                 "deployment branches", "8 per instance", "deploy-time peak",
+                 "automatically expose system environment variables"):
+        assert fact in doc, fact
+    order = ["1. **supabase**", "2. **render api**", "3. **vercel**",
+             "4. **github `production` environment**", "5. **operator shell**"]
+    positions = [doc.index(step) for step in order]
+    assert positions == sorted(positions)
