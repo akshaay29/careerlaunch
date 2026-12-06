@@ -1,11 +1,13 @@
 "use client";
 
+import { Bookmark, BookmarkCheck } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
 import { saveListing } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
+import { Spinner } from "@/components/ui/spinner";
 import { SAVED_LABEL, SAVE_LABEL, SAVING_LABEL, trackerPath } from "@/lib/tracker";
 
 /**
@@ -57,8 +59,9 @@ export function SaveListingButton({
 
   if (saved) {
     return (
-      <Button asChild size="sm" variant="outline">
+      <Button asChild size="sm" variant="secondary">
         <Link href={trackerPath(saved)} data-testid="listing-saved">
+          <BookmarkCheck className="text-primary" aria-hidden="true" />
           {SAVED_LABEL}
         </Link>
       </Button>
@@ -74,16 +77,17 @@ export function SaveListingButton({
         onClick={onSave}
         data-testid="listing-save"
       >
+        {busy ? <Spinner /> : <Bookmark aria-hidden="true" />}
         {busy ? SAVING_LABEL : SAVE_LABEL}
       </Button>
       {signedOut ? (
-        <span role="alert" className="text-xs">
+        <span role="alert" className="max-w-56 text-right text-xs">
           Your session has ended.{" "}
           <LogInAgainLink />
         </span>
       ) : null}
       {error ? (
-        <span role="alert" className="text-xs text-destructive">
+        <span role="alert" className="max-w-56 text-right text-xs text-destructive">
           {error}
         </span>
       ) : null}

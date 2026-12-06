@@ -1,11 +1,18 @@
 "use client";
 
+import { Plus } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 import { addExternalJob } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import {
   ADD_EXTERNAL_JOB_PATH,
   DESCRIPTION_MAX,
@@ -49,7 +56,6 @@ function takeDraft(): ManualJobForm | null {
   }
 }
 
-const INPUT = "rounded-md border bg-transparent px-3 py-2 text-sm";
 const FAILURE = "Could not add this job. Try again.";
 
 // Form key -> the API field its error is reported on.
@@ -84,7 +90,7 @@ function Field({
         {label}
       </label>
       {children}
-      {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      {hint ? <div className="text-xs text-muted-foreground">{hint}</div> : null}
       {error ? (
         <p id={errorId} role="alert" className="text-sm text-destructive">
           {error}
@@ -186,176 +192,195 @@ export function AddExternalJobForm() {
   const announcement = counterAnnouncement(form.description);
 
   return (
-    <form className="flex flex-col gap-5" onSubmit={onSubmit} noValidate data-testid="add-external-job">
-      <Field
-        label="Link to the job"
-        htmlFor={id("url")}
-        error={errors.url}
-        errorId={errorId("url")}
-        hint={<span id={urlNoteId}>{URL_NOTE}</span>}
-      >
-        <input
-          id={id("url")}
-          type="url"
-          inputMode="url"
-          autoComplete="off"
-          className={INPUT}
-          value={form.url}
-          placeholder="https://"
-          aria-invalid={invalid("url")}
-          aria-describedby={describedBy("url", urlNoteId)}
-          disabled={busy}
-          onChange={(e) => set("url", e.target.value)}
-        />
-      </Field>
-
-      <Field
-        label="Title"
-        htmlFor={id("title")}
-        error={errors.title}
-        errorId={errorId("title")}
-        hint={
-          form.title.trim()
-            ? undefined
-            : preview
-              ? `Leave empty to use "${preview}".`
-              : "Required unless you give a link."
-        }
-      >
-        <input
-          id={id("title")}
-          type="text"
-          className={INPUT}
-          value={form.title}
-          aria-invalid={invalid("title")}
-          aria-describedby={describedBy("title")}
-          disabled={busy}
-          onChange={(e) => set("title", e.target.value)}
-        />
-      </Field>
-
-      <div className="grid gap-5 sm:grid-cols-2">
-        <Field label="Company" htmlFor={id("company")} error={errors.company} errorId={errorId("company")}>
-          <input
-            id={id("company")}
-            type="text"
-            className={INPUT}
-            value={form.company}
-            aria-invalid={invalid("company")}
-            aria-describedby={describedBy("company")}
-            disabled={busy}
-            onChange={(e) => set("company", e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Location"
-          htmlFor={id("location")}
-          error={errors.location}
-          errorId={errorId("location")}
-        >
-          <input
-            id={id("location")}
-            type="text"
-            className={INPUT}
-            value={form.location}
-            aria-invalid={invalid("location")}
-            aria-describedby={describedBy("location")}
-            disabled={busy}
-            onChange={(e) => set("location", e.target.value)}
-          />
-        </Field>
-        <Field
-          label="Job type"
-          htmlFor={id("job_type")}
-          error={errors.job_type}
-          errorId={errorId("job_type")}
-        >
-          <select
-            id={id("job_type")}
-            className={INPUT}
-            value={form.jobType}
-            aria-invalid={invalid("job_type")}
-            aria-describedby={describedBy("job_type")}
-            disabled={busy}
-            onChange={(e) => set("jobType", e.target.value as ManualJobForm["jobType"])}
+    <form className="flex flex-col gap-6" onSubmit={onSubmit} noValidate data-testid="add-external-job">
+      <Card>
+        <CardHeader>
+          <CardTitle>The job</CardTitle>
+          <CardDescription>A link, a title, or both.</CardDescription>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-5">
+          <Field
+            label="Link to the job"
+            htmlFor={id("url")}
+            error={errors.url}
+            errorId={errorId("url")}
+            hint={<span id={urlNoteId}>{URL_NOTE}</span>}
           >
-            <option value="">Not specified</option>
-            <option value="internship">Internship</option>
-            <option value="full_time">Full-time</option>
-          </select>
-        </Field>
-        <Field
-          label="Deadline"
-          htmlFor={id("deadline")}
-          error={errors.deadline}
-          errorId={errorId("deadline")}
-        >
-          <input
-            id={id("deadline")}
-            type="date"
-            min={MIN_DEADLINE}
-            className={INPUT}
-            value={form.deadline}
-            aria-invalid={invalid("deadline")}
-            aria-describedby={describedBy("deadline")}
-            disabled={busy}
-            onChange={(e) => set("deadline", e.target.value)}
-          />
-        </Field>
-      </div>
+            <Input
+              id={id("url")}
+              type="url"
+              inputMode="url"
+              autoComplete="off"
+              value={form.url}
+              placeholder="https://"
+              aria-invalid={invalid("url")}
+              aria-describedby={describedBy("url", urlNoteId)}
+              disabled={busy}
+              onChange={(e) => set("url", e.target.value)}
+            />
+          </Field>
 
-      <Field
-        label="Description (optional)"
-        htmlFor={id("description")}
-        error={errors.description}
-        errorId={errorId("description")}
-        hint={
-          <span className="flex justify-between gap-4">
-            <span>Only you can see it. It helps score this job against your skills.</span>
-            <span id={counterId} className={descriptionOver ? "text-destructive" : undefined}>
-              {descriptionCounter(form.description)}
-            </span>
-            {/* Announced only near or over the limit, not on every keystroke. */}
-            <span className="sr-only" aria-live="polite">
-              {announcement ?? ""}
-            </span>
-          </span>
-        }
-      >
-        <textarea
-          id={id("description")}
-          className={`${INPUT} min-h-40`}
-          value={form.description}
-          aria-invalid={invalid("description")}
-          aria-describedby={describedBy("description", counterId)}
-          disabled={busy}
-          onChange={(e) => set("description", e.target.value)}
-        />
-      </Field>
+          <Field
+            label="Title"
+            htmlFor={id("title")}
+            error={errors.title}
+            errorId={errorId("title")}
+            hint={
+              form.title.trim()
+                ? undefined
+                : preview
+                  ? `Leave empty to use "${preview}".`
+                  : "Required unless you give a link."
+            }
+          >
+            <Input
+              id={id("title")}
+              type="text"
+              value={form.title}
+              aria-invalid={invalid("title")}
+              aria-describedby={describedBy("title")}
+              disabled={busy}
+              onChange={(e) => set("title", e.target.value)}
+            />
+          </Field>
+
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Details</CardTitle>
+        </CardHeader>
+        <CardContent className="grid gap-5 sm:grid-cols-2">
+            <Field label="Company" htmlFor={id("company")} error={errors.company} errorId={errorId("company")}>
+              <Input
+                id={id("company")}
+                type="text"
+                value={form.company}
+                aria-invalid={invalid("company")}
+                aria-describedby={describedBy("company")}
+                disabled={busy}
+                onChange={(e) => set("company", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Location"
+              htmlFor={id("location")}
+              error={errors.location}
+              errorId={errorId("location")}
+            >
+              <Input
+                id={id("location")}
+                type="text"
+                value={form.location}
+                aria-invalid={invalid("location")}
+                aria-describedby={describedBy("location")}
+                disabled={busy}
+                onChange={(e) => set("location", e.target.value)}
+              />
+            </Field>
+            <Field
+              label="Job type"
+              htmlFor={id("job_type")}
+              error={errors.job_type}
+              errorId={errorId("job_type")}
+            >
+              <Select
+                id={id("job_type")}
+                value={form.jobType}
+                aria-invalid={invalid("job_type")}
+                aria-describedby={describedBy("job_type")}
+                disabled={busy}
+                onChange={(e) => set("jobType", e.target.value as ManualJobForm["jobType"])}
+              >
+                <option value="">Not specified</option>
+                <option value="internship">Internship</option>
+                <option value="full_time">Full-time</option>
+              </Select>
+            </Field>
+            <Field
+              label="Deadline"
+              htmlFor={id("deadline")}
+              error={errors.deadline}
+              errorId={errorId("deadline")}
+            >
+              <Input
+                id={id("deadline")}
+                type="date"
+                min={MIN_DEADLINE}
+                value={form.deadline}
+                aria-invalid={invalid("deadline")}
+                aria-describedby={describedBy("deadline")}
+                disabled={busy}
+                onChange={(e) => set("deadline", e.target.value)}
+              />
+            </Field>
+        </CardContent>
+      </Card>
+
+      <Card>
+        <CardContent>
+          <Field
+            label="Description (optional)"
+            htmlFor={id("description")}
+            error={errors.description}
+            errorId={errorId("description")}
+            hint={
+              <span className="flex justify-between gap-4">
+                <span>Only you can see it. It helps score this job against your skills.</span>
+                <span id={counterId} className={descriptionOver ? "text-destructive" : undefined}>
+                  {descriptionCounter(form.description)}
+                </span>
+                {/* Announced only near or over the limit, not on every keystroke. */}
+                <span className="sr-only" aria-live="polite">
+                  {announcement ?? ""}
+                </span>
+              </span>
+            }
+          >
+            <Textarea
+              id={id("description")}
+              className="min-h-40"
+              value={form.description}
+              aria-invalid={invalid("description")}
+              aria-describedby={describedBy("description", counterId)}
+              disabled={busy}
+              onChange={(e) => set("description", e.target.value)}
+            />
+          </Field>
+        </CardContent>
+      </Card>
 
       {signedOut ? (
-        <p role="alert" className="text-sm" data-testid="add-external-job-signed-out">
-          Your session has ended. Your draft is kept in this tab.{" "}
-          <LogInAgainLink next={ADD_EXTERNAL_JOB_PATH} />{" "}
-          and come back to add it.
-        </p>
+        <Alert variant="warning">
+          <p role="alert" className="text-sm" data-testid="add-external-job-signed-out">
+            Your session has ended. Your draft is kept in this tab.{" "}
+            <LogInAgainLink next={ADD_EXTERNAL_JOB_PATH} />{" "}
+            and come back to add it.
+          </p>
+        </Alert>
       ) : null}
 
       {errors.form ? (
-        <p role="alert" className="text-sm text-destructive">
-          {errors.form}
-        </p>
+        <Alert variant="destructive">
+          <AlertDescription>
+            <p role="alert" className="text-destructive">
+              {errors.form}
+            </p>
+          </AlertDescription>
+        </Alert>
       ) : null}
 
-      <div>
-        <Button type="submit" disabled={busy}>
+      <div className="flex flex-col-reverse gap-3 border-t pt-6 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-xs text-muted-foreground">
+          The job is saved to your Tracker and scored like any other Listing. Description up to{" "}
+          {DESCRIPTION_MAX.toLocaleString("en-GB")} characters.
+        </p>
+        <Button type="submit" size="lg" disabled={busy} className="shrink-0">
+          {busy ? <Spinner /> : <Plus aria-hidden="true" />}
           {busy ? "Adding…" : "Add job"}
         </Button>
       </div>
-      <p className="text-xs text-muted-foreground">
-        The job is saved to your Tracker and scored like any other Listing. Description up to{" "}
-        {DESCRIPTION_MAX.toLocaleString("en-GB")} characters.
-      </p>
     </form>
   );
 }

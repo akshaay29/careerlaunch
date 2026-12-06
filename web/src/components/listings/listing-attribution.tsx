@@ -1,3 +1,5 @@
+import { ExternalLink } from "lucide-react";
+
 import type { ListingOut } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
@@ -18,7 +20,7 @@ export function ListingAttribution({
 }) {
   return (
     <div className="flex flex-col gap-0.5 text-xs text-muted-foreground" data-testid="listing-attribution">
-      <span data-testid="listing-source">{sourceLine(listing)}</span>
+      <span className="font-medium" data-testid="listing-source">{sourceLine(listing)}</span>
       <span>{NOT_AFFILIATED_NOTICE}</span>
     </div>
   );
@@ -40,6 +42,7 @@ export function ApplyLink({
     <Button asChild size="sm">
       <a href={href} target="_blank" rel="noopener noreferrer nofollow" data-testid="listing-apply">
         {applyLabel(listing)}
+        <ExternalLink aria-hidden="true" />
       </a>
     </Button>
   );

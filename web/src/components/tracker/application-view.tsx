@@ -1,5 +1,6 @@
 "use client";
 
+import { Building2, CalendarClock, ExternalLink, FileSearch, Trash2 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
@@ -28,7 +29,22 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { SkeletonList } from "@/components/ui/skeleton";
+import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import { ADDED_BY_YOU, formatDate, listingPath, safeExternalUrl } from "@/lib/listings";
 import { ALREADY_ADDED_NOTICE } from "@/lib/manual-listing";
 import {
@@ -47,6 +63,8 @@ import {
   statusActions,
   statusLabel,
 } from "@/lib/tracker";
+
+import { StatusBadge } from "./status-badge";
 
 const RESUME_PAGE = 50;
 
@@ -300,40 +318,47 @@ export function ApplicationView({ id }: { id: string }) {
   }
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading Application…</p>;
+    return <SkeletonList label="Loading Application…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          Your session has ended.{" "}
+          <LogInAgainLink />
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "not-found") {
     return (
-      <p className="text-muted-foreground" data-testid="application-not-found">
-        This Application does not exist.
-      </p>
+      <EmptyState
+        icon={FileSearch}
+        title="This Application does not exist."
+        data-testid="application-not-found"
+      />
     );
   }
   if (load.kind === "error") {
     return (
-      <div className="flex flex-col items-start gap-3">
+      <Alert variant="destructive">
         <p role="alert" className="text-destructive">
           Could not load this Application ({load.message}).
         </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            setLoad({ kind: "loading" });
-            void loadAll(id);
-          }}
-        >
-          Try again
-        </Button>
-      </div>
+        <div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoad({ kind: "loading" });
+              void loadAll(id);
+            }}
+          >
+            Try again
+          </Button>
+        </div>
+      </Alert>
     );
   }
 
@@ -349,14 +374,25 @@ export function ApplicationView({ id }: { id: string }) {
   return (
     <article className="flex flex-col gap-6" data-testid="application">
       {alreadyAdded ? (
-        <p role="status" className="rounded-md border p-3 text-sm" data-testid="already-added">
-          {ALREADY_ADDED_NOTICE}
-        </p>
+        <Alert variant="info" role="status" data-testid="already-added">
+          <AlertDescription className="text-foreground">{ALREADY_ADDED_NOTICE}</AlertDescription>
+        </Alert>
       ) : null}
-      <header className="flex flex-col gap-2">
-        <h1 className="text-2xl font-semibold tracking-tight break-words">
+      <header className="flex flex-col gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusBadge status={application.status} />
+          {application.is_manual ? (
+            <Badge variant="outline" data-testid="application-added-by-you">
+              {ADDED_BY_YOU}
+            </Badge>
+          ) : null}
+        </div>
+        <h1 className="text-2xl font-semibold tracking-tight break-words sm:text-3xl">
           {application.listing_available && application.listing_id ? (
-            <Link className="hover:underline" href={listingPath(application.listing_id)}>
+            <Link
+              className="underline-offset-4 hover:text-primary hover:underline"
+              href={listingPath(application.listing_id)}
+            >
               {application.title}
             </Link>
           ) : (
@@ -364,24 +400,28 @@ export function ApplicationView({ id }: { id: string }) {
           )}
         </h1>
         {application.company ? (
-          <p className="text-muted-foreground break-words">{application.company}</p>
-        ) : null}
-        {application.is_manual ? (
-          <p className="text-xs text-muted-foreground" data-testid="application-added-by-you">
-            {ADDED_BY_YOU}
+          <p className="flex items-center gap-1.5 text-muted-foreground break-words">
+            <Building2 className="size-4 shrink-0" aria-hidden="true" />
+            {application.company}
           </p>
         ) : null}
-        {deadline ? <p className="text-sm">Apply by {deadline}</p> : null}
+        {deadline ? (
+          <p className="flex items-center gap-1.5 text-sm">
+            <CalendarClock className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+            Apply by {deadline}
+          </p>
+        ) : null}
         {!application.listing_available ? (
-          <p className="text-sm text-muted-foreground" data-testid="application-unavailable">
+          <Badge variant="warning" data-testid="application-unavailable">
             {NOT_AVAILABLE_NOTICE}
-          </p>
+          </Badge>
         ) : null}
         {href ? (
           <div>
-            <Button asChild size="sm">
+            <Button asChild>
               <a href={href} target="_blank" rel="noopener noreferrer nofollow">
                 Apply
+                <ExternalLink aria-hidden="true" />
               </a>
             </Button>
           </div>
@@ -389,24 +429,32 @@ export function ApplicationView({ id }: { id: string }) {
       </header>
 
       {application.is_manual && application.description ? (
-        <section className="flex flex-col gap-2">
-          <h2 className="text-sm font-medium">Description</h2>
-          {/* Plain text, whitespace kept: never rendered as HTML. */}
-          <p
-            className="rounded-md border p-3 text-sm break-words whitespace-pre-wrap"
-            data-testid="application-description"
-          >
-            {application.description}
-          </p>
-        </section>
+        <Card>
+          <CardHeader>
+            <CardTitle>Description</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {/* Plain text, whitespace kept: never rendered as HTML. */}
+            <p
+              className="text-sm leading-relaxed break-words whitespace-pre-wrap"
+              data-testid="application-description"
+            >
+              {application.description}
+            </p>
+          </CardContent>
+        </Card>
       ) : null}
 
-      <section className="flex flex-col gap-3" aria-labelledby={statusId}>
-        <h2 id={statusId} className="text-sm font-medium">
-          Status: <span data-testid="application-status">{statusLabel(application.status)}</span>
-        </h2>
+      <Card aria-labelledby={statusId} role="region">
+        <CardHeader>
+          <CardTitle id={statusId} className="flex flex-wrap items-center gap-2">
+            Status:{" "}
+            <span data-testid="application-status">{statusLabel(application.status)}</span>
+          </CardTitle>
+          {actions.length > 0 ? <CardDescription>Move this Application to:</CardDescription> : null}
+        </CardHeader>
         {actions.length > 0 ? (
-          <div className="flex flex-wrap gap-2">
+          <CardContent className="flex flex-wrap gap-2">
             {actions.map((action) => (
               <StatusButton
                 key={action.status}
@@ -415,124 +463,163 @@ export function ApplicationView({ id }: { id: string }) {
                 onMove={(to) => void move(to)}
               />
             ))}
-          </div>
+          </CardContent>
         ) : null}
-      </section>
+      </Card>
 
       {message ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message}
-        </p>
+        <Alert variant="destructive">
+          <p role="alert" className="text-destructive">
+            {message}
+          </p>
+        </Alert>
       ) : null}
 
-      <section className="flex flex-col gap-2">
-        <label htmlFor={notesId} className="text-sm font-medium">
-          Notes
-        </label>
-        <textarea
-          id={notesId}
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-          rows={5}
-          className="rounded-md border bg-background px-3 py-2 text-sm"
-          aria-invalid={notesProblem ? true : undefined}
-        />
-        {notesProblem ? <p className="text-xs text-destructive">{notesProblem}</p> : null}
-        <div>
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy !== null || notesProblem !== null}
-            onClick={() => update({ notes }, "notes")}
-          >
-            {busy === "notes" ? "Saving…" : "Save"}
-          </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">Up to {NOTES_MAX} characters.</p>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>Details</CardTitle>
+        </CardHeader>
+        <CardContent className="flex flex-col gap-6">
+          <section className="flex flex-col gap-2">
+            <label htmlFor={notesId} className="text-sm font-medium">
+              Notes
+            </label>
+            <Textarea
+              id={notesId}
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              rows={5}
+              aria-invalid={notesProblem ? true : undefined}
+              aria-describedby={`${notesId}-hint`}
+            />
+            {notesProblem ? <p className="text-xs text-destructive">{notesProblem}</p> : null}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p id={`${notesId}-hint`} className="text-xs text-muted-foreground">
+                Up to {NOTES_MAX} characters.
+              </p>
+              <Button
+                type="button"
+                size="sm"
+                disabled={busy !== null || notesProblem !== null}
+                onClick={() => update({ notes }, "notes")}
+              >
+                {busy === "notes" ? <Spinner /> : null}
+                {busy === "notes" ? "Saving…" : "Save"}
+              </Button>
+            </div>
+          </section>
 
-      <section className="flex flex-col gap-2">
-        <label htmlFor={appliedId} className="text-sm font-medium">
-          Applied on
-        </label>
-        <div className="flex flex-wrap items-center gap-2">
-          <input
-            id={appliedId}
-            type="date"
-            value={appliedOn}
-            min={MIN_APPLIED_ON}
-            max={application.today}
-            disabled={busy !== null}
-            onChange={(e) => setAppliedOn(e.target.value)}
-            onBlur={commitAppliedOn}
-            className="w-fit rounded-md border bg-background px-3 py-1.5 text-sm"
-          />
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            disabled={busy !== null || !appliedChanged}
-            onClick={commitAppliedOn}
-          >
-            {busy === "applied_on" ? "Saving…" : "Save date"}
-          </Button>
-        </div>
-      </section>
+          <div className="grid gap-6 sm:grid-cols-2">
+            <section className="flex flex-col gap-2">
+              <label htmlFor={appliedId} className="text-sm font-medium">
+                Applied on
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id={appliedId}
+                  type="date"
+                  value={appliedOn}
+                  min={MIN_APPLIED_ON}
+                  max={application.today}
+                  disabled={busy !== null}
+                  onChange={(e) => setAppliedOn(e.target.value)}
+                  onBlur={commitAppliedOn}
+                  className="w-auto"
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy !== null || !appliedChanged}
+                  onClick={commitAppliedOn}
+                >
+                  {busy === "applied_on" ? "Saving…" : "Save date"}
+                </Button>
+              </div>
+            </section>
 
-      <section className="flex flex-col gap-2">
-        <label htmlFor={resumeId} className="text-sm font-medium">
-          Resume version used
-        </label>
-        <select
-          id={resumeId}
-          value={application.resume_id ?? ""}
-          disabled={busy !== null}
-          onChange={(e) => update({ resume_id: e.target.value || null }, "resume_id")}
-          className="w-fit max-w-full rounded-md border bg-background px-3 py-1.5 text-sm"
-        >
-          <option value="">None</option>
-          {resumes.map((resume) => (
-            <option key={resume.id} value={resume.id}>
-              {resume.filename}
-            </option>
-          ))}
-          {chosenMissing && application.resume_id ? (
-            <option value={application.resume_id}>Another version</option>
-          ) : null}
-        </select>
-      </section>
+            <section className="flex flex-col gap-2">
+              <label htmlFor={resumeId} className="text-sm font-medium">
+                Resume version used
+              </label>
+              <Select
+                id={resumeId}
+                value={application.resume_id ?? ""}
+                disabled={busy !== null}
+                onChange={(e) => update({ resume_id: e.target.value || null }, "resume_id")}
+                className="max-w-full"
+              >
+                <option value="">None</option>
+                {resumes.map((resume) => (
+                  <option key={resume.id} value={resume.id}>
+                    {resume.filename}
+                  </option>
+                ))}
+                {chosenMissing && application.resume_id ? (
+                  <option value={application.resume_id}>Another version</option>
+                ) : null}
+              </Select>
+            </section>
+          </div>
+        </CardContent>
+      </Card>
 
-      <section className="flex flex-col gap-2">
-        <h2 className="text-sm font-medium">History</h2>
-        <ol className="flex flex-col gap-1 text-sm" data-testid="application-history">
-          {historyLines(history).map((line) => (
-            <li key={line.key} className="flex gap-3">
-              <span className="w-24 shrink-0">{line.status}</span>
-              <span className="text-muted-foreground">{line.when}</span>
-            </li>
-          ))}
-        </ol>
-      </section>
+      <Card>
+        <CardHeader>
+          <CardTitle>History</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <ol className="relative flex flex-col gap-4 text-sm" data-testid="application-history">
+            {historyLines(history).map((line, index, all) => (
+              <li key={line.key} className="relative flex gap-3 pl-6">
+                <span
+                  aria-hidden="true"
+                  className={
+                    index === 0
+                      ? "absolute top-1.5 left-0 size-2.5 rounded-full bg-primary ring-4 ring-accent"
+                      : "absolute top-1.5 left-0 size-2.5 rounded-full border-2 border-muted-foreground/40 bg-card"
+                  }
+                />
+                {index < all.length - 1 ? (
+                  <span
+                    aria-hidden="true"
+                    className="absolute top-5 -bottom-3 left-[4.5px] w-px bg-border"
+                  />
+                ) : null}
+                <span className="w-24 shrink-0 font-medium">{line.status}</span>
+                <span className="text-muted-foreground">{line.when}</span>
+              </li>
+            ))}
+          </ol>
+        </CardContent>
+      </Card>
 
-      <div>
-        <AlertDialog>
-          <AlertDialogTrigger asChild>
-            <Button type="button" variant="destructive" disabled={busy !== null}>
-              Delete
-            </Button>
-          </AlertDialogTrigger>
-          <AlertDialogContent>
-            <AlertDialogHeader>
-              <AlertDialogTitle>Delete this Application?</AlertDialogTitle>
-              <AlertDialogDescription>{DELETE_CONFIRM_TEXT}</AlertDialogDescription>
-            </AlertDialogHeader>
-            <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction onClick={remove}>Delete</AlertDialogAction>
-            </AlertDialogFooter>
-          </AlertDialogContent>
-        </AlertDialog>
-      </div>
+      <Card className="border-destructive/30">
+        <CardHeader>
+          <CardTitle className="text-destructive">Danger zone</CardTitle>
+          <CardDescription>{DELETE_CONFIRM_TEXT}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <AlertDialog>
+            <AlertDialogTrigger asChild>
+              <Button type="button" variant="destructive" disabled={busy !== null}>
+                <Trash2 aria-hidden="true" />
+                Delete
+              </Button>
+            </AlertDialogTrigger>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Delete this Application?</AlertDialogTitle>
+                <AlertDialogDescription>{DELETE_CONFIRM_TEXT}</AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction onClick={remove}>Delete</AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+        </CardContent>
+      </Card>
     </article>
   );
 }

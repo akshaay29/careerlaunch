@@ -1,5 +1,15 @@
 "use client";
 
+import {
+  Briefcase,
+  Building2,
+  CalendarClock,
+  CalendarDays,
+  FileQuestion,
+  MapPin,
+  RefreshCw,
+  type LucideIcon,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import {
@@ -12,7 +22,10 @@ import {
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { EmptyState } from "@/components/ui/empty-state";
+import { SkeletonList } from "@/components/ui/skeleton";
 import { formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
@@ -89,12 +102,25 @@ async function loadListing(
   });
 }
 
-function Fact({ label, value }: { label: string; value: string | null }) {
+function Fact({
+  label,
+  value,
+  icon: Icon,
+}: {
+  label: string;
+  value: string | null;
+  icon: LucideIcon;
+}) {
   if (!value) return null;
   return (
-    <div className="flex gap-2 text-sm">
-      <dt className="w-24 shrink-0 text-muted-foreground">{label}</dt>
-      <dd className="break-words">{value}</dd>
+    <div className="flex items-start gap-3 text-sm">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+        <Icon className="size-4" aria-hidden="true" />
+      </span>
+      <div className="flex min-w-0 flex-col">
+        <dt className="text-xs text-muted-foreground">{label}</dt>
+        <dd className="font-medium break-words">{value}</dd>
+      </div>
     </div>
   );
 }
@@ -117,60 +143,80 @@ export function ListingDetail({ id }: { id: string }) {
   }, [id]);
 
   if (load.kind === "loading") {
-    return <p className="text-muted-foreground">Loading Listing…</p>;
+    return <SkeletonList label="Loading Listing…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
-      <p>
-        Your session has ended.{" "}
-        <LogInAgainLink />
-      </p>
+      <Alert variant="warning">
+        <AlertDescription className="text-foreground">
+          <p>
+            Your session has ended.{" "}
+            <LogInAgainLink />
+          </p>
+        </AlertDescription>
+      </Alert>
     );
   }
   if (load.kind === "not-found") {
     return (
-      <p className="text-muted-foreground" data-testid="listing-not-found">
-        This Listing is not available. It may have expired.
-      </p>
+      <EmptyState
+        icon={FileQuestion}
+        data-testid="listing-not-found"
+        description="This Listing is not available. It may have expired."
+      />
     );
   }
   if (load.kind === "error") {
     return (
-      <div className="flex flex-col items-start gap-3">
-        <p role="alert" className="text-destructive">
-          Could not load this Listing ({load.message}).
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={() => {
-            setLoad({ kind: "loading" });
-            void loadListing(id, request, setLoad, setMatch, setSaved);
-          }}
-        >
-          Try again
-        </Button>
-      </div>
+      <Alert variant="destructive">
+        <AlertDescription className="flex flex-col items-start gap-3">
+          <p role="alert" className="text-destructive">
+            Could not load this Listing ({load.message}).
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setLoad({ kind: "loading" });
+              void loadListing(id, request, setLoad, setMatch, setSaved);
+            }}
+          >
+            <RefreshCw aria-hidden="true" />
+            Try again
+          </Button>
+        </AlertDescription>
+      </Alert>
     );
   }
 
   const { listing } = load;
   return (
-    <article className="flex flex-col gap-5" data-testid="listing-detail">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold tracking-tight break-words">{listing.title}</h1>
-          {listing.company ? <p className="text-muted-foreground break-words">{listing.company}</p> : null}
+    <article
+      className="flex flex-col gap-6 rounded-xl border bg-card p-5 text-card-foreground shadow-xs sm:p-8"
+      data-testid="listing-detail"
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h1 className="text-2xl font-semibold tracking-tight break-words sm:text-3xl">
+            {listing.title}
+          </h1>
+          {listing.company ? (
+            <p className="inline-flex items-center gap-1.5 text-muted-foreground break-words">
+              <Building2 className="size-4 shrink-0" aria-hidden="true" />
+              {listing.company}
+            </p>
+          ) : null}
         </div>
         {match && match.listing_id === listing.id ? (
           <MatchScoreBadge listingId={listing.id} score={match.score} initial={match} />
         ) : null}
       </div>
-      <dl className="flex flex-col gap-2">
-        <Fact label="Location" value={listing.location || null} />
-        <Fact label="Job type" value={formatJobType(listing.job_type)} />
-        <Fact label="Posted" value={formatTimestampDate(listing.posted_at)} />
-        <Fact label="Apply by" value={formatDate(listing.deadline)} />
+      <dl className="grid grid-cols-1 gap-4 border-y py-5 sm:grid-cols-2">
+        <Fact label="Location" icon={MapPin} value={listing.location || null} />
+        <Fact label="Job type" icon={Briefcase} value={formatJobType(listing.job_type)} />
+        <Fact label="Posted" icon={CalendarDays} value={formatTimestampDate(listing.posted_at)} />
+        <Fact label="Apply by" icon={CalendarClock} value={formatDate(listing.deadline)} />
       </dl>
       {listing.skills.length > 0 ? (
         <section className="flex flex-col gap-2">
@@ -178,7 +224,7 @@ export function ListingDetail({ id }: { id: string }) {
           <SkillChips skills={listing.skills} />
         </section>
       ) : null}
-      <div className="flex flex-wrap items-start gap-2">
+      <div className="flex flex-wrap items-start gap-2 border-t pt-5">
         {saved.kind === "done" ? (
           <SaveListingButton
             key={saved.applicationId ?? "unsaved"}
