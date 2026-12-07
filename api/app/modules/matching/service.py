@@ -491,16 +491,31 @@ class FeedPage:
     threshold: int
     items: list[FeedEntry]
     next_cursor: str | None
-    # The toggle is off and at least one Listing the feed could show scores below the threshold.
-    hidden_below_threshold: bool = False
+    # With the toggle off: how many Listings the feed could show (matching the filters) score
+    # below the threshold (0 with the toggle on).
+    hidden_below_threshold_count: int = 0
     # A priority recompute was queued on the caller's session: the router commits it and
     # starts the after-response priority drain.
     queued: bool = False
 
+    @property
+    def hidden_below_threshold(self) -> bool:
+        return self.hidden_below_threshold_count > 0
+
+
+FeedFilters = repo.FeedFilters
+FeedSort = repo.FeedSort
+NO_FILTERS = repo.NO_FILTERS
+# The first part of a ``newest`` cursor (a ``score`` cursor starts with the score).
+_NEWEST_TAG = "new"
+
 
 def encode_feed_cursor(key: repo.FeedKey) -> str:
+    """An opaque cursor; a ``newest`` key (``score`` None) is tagged so that a cursor of one
+    sort is rejected by the other."""
     posted = key.posted_at.isoformat() if key.posted_at is not None else ""
-    raw = f"{key.score}|{posted}|{key.first_seen_at.isoformat()}|{key.listing_id}".encode()
+    head = _NEWEST_TAG if key.score is None else str(key.score)
+    raw = f"{head}|{posted}|{key.first_seen_at.isoformat()}|{key.listing_id}".encode()
     return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
 
@@ -511,16 +526,23 @@ def _aware(stamp: str) -> datetime:
     return at
 
 
-def decode_feed_cursor(cursor: str) -> repo.FeedKey:
-    """The keyset of an opaque feed cursor; :class:`InvalidInputError` (422) otherwise."""
+def decode_feed_cursor(cursor: str, sort: FeedSort = "score") -> repo.FeedKey:
+    """The keyset of an opaque feed cursor of ``sort``; :class:`InvalidInputError` (422)
+    otherwise (also for a cursor of the other sort)."""
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        score_text, posted, first_seen, listing_id = raw.split("|")
-        if not score_text.isdigit():
-            raise ValueError("score")
-        value = int(score_text)
-        if not 0 <= value <= 100:
-            raise ValueError("score range")
+        head, posted, first_seen, listing_id = raw.split("|")
+        value: int | None
+        if sort == "newest":
+            if head != _NEWEST_TAG:
+                raise ValueError("sort")
+            value = None
+        else:
+            if not head.isdigit():
+                raise ValueError("score")
+            value = int(head)
+            if not 0 <= value <= 100:
+                raise ValueError("score range")
         return repo.FeedKey(
             score=value,
             posted_at=_aware(posted) if posted else None,
@@ -535,15 +557,34 @@ def decode_feed_cursor(cursor: str) -> repo.FeedKey:
 _NO_POST = datetime.min.replace(tzinfo=UTC)
 
 
-def _feed_sort_key(entry: FeedEntry) -> tuple:
+def _feed_sort_key(entry: FeedEntry, sort: FeedSort = "score") -> tuple:
     """``score DESC, posted_at DESC NULLS LAST, first_seen_at DESC, id DESC`` (with
-    ``reverse=True``), the same order as the stored feed."""
+    ``reverse=True``), the same order as the stored feed; ``newest`` drops the score."""
     listing = entry.item.listing
-    return (
-        entry.score,
+    tail = (
         listing.posted_at if listing.posted_at is not None else _NO_POST,
         listing.first_seen_at,
         listing.id,
+    )
+    return tail if sort == "newest" else (entry.score, *tail)
+
+
+def _contains(haystack: str | None, needle: str) -> bool:
+    return needle.casefold() in (haystack or "").casefold()
+
+
+def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
+    """The Python twin of the ready feed's SQL filters (``repo.FeedFilters``), for the
+    provisional feed's scored set."""
+    listing = item.listing
+    if filters.job_types and listing.job_type not in filters.job_types:
+        return False
+    if filters.location and not _contains(listing.location, filters.location):
+        return False
+    return not filters.remote or any(
+        _contains(text, word)
+        for word in repo.REMOTE_WORDS
+        for text in (listing.location, listing.title)
     )
 
 
@@ -574,6 +615,8 @@ async def feed(
     limit: int,
     cursor: str | None,
     show_below_threshold: bool,
+    filters: FeedFilters = NO_FILTERS,
+    sort: FeedSort = "score",
 ) -> FeedPage:
     """The Student's ranked feed (Story 3.3). Never commits.
 
@@ -581,18 +624,20 @@ async def feed(
       ``match_scores`` is not queried.
     * ``ready``: the Student has a stored score for a Listing they can see, or a cursor was
       given (a cursor never falls back to the provisional page: an exhausted one gives an
-      empty page). One page of :func:`repo.feed_page` (visible, unexpired Listings only;
-      ``score >= threshold`` unless ``show_below_threshold``), with a keyset cursor.
+      empty page). One page of :func:`repo.feed_page` (visible, unexpired Listings only,
+      matching ``filters``; ``score >= threshold`` unless ``show_below_threshold``), in
+      ``sort`` order, with a keyset cursor of that sort.
     * ``provisional``: setup but no such stored score yet. Up to ``FEED_ON_REQUEST_CAP``
       candidates (``listings.service.candidate_set``, newest first) are scored now with the
-      one scorer, filtered by the threshold rule, sorted in the feed order and cut to
-      ``limit``; nothing is stored and ``next_cursor`` is null. When
+      one scorer, filtered by ``filters`` and the threshold rule, sorted in ``sort`` order and
+      cut to ``limit``; nothing is stored and ``next_cursor`` is null. When
       :func:`_needs_priority_mark`, it marks the Student stale on the ``priority`` queue
       (``feed_first_open``) and sets ``queued``.
-    * ``hidden_below_threshold``: the toggle is off and a visible score (stored, or computed
-      on request when provisional) is below the threshold.
+    * ``hidden_below_threshold_count``: with the toggle off, how many visible, unexpired
+      Listings matching ``filters`` score below the threshold (stored: one count query;
+      provisional: from the scored set); 0 with the toggle on.
     """
-    after = decode_feed_cursor(cursor) if cursor else None
+    after = decode_feed_cursor(cursor, sort) if cursor else None
     skill_profile = await profile_service.get_skill_profile(session, owner_id)
     preferences = await profile_service.get_preferences(session, owner_id)
     threshold = (
@@ -605,7 +650,13 @@ async def feed(
 
     min_score = None if show_below_threshold else threshold
     rows = await repo.feed_page(
-        session, owner_id, min_score=min_score, limit=limit + 1, after=after
+        session,
+        owner_id,
+        min_score=min_score,
+        limit=limit + 1,
+        after=after,
+        filters=filters,
+        sort=sort,
     )
     if rows or after is not None or await repo.has_scores(session, owner_id):
         page = rows[:limit]
@@ -617,12 +668,21 @@ async def feed(
         if len(rows) > limit:
             last, _, last_score = page[-1]
             next_cursor = encode_feed_cursor(
-                repo.FeedKey(last_score, last.posted_at, last.first_seen_at, last.id)
+                repo.FeedKey(
+                    last_score if sort == "score" else None,
+                    last.posted_at,
+                    last.first_seen_at,
+                    last.id,
+                )
             )
-        hidden = not show_below_threshold and await repo.has_scores(
-            session, owner_id, below=threshold
+        hidden = (
+            0
+            if show_below_threshold
+            else await repo.count_below(session, owner_id, below=threshold, filters=filters)
         )
-        return FeedPage("ready", threshold, entries, next_cursor, hidden_below_threshold=hidden)
+        return FeedPage(
+            "ready", threshold, entries, next_cursor, hidden_below_threshold_count=hidden
+        )
 
     # Provisional: no stored score yet. Score the newest candidates now; store nothing.
     profile = build_profile(skill_profile, preferences)
@@ -638,19 +698,23 @@ async def feed(
     scored = {
         c.listing_id: score(profile, _scoring_listing(c.scoring), weights)[0] for c in candidates
     }
-    scores = {
-        listing_id: value
-        for listing_id, value in scored.items()
-        if show_below_threshold or value >= threshold
-    }
-    hidden = not show_below_threshold and any(v < threshold for v in scored.values())
-    items = await listings_service.visible_items(session, owner_id, scores)
+    matching = [
+        item
+        for item in await listings_service.visible_items(session, owner_id, scored)
+        if matches_filters(item, filters)
+    ]
+    hidden = (
+        0
+        if show_below_threshold
+        else sum(1 for item in matching if scored[item.listing.id] < threshold)
+    )
     entries = sorted(
         (
-            FeedEntry(item, scores[item.listing.id], scores[item.listing.id] < threshold)
-            for item in items
+            FeedEntry(item, scored[item.listing.id], scored[item.listing.id] < threshold)
+            for item in matching
+            if show_below_threshold or scored[item.listing.id] >= threshold
         ),
-        key=_feed_sort_key,
+        key=lambda entry: _feed_sort_key(entry, sort),
         reverse=True,
     )[:limit]
 
@@ -659,5 +723,10 @@ async def feed(
         await mark_stale(session, owner_ids=[owner_id], reason=FEED_FIRST_OPEN, priority=True)
         queued = True
     return FeedPage(
-        "provisional", threshold, entries, None, hidden_below_threshold=hidden, queued=queued
+        "provisional",
+        threshold,
+        entries,
+        None,
+        hidden_below_threshold_count=hidden,
+        queued=queued,
     )

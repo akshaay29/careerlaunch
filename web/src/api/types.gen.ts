@@ -372,8 +372,12 @@ export type ExternalJobIn = {
  * (``items`` is empty).
  *
  * ``threshold``: my Preferences threshold (60 by default). Listings below it are left out
- * unless ``show_below_threshold``. ``hidden_below_threshold``: the toggle is off and at
- * least one Listing I could see here scores below the threshold.
+ * unless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,
+ * how many Listings I could see here (matching the filters) score below the threshold; 0
+ * with the toggle on. ``hidden_below_threshold``: that count is above 0.
+ *
+ * With ``sort=newest`` the items are newest first instead (``posted_at``, then
+ * ``first_seen_at``).
  */
 export type Feed = {
     /**
@@ -388,6 +392,10 @@ export type Feed = {
      * Hidden Below Threshold
      */
     hidden_below_threshold: boolean;
+    /**
+     * Hidden Below Threshold Count
+     */
+    hidden_below_threshold_count: number;
     /**
      * Items
      */
@@ -2436,6 +2444,22 @@ export type GetFeedData = {
          * Show Below Threshold
          */
         show_below_threshold?: boolean;
+        /**
+         * Job Type
+         */
+        job_type?: Array<'internship' | 'full_time'> | null;
+        /**
+         * Location
+         */
+        location?: string | null;
+        /**
+         * Remote
+         */
+        remote?: boolean;
+        /**
+         * Sort
+         */
+        sort?: 'score' | 'newest';
     };
     url: '/api/v1/feed';
 };
@@ -2446,7 +2470,7 @@ export type GetFeedErrors = {
      */
     401: unknown;
     /**
-     * The cursor or limit is invalid
+     * The cursor, limit or a filter is invalid, or the cursor is of another sort
      */
     422: unknown;
 };
