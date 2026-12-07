@@ -209,8 +209,9 @@ class FeedKey:
 
 FeedSort = Literal["score", "newest"]
 
-# The "remote" heuristic (no workplace field yet): these words in the location or title.
-REMOTE_WORDS = ("remote", "work from home")
+# The "remote" heuristic (no workplace field yet): these words in the location or title, case
+# ignored. Both the SQL filter and its Python twin (``service.matches_filters``) use them.
+REMOTE_WORDS = ("remote", "work from home", "work-from-home", "wfh")
 
 
 @dataclass(frozen=True)
