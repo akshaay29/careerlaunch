@@ -17,6 +17,12 @@ import {
   SETTINGS_PROVIDER_KEY_PATH,
   TOKEN_EMPTY_MESSAGE,
   TOKEN_FORMAT_MESSAGE,
+  APIFY_BANNER_MESSAGE,
+  APIFY_CONNECTION_TITLE,
+  CONNECT_APIFY_OPTIONAL_TITLE,
+  CONNECT_APIFY_TITLE,
+  apifyFeatureHref,
+  showApifyBanner,
 } from "./provider-key.ts";
 
 test("the token is trimmed and must be 8 to 200 printable ASCII characters", () => {
@@ -116,4 +122,27 @@ test("the consent page returns only to safe local paths", () => {
   for (const unsafe of [null, undefined, "", "https://evil.com", "//evil.com", "/\\evil.com", "x"]) {
     assert.equal(consentReturnPath(unsafe), null, String(unsafe));
   }
+});
+
+test("the provider key is called the Apify connection in the UI", () => {
+  assert.equal(APIFY_CONNECTION_TITLE, "Apify connection");
+  assert.equal(CONNECT_APIFY_TITLE, "Connect Apify");
+  assert.equal(CONNECT_APIFY_OPTIONAL_TITLE, "Connect Apify (optional)");
+  assert.equal(
+    APIFY_BANNER_MESSAGE,
+    "Connect Apify to collect fresh jobs matched to your preferences.",
+  );
+  assert.doesNotMatch(CREDENTIALS_UNAVAILABLE_MESSAGE, /provider key/i);
+});
+
+test("the feed banner shows only without a key and until dismissed", () => {
+  assert.equal(showApifyBanner(false, false), true);
+  assert.equal(showApifyBanner(false, true), false);
+  assert.equal(showApifyBanner(true, false), false);
+  assert.equal(showApifyBanner(null, false), false); // unknown: never shown
+});
+
+test("the landing card leads to sign-up, or to the Apify page when signed in", () => {
+  assert.equal(apifyFeatureHref(false), "/signup");
+  assert.equal(apifyFeatureHref(true), "/settings/provider-key");
 });
