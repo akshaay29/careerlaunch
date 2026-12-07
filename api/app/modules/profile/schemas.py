@@ -166,7 +166,7 @@ JOB_TYPE_ORDER: tuple[JobType, ...] = ("internship", "full_time")
 _BIDI_CONTROLS = frozenset(chr(c) for c in (*range(0x202A, 0x202F), *range(0x2066, 0x206A)))
 
 
-def _has_control_chars(text: str) -> bool:
+def has_control_chars(text: str) -> bool:
     """Control characters (Cc) and bidi controls. Other format characters stay allowed:
     ZWJ / ZWNJ (U+200D / U+200C) are needed by Indic scripts."""
     return any(unicodedata.category(ch) == "Cc" or ch in _BIDI_CONTROLS for ch in text)
@@ -178,7 +178,7 @@ def _clean_item(value: str) -> str:
     item = " ".join(value.split())
     if len(item) > MAX_PREFERENCE_ITEM_CHARS:
         raise ValueError(f"must be at most {MAX_PREFERENCE_ITEM_CHARS} characters")
-    if _has_control_chars(item):
+    if has_control_chars(item):
         raise ValueError("must not contain control characters")
     return item
 
@@ -227,7 +227,7 @@ def _plain_text(value: str | None) -> str | None:
         return None
     if len(value) > MAX_PREFERENCE_ITEM_CHARS:
         raise ValueError(f"must be at most {MAX_PREFERENCE_ITEM_CHARS} characters")
-    if _has_control_chars(value):
+    if has_control_chars(value):
         raise ValueError("must not contain control characters")
     return value
 
