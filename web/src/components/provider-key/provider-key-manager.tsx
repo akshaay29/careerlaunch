@@ -80,7 +80,13 @@ function formatTime(iso: string | null): string | null {
 export function ProviderKeyManager({
   onChanged,
   onKeyState,
-}: { onChanged?: () => void; onKeyState?: (hasKey: boolean) => void } = {}) {
+  consentHref = PROVIDER_KEY_CONSENT_REDIRECT,
+}: {
+  onChanged?: () => void;
+  onKeyState?: (hasKey: boolean) => void;
+  /** The consent page link (returning to the page this manager is on). */
+  consentHref?: string;
+} = {}) {
   const router = useRouter();
   const inputId = useId();
   const errorId = `${inputId}-error`;
@@ -181,7 +187,7 @@ export function ProviderKeyManager({
         if (outcome.kind === "consent-required") {
           // Consent was withdrawn meanwhile (the form is only offered with consent).
           busy.current = false;
-          router.push(outcome.redirect);
+          router.push(consentHref);
           return;
         }
         if (outcome.kind === "field") setFieldError(outcome.message);
@@ -293,7 +299,7 @@ export function ProviderKeyManager({
                 Apify for you.{" "}
                 <Link
                   className="font-medium text-primary underline underline-offset-4"
-                  href={PROVIDER_KEY_CONSENT_REDIRECT}
+                  href={consentHref}
                 >
                   Review the provider runs consent
                 </Link>

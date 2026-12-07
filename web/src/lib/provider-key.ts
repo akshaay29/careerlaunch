@@ -1,7 +1,7 @@
 // Rules for the Apify connection settings page (pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
 import type { ConsentStatus } from "../api/types.gen.ts";
-import { SIGNUP_PATH } from "./auth-paths.ts";
+import { ONBOARDING_PATH, SIGNUP_PATH } from "./auth-paths.ts";
 import { SETTINGS_CONSENT_PATH } from "./consent.ts";
 
 export const SETTINGS_PROVIDER_KEY_PATH = "/settings/provider-key";
@@ -9,13 +9,34 @@ export const SETTINGS_PROVIDER_KEY_PATH = "/settings/provider-key";
 export const PROVIDER_RUNS_PURPOSE = "provider_runs";
 
 /**
- * Where a Student without `provider_runs` consent is sent; the consent page returns here only
- * once that purpose is granted.
+ * The consent page for `provider_runs`, returning to `next` (a local path) only once that
+ * purpose is granted.
  */
-export const PROVIDER_KEY_CONSENT_REDIRECT = `${SETTINGS_CONSENT_PATH}?${new URLSearchParams({
-  next: SETTINGS_PROVIDER_KEY_PATH,
-  purpose: PROVIDER_RUNS_PURPOSE,
-}).toString()}`;
+export function providerKeyConsentHref(next: string = SETTINGS_PROVIDER_KEY_PATH): string {
+  return `${SETTINGS_CONSENT_PATH}?${new URLSearchParams({
+    next,
+    purpose: PROVIDER_RUNS_PURPOSE,
+  }).toString()}`;
+}
+
+/**
+ * Where a Student without `provider_runs` consent is sent from the settings page; the consent
+ * page returns here only once that purpose is granted.
+ */
+export const PROVIDER_KEY_CONSENT_REDIRECT = providerKeyConsentHref();
+
+/** Onboarding opened directly at its optional Apify step (`?step=apify`). */
+export const ONBOARDING_STEP_PARAM = "step";
+export const ONBOARDING_APIFY_STEP = "apify";
+export const ONBOARDING_APIFY_PATH = `${ONBOARDING_PATH}?${ONBOARDING_STEP_PARAM}=${ONBOARDING_APIFY_STEP}`;
+
+/** The same, from onboarding's Apify step: the consent page returns to that step. */
+export const ONBOARDING_APIFY_CONSENT_REDIRECT = providerKeyConsentHref(ONBOARDING_APIFY_PATH);
+
+/** Whether onboarding opens at the Apify step: only `step=apify` (the first value). */
+export function opensAtApifyStep(value: string | string[] | null | undefined): boolean {
+  return (Array.isArray(value) ? value[0] : value) === ONBOARDING_APIFY_STEP;
+}
 
 export const APIFY_CONSOLE_URL = "https://console.apify.com/";
 export const APIFY_TOKENS_URL = "https://console.apify.com/settings/integrations";
