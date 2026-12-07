@@ -144,6 +144,11 @@ async def test_credit_exhausted_pauses_until_the_cycle_end_then_resumes(
         (owner,),
     )
     runner.get_error = None
+    # The cycle ends days later: well past the 6-hour gap between runs.
+    runs_db.execute(
+        "UPDATE app.provider_runs SET created_at = now() - interval '7 hours' WHERE id = %s",
+        (first.run_id,),
+    )
     resumed = await service.start_provider_run(
         owner, "jobs", PARAMS, run_key=f"collect:{owner}:d3"
     )

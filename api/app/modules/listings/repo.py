@@ -646,6 +646,67 @@ async def stale_runs(
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
 
 
+async def active_run(
+    session: AsyncSession, owner_id: uuid.UUID, starting_since: datetime
+) -> ProviderRun | None:
+    """The owner's newest run in flight: ``running``, or ``starting`` and created at or after
+    ``starting_since`` (an older ``starting`` row crashed mid-start)."""
+    stmt = (
+        select(ProviderRun)
+        .where(
+            ProviderRun.owner_id == owner_id,
+            or_(
+                ProviderRun.status == "running",
+                (ProviderRun.status == "starting") & (ProviderRun.created_at >= starting_since),
+            ),
+        )
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+# A run that may have reached Apify (so it counts toward the refresh cooldown): in flight,
+# succeeded, or failed with an Apify run id (or a start that could not be confirmed).
+_MAY_HAVE_RUN = or_(
+    ProviderRun.status.in_(("starting", "running", "succeeded")),
+    (ProviderRun.status == "failed")
+    & (ProviderRun.apify_run_id.is_not(None) | (ProviderRun.error_kind == "start_unknown")),
+)
+
+
+async def last_run_start(
+    session: AsyncSession, owner_id: uuid.UUID, since: datetime
+) -> datetime | None:
+    """The newest ``created_at`` at or after ``since`` of the owner's runs that may have
+    reached Apify (refused rows and failures before any Apify run never count)."""
+    stmt = select(func.max(ProviderRun.created_at)).where(
+        ProviderRun.owner_id == owner_id, ProviderRun.created_at >= since, _MAY_HAVE_RUN
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def latest_shown_run(
+    session: AsyncSession, owner_id: uuid.UUID, hidden_refusals: tuple[str, ...]
+) -> ProviderRun | None:
+    """The owner's newest run, leaving out rows refused for one of ``hidden_refusals``."""
+    stmt = (
+        select(ProviderRun)
+        .where(
+            ProviderRun.owner_id == owner_id,
+            ~(
+                (ProviderRun.status == "refused")
+                & func.coalesce(ProviderRun.error_kind, "").in_(hidden_refusals)
+            ),
+        )
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
 async def lock_spend(session: AsyncSession, scope: str) -> None:
     """Serialise the cap check and the insert of runs in ``scope`` (``owner:<id>`` or
     ``platform``) until the transaction ends."""

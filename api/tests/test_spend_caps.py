@@ -25,11 +25,14 @@ from tests.provider_run_fixtures import (  # noqa: F401 (fixtures)
     insert_run,
     make_student,
     master_key,
+    no_run_gate,
     runner,
     runs_db,
 )
 
-pytestmark = pytest.mark.usefixtures("clean_jobs", "listing_db")
+# Several runs of one Student start back to back here: the in-flight and cooldown gate is off
+# (it is tested in test_refresh.py).
+pytestmark = pytest.mark.usefixtures("clean_jobs", "listing_db", "no_run_gate")
 
 PARAMS = {"role_titles": ["Backend Engineering Intern"], "locations": [], "job_types": []}
 CAPS_URL = "/api/v1/spend-caps"
