@@ -45,6 +45,7 @@ import {
   LOCATION_DEBOUNCE_MS,
   LOCATION_MAX_CHARS,
   SHOW_BELOW_LABEL,
+  THRESHOLD_SAVE_DEBOUNCE_MS,
   THRESHOLD_STEP,
   appendFeedPage,
   clampThreshold,
@@ -237,7 +238,8 @@ function SetupPrompt({ message }: { message: string }) {
 
 /**
  * The threshold slider (0-100, step 5) and the "Show below my threshold" switch. The slider
- * saves on release (pointer up or a key press), not while dragging.
+ * saves once it rests (after pointer up or the last key press), not while dragging; it stays
+ * usable (and focusable, e.g. by "Lower threshold") while a save runs.
  */
 function ThresholdBar({
   threshold,
@@ -278,7 +280,6 @@ function ThresholdBar({
           max={100}
           step={THRESHOLD_STEP}
           value={[threshold]}
-          disabled={saving}
           onValueChange={(values) => onDrag(clampThreshold(values[0] ?? threshold))}
           onValueCommit={(values) => onCommit(clampThreshold(values[0] ?? threshold))}
           thumbRef={thumbRef}
@@ -491,6 +492,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // The URL's latest controls: work that finishes after an await (a threshold save, Try again)
   // refetches these, not the ones it started with, so it never undoes a newer navigation.
   const latestSearch = useRef(search);
+  // The threshold slider's saves (see commitThreshold): the committed value not yet saved,
+  // the debounce timer, whether a save (and its refetch) is in flight, and the threshold the
+  // server has as far as this page knows.
+  const pendingThreshold = useRef<number | null>(null);
+  const thresholdTimer = useRef<number | null>(null);
+  const thresholdSaving = useRef(false);
+  const feedThreshold = useRef<number | null>(null);
   useEffect(() => {
     latestSearch.current = search;
   }, [search]);
@@ -499,6 +507,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (thresholdTimer.current !== null) window.clearTimeout(thresholdTimer.current);
     };
   }, []);
 
@@ -523,7 +532,10 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       setBusy(false);
       setMessage(null);
       setLoad(next);
-      if (next.kind === "ok") lookupSaved(next.items, true);
+      if (next.kind === "ok") {
+        feedThreshold.current = next.threshold;
+        lookupSaved(next.items, true);
+      }
     },
     [lookupSaved],
   );
@@ -577,26 +589,59 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     }
   }
 
-  async function commitThreshold(value: number, current: number) {
-    if (value === current) {
-      setSliderValue(null);
+  /** A slider commit (pointer up, or each arrow key): saved once the slider has rested for
+   * {@link THRESHOLD_SAVE_DEBOUNCE_MS}, the latest value winning. */
+  function commitThreshold(value: number) {
+    setSliderValue(value); // optimistic
+    pendingThreshold.current = value;
+    if (thresholdTimer.current !== null) window.clearTimeout(thresholdTimer.current);
+    thresholdTimer.current = window.setTimeout(() => {
+      thresholdTimer.current = null;
+      void flushThreshold();
+    }, THRESHOLD_SAVE_DEBOUNCE_MS);
+  }
+
+  /** The slider shows the feed's threshold again (the new one, or the old on failure). */
+  function settleThreshold() {
+    setSliderValue(null);
+    setSavingThreshold(false);
+  }
+
+  /** Saves the pending threshold, then refetches. A value committed during a save is saved
+   * after it. */
+  async function flushThreshold() {
+    if (thresholdSaving.current) return; // saved when the one in flight finishes
+    const value = pendingThreshold.current;
+    pendingThreshold.current = null;
+    if (value === null) return;
+    if (value === feedThreshold.current) {
+      settleThreshold();
       return;
     }
-    setSliderValue(value); // optimistic
+    thresholdSaving.current = true;
     setSavingThreshold(true);
     const result = await saveThreshold(value);
     if (!mounted.current) return;
     if (result.kind === "saved") {
-      toast(`Threshold set to ${value}.`);
-      await fetchFirst(latestSearch.current);
-      if (!mounted.current) return;
+      feedThreshold.current = value;
+      // With a newer value waiting, its save refetches instead.
+      if (pendingThreshold.current === null) {
+        toast(`Threshold set to ${value}.`);
+        await fetchFirst(latestSearch.current);
+        if (!mounted.current) return;
+      }
     } else if (result.kind === "signed-out") {
+      pendingThreshold.current = null;
+      if (thresholdTimer.current !== null) window.clearTimeout(thresholdTimer.current);
+      thresholdTimer.current = null;
       setLoad({ kind: "signed-out" });
     } else {
       toast("Could not save your threshold. Try again.", "error");
     }
-    setSliderValue(null); // the feed's threshold again (the new one, or the old on failure)
-    setSavingThreshold(false);
+    thresholdSaving.current = false;
+    if (thresholdTimer.current !== null) return; // a newer value is still settling
+    if (pendingThreshold.current !== null) void flushThreshold();
+    else settleThreshold();
   }
 
   if (load.kind === "loading") {
@@ -651,7 +696,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         showBelow={controls.showBelow}
         thumbRef={thumbRef}
         onDrag={setSliderValue}
-        onCommit={(value) => void commitThreshold(value, threshold)}
+        onCommit={commitThreshold}
         onShowBelow={(on) => navigate({ ...controls, showBelow: on })}
       />
       <FilterBar controls={controls} onChange={navigate} />
