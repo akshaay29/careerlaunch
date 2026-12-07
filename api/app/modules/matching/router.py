@@ -7,7 +7,7 @@ Student's first feed open queues their first recompute.
 """
 
 import uuid
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -118,7 +118,11 @@ async def get_match_scores(
     operation_id="getFeed",
     responses={
         401: {"description": "Not signed in", **_PROBLEM},
-        422: {"description": "The cursor or limit is invalid", **_PROBLEM},
+        422: {
+            "description": "The cursor, limit or a filter is invalid (e.g. a blank location "
+            "or one with control characters), or the cursor is of another sort",
+            **_PROBLEM,
+        },
     },
 )
 async def get_feed(
@@ -128,16 +132,34 @@ async def get_feed(
     limit: Annotated[int, Query(ge=1, le=50)] = 20,
     cursor: Annotated[str | None, Query(max_length=200)] = None,
     show_below_threshold: bool = False,
+    job_type: Annotated[list[Literal["internship", "full_time"]] | None, Query()] = None,
+    location: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
+    remote: bool = False,
+    sort: Literal["score", "newest"] = "score",
 ) -> Feed:
     """My Listings ranked by Match Score, best first. Only Listings I can see that have not
     expired; those under my threshold only with ``show_below_threshold``. Before my scores are
-    stored, my top matches are scored now (``provisional``)."""
+    stored, my top matches are scored now (``provisional``).
+
+    Filters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing
+    with no job type matches only when none is given), ``location`` (a case-insensitive
+    substring of the location; surrounding whitespace is ignored, blank or with control
+    characters is a 422) and ``remote`` (a heuristic: the location or title mentions
+    "remote", "work from home", "work-from-home" or "WFH"). ``sort``: ``score`` (best first) or ``newest`` (newest
+    ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
+    came from."""
     page = await service.feed(
         session,
         actor.id,
         limit=limit,
         cursor=cursor,
         show_below_threshold=show_below_threshold,
+        filters=service.FeedFilters(
+            job_types=tuple(dict.fromkeys(job_type or [])),
+            location=service.feed_location(location),
+            remote=remote,
+        ),
+        sort=sort,
     )
     if page.queued:
         await session.commit()
@@ -146,6 +168,7 @@ async def get_feed(
         state=page.state,
         threshold=page.threshold,
         hidden_below_threshold=page.hidden_below_threshold,
+        hidden_below_threshold_count=page.hidden_below_threshold_count,
         items=[
             FeedItem.from_listing(
                 e.item.listing,

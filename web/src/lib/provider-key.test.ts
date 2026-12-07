@@ -9,6 +9,9 @@ import {
   hasProviderRunsConsent,
   INVALID_TOKEN_FALLBACK,
   maskedHint,
+  ONBOARDING_APIFY_CONSENT_REDIRECT,
+  ONBOARDING_APIFY_PATH,
+  opensAtApifyStep,
   precheckToken,
   PROVIDER_KEY_CONSENT_REDIRECT,
   PROVIDER_UNAVAILABLE_MESSAGE,
@@ -17,6 +20,12 @@ import {
   SETTINGS_PROVIDER_KEY_PATH,
   TOKEN_EMPTY_MESSAGE,
   TOKEN_FORMAT_MESSAGE,
+  APIFY_BANNER_MESSAGE,
+  APIFY_CONNECTION_TITLE,
+  CONNECT_APIFY_OPTIONAL_TITLE,
+  CONNECT_APIFY_TITLE,
+  apifyFeatureHref,
+  showApifyBanner,
 } from "./provider-key.ts";
 
 test("the token is trimmed and must be 8 to 200 printable ASCII characters", () => {
@@ -71,6 +80,25 @@ test("a missing consent redirects to the consent page, which returns here", () =
   });
 });
 
+test("from onboarding, the consent page returns to the Apify step", () => {
+  assert.equal(ONBOARDING_APIFY_PATH, "/onboarding?step=apify");
+  const url = new URL(ONBOARDING_APIFY_CONSENT_REDIRECT, "http://x");
+  assert.equal(url.pathname, "/settings/consent");
+  const next = url.searchParams.get("next");
+  const purpose = url.searchParams.get("purpose");
+  assert.equal(next, ONBOARDING_APIFY_PATH);
+  // The consent page accepts it as a safe local return path.
+  assert.deepEqual(consentReturnTarget(next, purpose), {
+    path: ONBOARDING_APIFY_PATH,
+    purpose: "provider_runs",
+  });
+  assert.equal(opensAtApifyStep("apify"), true);
+  assert.equal(opensAtApifyStep(["apify", "consent"]), true);
+  for (const value of [undefined, null, "", "APIFY", "done", ["done", "apify"]]) {
+    assert.equal(opensAtApifyStep(value), false);
+  }
+});
+
 test("the consent page returns only after the named purpose is granted", () => {
   const target = consentReturnTarget("/settings/provider-key", "provider_runs");
   assert.equal(shouldReturnAfterGrant(target, { purpose: "provider_runs", status: "granted" }), true);
@@ -116,4 +144,27 @@ test("the consent page returns only to safe local paths", () => {
   for (const unsafe of [null, undefined, "", "https://evil.com", "//evil.com", "/\\evil.com", "x"]) {
     assert.equal(consentReturnPath(unsafe), null, String(unsafe));
   }
+});
+
+test("the provider key is called the Apify connection in the UI", () => {
+  assert.equal(APIFY_CONNECTION_TITLE, "Apify connection");
+  assert.equal(CONNECT_APIFY_TITLE, "Connect Apify");
+  assert.equal(CONNECT_APIFY_OPTIONAL_TITLE, "Connect Apify (optional)");
+  assert.equal(
+    APIFY_BANNER_MESSAGE,
+    "Connect Apify to collect fresh jobs matched to your preferences.",
+  );
+  assert.doesNotMatch(CREDENTIALS_UNAVAILABLE_MESSAGE, /provider key/i);
+});
+
+test("the feed banner shows only without a key and until dismissed", () => {
+  assert.equal(showApifyBanner(false, false), true);
+  assert.equal(showApifyBanner(false, true), false);
+  assert.equal(showApifyBanner(true, false), false);
+  assert.equal(showApifyBanner(null, false), false); // unknown: never shown
+});
+
+test("the landing card leads to sign-up, or to the Apify page when signed in", () => {
+  assert.equal(apifyFeatureHref(false), "/signup");
+  assert.equal(apifyFeatureHref(true), "/settings/provider-key");
 });

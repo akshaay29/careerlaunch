@@ -91,11 +91,18 @@ class Feed(BaseModel):
       (``items`` is empty).
 
     ``threshold``: my Preferences threshold (60 by default). Listings below it are left out
-    unless ``show_below_threshold``. ``hidden_below_threshold``: the toggle is off and at
-    least one Listing I could see here scores below the threshold."""
+    unless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,
+    how many Listings I could see here (matching the filters) score below the threshold; 0
+    with the toggle on. It is counted on the first page only: a page fetched with a
+    ``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that
+    count is above 0.
+
+    With ``sort=newest`` the items are newest first instead (``posted_at``, then
+    ``first_seen_at``)."""
 
     state: Literal["ready", "provisional", "setup_needed"]
     threshold: int = Field(ge=0, le=100)
     hidden_below_threshold: bool
+    hidden_below_threshold_count: int = Field(ge=0)
     items: list[FeedItem]
     next_cursor: str | None

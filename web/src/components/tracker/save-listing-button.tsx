@@ -8,12 +8,20 @@ import { saveListing } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
-import { SAVED_LABEL, SAVE_LABEL, SAVING_LABEL, trackerPath } from "@/lib/tracker";
+import { useToast } from "@/components/ui/toast";
+import {
+  SAVED_LABEL,
+  SAVED_TOAST,
+  SAVE_LABEL,
+  SAVING_LABEL,
+  trackerPath,
+} from "@/lib/tracker";
 
 /**
  * "Save" for a Listing. Saving is idempotent on the API, so a card does not need to know the
  * saved state first: once saved (or when `applicationId` is given) it becomes "Saved · Open",
  * a link to the Application. `applicationId` is read once: remount (key) to change it.
+ * Saving shows a success toast; a failure shows an error toast as well as the inline message.
  */
 export function SaveListingButton({
   listingId,
@@ -27,6 +35,7 @@ export function SaveListingButton({
   const [error, setError] = useState<string | null>(null);
   const [signedOut, setSignedOut] = useState(false);
   const mounted = useRef(true);
+  const { toast } = useToast();
 
   useEffect(() => {
     mounted.current = true;
@@ -50,6 +59,8 @@ export function SaveListingButton({
     } catch {
       message = "Could not save. Try again.";
     }
+    if (id) toast(SAVED_TOAST);
+    else if (message) toast(message, "error");
     if (!mounted.current) return;
     setBusy(false);
     if (id) setSaved(id);

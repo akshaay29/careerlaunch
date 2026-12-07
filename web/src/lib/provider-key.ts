@@ -1,6 +1,7 @@
-// Rules for the Provider Key settings page (pure, so they can be unit tested with node --test).
+// Rules for the Apify connection settings page (pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
 import type { ConsentStatus } from "../api/types.gen.ts";
+import { ONBOARDING_PATH, SIGNUP_PATH } from "./auth-paths.ts";
 import { SETTINGS_CONSENT_PATH } from "./consent.ts";
 
 export const SETTINGS_PROVIDER_KEY_PATH = "/settings/provider-key";
@@ -8,13 +9,34 @@ export const SETTINGS_PROVIDER_KEY_PATH = "/settings/provider-key";
 export const PROVIDER_RUNS_PURPOSE = "provider_runs";
 
 /**
- * Where a Student without `provider_runs` consent is sent; the consent page returns here only
- * once that purpose is granted.
+ * The consent page for `provider_runs`, returning to `next` (a local path) only once that
+ * purpose is granted.
  */
-export const PROVIDER_KEY_CONSENT_REDIRECT = `${SETTINGS_CONSENT_PATH}?${new URLSearchParams({
-  next: SETTINGS_PROVIDER_KEY_PATH,
-  purpose: PROVIDER_RUNS_PURPOSE,
-}).toString()}`;
+export function providerKeyConsentHref(next: string = SETTINGS_PROVIDER_KEY_PATH): string {
+  return `${SETTINGS_CONSENT_PATH}?${new URLSearchParams({
+    next,
+    purpose: PROVIDER_RUNS_PURPOSE,
+  }).toString()}`;
+}
+
+/**
+ * Where a Student without `provider_runs` consent is sent from the settings page; the consent
+ * page returns here only once that purpose is granted.
+ */
+export const PROVIDER_KEY_CONSENT_REDIRECT = providerKeyConsentHref();
+
+/** Onboarding opened directly at its optional Apify step (`?step=apify`). */
+export const ONBOARDING_STEP_PARAM = "step";
+export const ONBOARDING_APIFY_STEP = "apify";
+export const ONBOARDING_APIFY_PATH = `${ONBOARDING_PATH}?${ONBOARDING_STEP_PARAM}=${ONBOARDING_APIFY_STEP}`;
+
+/** The same, from onboarding's Apify step: the consent page returns to that step. */
+export const ONBOARDING_APIFY_CONSENT_REDIRECT = providerKeyConsentHref(ONBOARDING_APIFY_PATH);
+
+/** Whether onboarding opens at the Apify step: only `step=apify` (the first value). */
+export function opensAtApifyStep(value: string | string[] | null | undefined): boolean {
+  return (Array.isArray(value) ? value[0] : value) === ONBOARDING_APIFY_STEP;
+}
 
 export const APIFY_CONSOLE_URL = "https://console.apify.com/";
 export const APIFY_TOKENS_URL = "https://console.apify.com/settings/integrations";
@@ -32,7 +54,7 @@ export const INVALID_TOKEN_FALLBACK =
 export const PROVIDER_UNAVAILABLE_MESSAGE =
   "Apify could not be reached. Try again in a few minutes.";
 export const CREDENTIALS_UNAVAILABLE_MESSAGE =
-  "Saving provider keys is temporarily unavailable. Try again later.";
+  "Saving your Apify connection is temporarily unavailable. Try again later.";
 export const SAVE_FAILED_MESSAGE = "Could not save your token. Try again.";
 
 /** A message to show before sending, or null when the trimmed token may be sent. */
@@ -101,4 +123,28 @@ export function saveFailure(status: number | undefined, problem: unknown): SaveO
     return { kind: "form", message: CREDENTIALS_UNAVAILABLE_MESSAGE };
   }
   return { kind: "form", message: SAVE_FAILED_MESSAGE };
+}
+
+/** User-facing names: the routes and API keep "provider key". */
+export const APIFY_CONNECTION_TITLE = "Apify connection";
+export const CONNECT_APIFY_TITLE = "Connect Apify";
+export const CONNECT_APIFY_OPTIONAL_TITLE = "Connect Apify (optional)";
+
+/** The feed banner for a Student without a key, and its per-session dismissal. */
+export const APIFY_BANNER_MESSAGE =
+  "Connect Apify to collect fresh jobs matched to your preferences.";
+export const APIFY_BANNER_DISMISSED_KEY = "careerlaunch.apify-banner-dismissed";
+
+/**
+ * Whether the feed shows the "Connect Apify" banner: only once the key status is known to be
+ * "no key" (`hasKey` false; null while loading or when it could not be read) and the Student
+ * has not dismissed it this session.
+ */
+export function showApifyBanner(hasKey: boolean | null, dismissed: boolean): boolean {
+  return hasKey === false && !dismissed;
+}
+
+/** Where the landing page's "Bring your own Apify key" card leads. */
+export function apifyFeatureHref(signedIn: boolean): string {
+  return signedIn ? SETTINGS_PROVIDER_KEY_PATH : SIGNUP_PATH;
 }

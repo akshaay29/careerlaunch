@@ -14,6 +14,8 @@ export function trackerPath(id: string): string {
 export const SAVE_LABEL = "Save";
 export const SAVING_LABEL = "Saving…";
 export const SAVED_LABEL = "Saved · Open";
+/** The toast after a Listing is saved. */
+export const SAVED_TOAST = "Saved to your Tracker.";
 export const NOT_AVAILABLE_NOTICE = "This Listing is no longer available";
 export const NOTES_MAX = 4000;
 export const DELETE_CONFIRM_TEXT =

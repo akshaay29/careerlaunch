@@ -6,6 +6,8 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { PreferencesEditor } from "@/components/preferences/preferences-editor";
+import { ProviderKeyManager } from "@/components/provider-key/provider-key-manager";
+import { ProviderKeySteps } from "@/components/provider-key/provider-key-steps";
 import { ResumeManager } from "@/components/resumes/resume-manager";
 import { SkillProfileEditor } from "@/components/skills/skill-profile-editor";
 import { Button } from "@/components/ui/button";
@@ -13,24 +15,32 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { FEED_PATH, LISTINGS_PATH, SETTINGS_PATH } from "@/lib/auth-paths";
 import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
 import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
+import {
+  APIFY_CONNECTION_TITLE,
+  CONNECT_APIFY_OPTIONAL_TITLE,
+  ONBOARDING_APIFY_CONSENT_REDIRECT,
+  SETTINGS_PROVIDER_KEY_PATH,
+} from "@/lib/provider-key";
 import { SETTINGS_RESUMES_PATH } from "@/lib/resumes";
 import { SETTINGS_SKILLS_PATH } from "@/lib/skill-profile";
 
 import { ConsentPanel } from "./consent-panel";
 
-type Step = "consent" | "resume" | "skills" | "preferences" | "done";
+type Step = "consent" | "resume" | "skills" | "preferences" | "apify" | "done";
 
 const STEPS: ReadonlyArray<{ step: Step; label: string }> = [
   { step: "consent", label: "Consent" },
   { step: "resume", label: "Resume" },
   { step: "skills", label: "Skills" },
   { step: "preferences", label: "Preferences" },
+  { step: "apify", label: "Apify (optional)" },
   { step: "done", label: "Done" },
 ];
 
 const linkClass = "font-medium text-primary underline-offset-4 hover:underline";
 
-/** Consent → Resume → Skills → Preferences → Done, with the current step marked. */
+/** Consent → Resume → Skills → Preferences → Apify (optional) → Done, with the current step
+ * marked. */
 function StepIndicator({ current }: { current: Step }) {
   const currentIndex = STEPS.findIndex((s) => s.step === current);
   return (
@@ -107,13 +117,14 @@ function StepHeading({
 }
 
 /**
- * Onboarding: step 1 consent, step 2 Resume, step 3 Skill Profile, step 4 Preferences, then
- * the "You're set up" screen. Consent is optional here (the gate blocks the work itself, not
- * the UI), so "Continue" always proceeds; Preferences start pre-filled with the defaults, so
- * "Save and finish" needs no input. The step state lives here.
+ * Onboarding: step 1 consent, step 2 Resume, step 3 Skill Profile, step 4 Preferences, step 5
+ * the optional Apify connection ("Skip for now"), then the "You're set up" screen. Consent is
+ * optional here (the gate blocks the work itself, not the UI), so "Continue" always proceeds; Preferences start pre-filled with the defaults, so
+ * "Save and continue" needs no input. The step state lives here; `startAtApify` (from
+ * `?step=apify`, e.g. back from the consent page) opens the Apify step.
  */
-export function OnboardingConsentStep() {
-  const [step, setStep] = useState<Step>("consent");
+export function OnboardingConsentStep({ startAtApify = false }: { startAtApify?: boolean }) {
+  const [step, setStep] = useState<Step>(startAtApify ? "apify" : "consent");
   return (
     <div className="flex flex-col gap-8">
       <StepIndicator current={step} />
@@ -158,7 +169,13 @@ function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void
           </CardContent>
         </Card>
         <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-          <p>Adding your own Apify Provider Key comes later, and it is optional.</p>
+          <p>
+            You can connect Apify any time in{" "}
+            <Link className={linkClass} href={SETTINGS_PROVIDER_KEY_PATH}>
+              Settings › {APIFY_CONNECTION_TITLE}
+            </Link>
+            .
+          </p>
           <p>
             You can change anything in{" "}
             <Link className={linkClass} href={SETTINGS_PATH}>
@@ -169,6 +186,10 @@ function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void
         </div>
       </div>
     );
+  }
+
+  if (step === "apify") {
+    return <ApifyStep setStep={setStep} />;
   }
 
   if (step === "preferences") {
@@ -182,7 +203,7 @@ function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void
             </Link>
             .
         </StepHeading>
-        <PreferencesEditor submitLabel="Save and finish" onSaved={() => setStep("done")} />
+        <PreferencesEditor submitLabel="Save and continue" onSaved={() => setStep("apify")} />
         <div>
           <Button type="button" variant="ghost" onClick={() => setStep("skills")}>
             <ArrowLeft aria-hidden="true" />
@@ -269,6 +290,52 @@ function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void
           Continue
           <ArrowRight aria-hidden="true" />
         </Button>
+      </div>
+    </div>
+  );
+}
+
+/** Step 5: the optional Apify connection. "Skip for now" (or "Continue" once a key is saved)
+ * goes to the done screen. */
+function ApifyStep({ setStep }: { setStep: (step: Step) => void }) {
+  const [hasKey, setHasKey] = useState(false);
+  return (
+    <div className="flex flex-col gap-6" data-testid="onboarding-apify">
+      <StepHeading eyebrow="Step 5 · Optional" title={CONNECT_APIFY_OPTIONAL_TITLE}>
+        Connect your own Apify account to collect fresh LinkedIn jobs matched to your
+        Preferences; the runs are billed to that account. You can skip this and still use the
+        shared pool, and connect later in{" "}
+        <Link className={linkClass} href={SETTINGS_PROVIDER_KEY_PATH}>
+          Settings › {APIFY_CONNECTION_TITLE}
+        </Link>
+        .
+      </StepHeading>
+      <ProviderKeySteps />
+      <ProviderKeyManager
+        onKeyState={setHasKey}
+        consentHref={ONBOARDING_APIFY_CONSENT_REDIRECT}
+      />
+      <div className="flex flex-wrap justify-between gap-2 border-t pt-6">
+        <Button type="button" variant="ghost" onClick={() => setStep("preferences")}>
+          <ArrowLeft aria-hidden="true" />
+          Back to Preferences
+        </Button>
+        {hasKey ? (
+          <Button type="button" onClick={() => setStep("done")} data-testid="onboarding-finish">
+            Continue
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setStep("done")}
+            data-testid="onboarding-skip-apify"
+          >
+            Skip for now
+            <ArrowRight aria-hidden="true" />
+          </Button>
+        )}
       </div>
     </div>
   );

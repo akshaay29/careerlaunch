@@ -1565,7 +1565,7 @@
           "matching"
         ],
         "summary": "Get Feed",
-        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).",
+        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.",
         "operationId": "getFeed",
         "security": [
           {
@@ -1611,6 +1611,71 @@
               "default": false,
               "title": "Show Below Threshold"
             }
+          },
+          {
+            "name": "job_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "enum": [
+                      "internship",
+                      "full_time"
+                    ],
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Job Type"
+            }
+          },
+          {
+            "name": "location",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Location"
+            }
+          },
+          {
+            "name": "remote",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Remote"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "score",
+                "newest"
+              ],
+              "type": "string",
+              "default": "score",
+              "title": "Sort"
+            }
           }
         ],
         "responses": {
@@ -1631,7 +1696,7 @@
             }
           },
           "422": {
-            "description": "The cursor or limit is invalid",
+            "description": "The cursor, limit or a filter is invalid (e.g. a blank location or one with control characters), or the cursor is of another sort",
             "content": {
               "application/problem+json": {}
             }
@@ -3056,6 +3121,11 @@
             "type": "boolean",
             "title": "Hidden Below Threshold"
           },
+          "hidden_below_threshold_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Hidden Below Threshold Count"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/FeedItem"
@@ -3080,11 +3150,12 @@
           "state",
           "threshold",
           "hidden_below_threshold",
+          "hidden_below_threshold_count",
           "items",
           "next_cursor"
         ],
         "title": "Feed",
-        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold``: the toggle is off and at\nleast one Listing I could see here scores below the threshold."
+        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that\ncount is above 0.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
       },
       "FeedItem": {
         "properties": {
