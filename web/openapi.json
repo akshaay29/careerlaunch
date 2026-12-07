@@ -1232,6 +1232,70 @@
         }
       }
     },
+    "/api/v1/listings/refresh": {
+      "get": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "Get Refresh Status",
+        "description": "My latest collection run (manual or scheduled) and whether \"Refresh now\" may start\n(``can_refresh``; if not, ``blocking_reason`` says why). Poll it while a run is in\nflight.",
+        "operationId": "getRefreshStatus",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshStatus"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "Refresh Listings",
+        "description": "Refresh now: start a collection on my own Apify key, within my spend caps, scoped to\nmy Preferences (at most once every 6 hours, one run at a time). Answers with the status;\npoll ``GET /listings/refresh`` for progress.",
+        "operationId": "refreshListings",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RefreshStatus"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "429": {
+            "description": "Within 6 hours of the last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
     "/api/v1/listings/search": {
       "get": {
         "tags": [
@@ -4192,6 +4256,150 @@
         ],
         "title": "ProviderUsageStatus",
         "description": "Whether collection runs for the Student now. ``reason`` (when paused):\n``key_invalid``, ``credit_exhausted``, ``not_permitted`` or ``account_blocked``;\n``exhausted_until``: when exhausted credit stops blocking (the billing-cycle end)."
+      },
+      "RefreshStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "none",
+              "queued",
+              "running",
+              "ingesting",
+              "succeeded",
+              "failed",
+              "refused"
+            ],
+            "title": "State"
+          },
+          "trigger": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "manual",
+                  "scheduled"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trigger"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found"
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "can_refresh": {
+            "type": "boolean",
+            "title": "Can Refresh"
+          },
+          "blocking_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Blocking Reason"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state",
+          "trigger",
+          "run_id",
+          "started_at",
+          "finished_at",
+          "found",
+          "added",
+          "reason",
+          "can_refresh",
+          "blocking_reason",
+          "next_allowed_at"
+        ],
+        "title": "RefreshStatus",
+        "description": "My latest collection run and whether \"Refresh now\" may start.\n\n``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is\nsearching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or\n``refused``. ``trigger`` is ``manual`` (\"Refresh now\") or ``scheduled`` (the daily run).\n``found`` is the number of items Apify returned, ``added`` the Listings stored that I can\nsee. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when\n``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,\n``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,\n``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;\n``next_allowed_at`` is when the cooldown ends (null when none is running)."
       },
       "ResumeDownload": {
         "properties": {

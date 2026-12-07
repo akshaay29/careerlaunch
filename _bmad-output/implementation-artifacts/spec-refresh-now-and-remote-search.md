@@ -99,9 +99,9 @@ context:
 
 **Execution:**
 - [x] Spec.
-- [ ] API scope builder (B) with tests.
-- [ ] API refresh endpoints, gate, status, with tests; route enumerations updated.
-- [ ] Web helpers + tests, button, header; regenerate the client.
+- [x] API scope builder (B) with tests.
+- [x] API refresh endpoints, gate, status, with tests; route enumerations updated.
+- [x] Web helpers + tests, button, header; regenerate the client.
 
 **Acceptance Criteria:**
 - Given a Student with a key, consent and Preferences and no run in 6 h, when they press Refresh now, then a run starts on their key, progress shows live, and on success the feed reloads with a toast.
@@ -135,10 +135,12 @@ context:
   - **Split:** the per-run item budget is split evenly per search (`ceil(limit / searches)`, Apify's `maxItems` still caps the run). The remote search therefore gets `1 / (locations + 1)`, which is half with the default India-only scope.
   - curious_coder's remote URL: `keywords`, `location=Worldwide`, `geoId=92000000` (LinkedIn's worldwide geo), `f_TPR`, `f_WT=2`, plus `f_JT`.
   - harvestapi gets `Remote` appended to `locations`. Its `workplaceType` input filters the whole run, so it cannot scope one search.
+- **Existing cap tests:** `test_spend_caps.py` starts several runs of one Student back to back to exercise the caps. It now uses a `no_run_gate` fixture (cooldown 0, no in-flight lookup); the gate itself is covered in `test_refresh.py`. `test_provider_usage.py`'s exhaustion acceptance test ages its first run by 7 h, since the cycle end is days later in reality.
 - **Errors:** `DomainError` gained optional response `headers` (used for `Retry-After`). `RefreshRefusedError` is 409 `refresh-refused`; `RefreshCooldownError` is 429 `refresh-cooldown`.
 - **Web:**
   - `lib/refresh.ts`: state labels, reason messages and links, terminal states, countdown formatting, and the poll backoff.
-  - `RefreshButton` lives in the feed page header. It reads the status on mount, resumes polling when a run is in flight, and polls every 3 s, backing off 3 s → 6 s → 12 s → 30 s on errors.
+  - `RefreshButton` lives in the feed page header. It reads the status on mount, resumes polling when a run is in flight, and polls every 3 s, backing off 3 s → 6 s → 12 s → 30 s on errors. A single timer is used, so polls never overlap into two loops.
+  - The button announces only the end of a run with a toast: success, or failure with the mapped reason. A refused POST (409/429) also gets an error toast with the reason's message. Starting shows inline only ("Starting…", "Searching LinkedIn…", "Adding Listings…"). The inline line keeps "Done — N Listings collected." until the next press. "Collected" is used instead of "new" because `ingested` counts Listings added or refreshed.
   - On `succeeded` it calls the feed's reload: `FeedView` exposes a refresh token through a small context, which `FeedView` watches to refetch page 1.
   - The cooldown countdown ticks every 30 s and updates once it hits zero.
   - The caps link points to `/settings/provider-key#spend-caps`. The usage card got `id="spend-caps"`.

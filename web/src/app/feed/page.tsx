@@ -3,7 +3,9 @@ import { KanbanSquare, LayoutList } from "lucide-react";
 import Link from "next/link";
 import { Suspense } from "react";
 
+import { FeedRefreshProvider } from "@/components/feed/feed-refresh-context";
 import { FeedView } from "@/components/feed/feed-view";
+import { RefreshButton } from "@/components/feed/refresh-button";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonList } from "@/components/ui/skeleton";
@@ -27,7 +29,7 @@ async function FeedFromSearchParams({
 // Protected by the proxy (signed-out visitors go to /login).
 export default function FeedPage(props: PageProps<"/feed">) {
   return (
-    <>
+    <FeedRefreshProvider>
       <PageHeader
         title="My feed"
         description={
@@ -45,6 +47,7 @@ export default function FeedPage(props: PageProps<"/feed">) {
         }
         actions={
           <>
+            <RefreshButton />
             <Button asChild variant="outline" size="sm">
               <Link href={TRACKER_PATH} data-testid="feed-open-tracker">
                 <KanbanSquare aria-hidden="true" />
@@ -63,6 +66,6 @@ export default function FeedPage(props: PageProps<"/feed">) {
       <Suspense fallback={<SkeletonList label="Loading your feed…" />}>
         <FeedFromSearchParams searchParams={props.searchParams} />
       </Suspense>
-    </>
+    </FeedRefreshProvider>
   );
 }
