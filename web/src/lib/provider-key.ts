@@ -1,6 +1,7 @@
-// Rules for the Provider Key settings page (pure, so they can be unit tested with node --test).
+// Rules for the Apify connection settings page (pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
 import type { ConsentStatus } from "../api/types.gen.ts";
+import { SIGNUP_PATH } from "./auth-paths.ts";
 import { SETTINGS_CONSENT_PATH } from "./consent.ts";
 
 export const SETTINGS_PROVIDER_KEY_PATH = "/settings/provider-key";
@@ -32,7 +33,7 @@ export const INVALID_TOKEN_FALLBACK =
 export const PROVIDER_UNAVAILABLE_MESSAGE =
   "Apify could not be reached. Try again in a few minutes.";
 export const CREDENTIALS_UNAVAILABLE_MESSAGE =
-  "Saving provider keys is temporarily unavailable. Try again later.";
+  "Saving your Apify connection is temporarily unavailable. Try again later.";
 export const SAVE_FAILED_MESSAGE = "Could not save your token. Try again.";
 
 /** A message to show before sending, or null when the trimmed token may be sent. */
@@ -101,4 +102,28 @@ export function saveFailure(status: number | undefined, problem: unknown): SaveO
     return { kind: "form", message: CREDENTIALS_UNAVAILABLE_MESSAGE };
   }
   return { kind: "form", message: SAVE_FAILED_MESSAGE };
+}
+
+/** User-facing names: the routes and API keep "provider key". */
+export const APIFY_CONNECTION_TITLE = "Apify connection";
+export const CONNECT_APIFY_TITLE = "Connect Apify";
+export const CONNECT_APIFY_OPTIONAL_TITLE = "Connect Apify (optional)";
+
+/** The feed banner for a Student without a key, and its per-session dismissal. */
+export const APIFY_BANNER_MESSAGE =
+  "Connect Apify to collect fresh jobs matched to your preferences.";
+export const APIFY_BANNER_DISMISSED_KEY = "careerlaunch.apify-banner-dismissed";
+
+/**
+ * Whether the feed shows the "Connect Apify" banner: only once the key status is known to be
+ * "no key" (`hasKey` false; null while loading or when it could not be read) and the Student
+ * has not dismissed it this session.
+ */
+export function showApifyBanner(hasKey: boolean | null, dismissed: boolean): boolean {
+  return hasKey === false && !dismissed;
+}
+
+/** Where the landing page's "Bring your own Apify key" card leads. */
+export function apifyFeatureHref(signedIn: boolean): string {
+  return signedIn ? SETTINGS_PROVIDER_KEY_PATH : SIGNUP_PATH;
 }

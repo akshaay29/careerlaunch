@@ -55,8 +55,8 @@ const PAGES = [
   {
     href: SETTINGS_PROVIDER_KEY_PATH,
     icon: KeyRound,
-    title: "Provider Key",
-    description: "Add, replace or delete the Apify token used to collect fresh Listings.",
+    title: "Apify connection",
+    description: "Collect fresh LinkedIn jobs with your own Apify account.",
   },
   {
     href: SETTINGS_RESUMES_PATH,

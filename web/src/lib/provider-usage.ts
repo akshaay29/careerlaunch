@@ -1,4 +1,4 @@
-// Rules for the usage section of the Provider Key settings page (pure, so they can be unit
+// Rules for the usage section of the Apify connection settings page (pure, so they can be unit
 // tested with node --test). Relative imports: node --test erases type-only imports and cannot
 // resolve the "@/" alias.
 import type {
