@@ -111,7 +111,7 @@ test("score badge", () => {
 });
 
 test("appendFeedPage appends items and keeps the first page's hidden count", () => {
-  const first = { items: [item("a", 90)], hiddenBelow: true, hiddenCount: 7, next: "c1" };
+  const first = { items: [item("a", 90)], hiddenBelow: true, hiddenCount: 7, next: "c1" as string | null };
   const page = { items: [item("a", 90), item("b", 80)], hiddenBelow: false, hiddenCount: 0, next: null };
   const merged = appendFeedPage(first, page);
   assert.deepEqual(
