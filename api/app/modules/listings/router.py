@@ -2,14 +2,16 @@
 
 Browsing the shared Listing pool (FR-6, FR-7): a page of Listings visible to the Student
 (the pool plus their own private Listings), not expired, newest first; and one Listing by id
-(404 for anything not visible). Also the Student's collection usage (Story 2.4). Read-only:
-nothing here commits.
+(404 for anything not visible). Also the Student's collection usage (Story 2.4), and "Refresh
+now": ``POST /listings/refresh`` starts a collection run on the Student's own key now (the
+service commits its own short transactions), ``GET /listings/refresh`` is its status. Nothing
+else here commits.
 """
 
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, current_actor
@@ -24,6 +26,7 @@ from app.modules.listings.schemas import (
     ProviderUsageMonth,
     ProviderUsageRun,
     ProviderUsageStatus,
+    RefreshStatus,
 )
 
 router = APIRouter(tags=["listings"])
@@ -53,6 +56,60 @@ async def list_listings(
     """Listings you can see (the shared pool and your own private ones), newest first."""
     page = await service.browse(session, actor.id, limit=limit, cursor=cursor)
     return ListingList(items=[_out(i) for i in page.items], next_cursor=page.next_cursor)
+
+
+async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:
+    view = await service.refresh_status(session, owner_id)
+    run = view.run
+    return RefreshStatus(
+        state=service.refresh_state(run),  # type: ignore[arg-type]
+        trigger=None if run is None else ("manual" if service.is_manual(run.run_key) else "scheduled"),
+        run_id=None if run is None else run.id,
+        started_at=None if run is None else run.created_at,
+        finished_at=None if run is None else run.finished_at,
+        found=None if run is None else run.items,
+        added=None if run is None else run.ingested,
+        reason=None if run is None else run.error_kind,
+        can_refresh=view.blocking_reason is None,
+        blocking_reason=view.blocking_reason,
+        next_allowed_at=view.next_allowed_at,
+    )
+
+
+# Declared before `/listings/{listing_id}` so "refresh" is not read as an id.
+@router.get("/listings/refresh", response_model=RefreshStatus, operation_id="getRefreshStatus")
+async def get_refresh_status(actor: CurrentActor, session: Session) -> RefreshStatus:
+    """My latest collection run (manual or scheduled) and whether "Refresh now" may start
+    (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while a run is in
+    flight."""
+    return await _refresh_status(session, actor.id)
+
+
+@router.post(
+    "/listings/refresh",
+    response_model=RefreshStatus,
+    status_code=status.HTTP_202_ACCEPTED,
+    operation_id="refreshListings",
+    responses={
+        409: {
+            "description": "Refused (problem type refresh-refused): `reason` is "
+            "`in_progress` (with the `run_id` in flight) or a refusal code such as "
+            "`no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`",
+            **_PROBLEM,
+        },
+        429: {
+            "description": "Within 6 hours of the last run (problem type refresh-cooldown): "
+            "`retry_after` seconds, `next_allowed_at` and a Retry-After header",
+            **_PROBLEM,
+        },
+    },
+)
+async def refresh_listings(actor: CurrentActor, session: Session) -> RefreshStatus:
+    """Refresh now: start a collection on my own Apify key, within my spend caps, scoped to
+    my Preferences (at most once every 6 hours, one run at a time). Answers with the status;
+    poll ``GET /listings/refresh`` for progress."""
+    await service.refresh_for_owner(actor.id)
+    return await _refresh_status(session, actor.id)
 
 
 # Declared before `/listings/{listing_id}` so "search" is not read as an id.

@@ -192,6 +192,23 @@ def runner(master_key: str) -> Iterator[FakeProviderRunner]:
     source_adapter_port._provider_source = saved_source
 
 
+@pytest.fixture
+def no_run_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Turn off the one-run-in-flight and 6-hour cooldown checks (``service._gate``) for
+    tests of the spend caps, which start several runs of one Student back to back. The gate
+    itself is tested in ``test_refresh.py``."""
+    from datetime import timedelta
+
+    from app.modules.listings import repo as listings_repo
+    from app.modules.listings import service as listings_service
+
+    async def no_active_run(*_: object, **__: object) -> None:
+        return None
+
+    monkeypatch.setattr(listings_service, "REFRESH_COOLDOWN", timedelta(0))
+    monkeypatch.setattr(listings_repo, "active_run", no_active_run)
+
+
 async def store_key(owner_id: uuid.UUID, token: str = TOKEN) -> None:
     """Save a Provider Key the way the router does (publishes ProviderKeyChanged)."""
     async with get_sessionmaker()() as session:

@@ -120,3 +120,32 @@ class ProviderUsage(BaseModel):
     caps: ProviderUsageCaps
     month: ProviderUsageMonth
     runs: list[ProviderUsageRun]
+
+
+RefreshState = Literal["none", "queued", "running", "ingesting", "succeeded", "failed", "refused"]
+
+
+class RefreshStatus(BaseModel):
+    """My latest collection run and whether "Refresh now" may start.
+
+    ``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is
+    searching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or
+    ``refused``. ``trigger`` is ``manual`` ("Refresh now") or ``scheduled`` (the daily run).
+    ``found`` is the number of items Apify returned, ``added`` the Listings stored that I can
+    see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
+    ``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,
+    ``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,
+    ``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;
+    ``next_allowed_at`` is when the cooldown ends (null when none is running)."""
+
+    state: RefreshState
+    trigger: Literal["manual", "scheduled"] | None
+    run_id: uuid.UUID | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    found: int | None
+    added: int | None
+    reason: str | None
+    can_refresh: bool
+    blocking_reason: str | None
+    next_allowed_at: datetime | None

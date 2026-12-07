@@ -116,6 +116,9 @@ WRITE_ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/api/v1/provider-key"): _OWN,
     ("DELETE", "/api/v1/provider-key"): _OWN,
     ("PUT", "/api/v1/spend-caps"): _OWN,
+    ("POST", "/api/v1/listings/refresh"): (
+        "starts a collection on the caller's own key and Preferences; owner from the token"
+    ),
     ("POST", "/api/v1/resumes"): _OWN,
     ("POST", "/api/v1/documents"): _OWN,
     ("PATCH", "/api/v1/skill-profile"): _OWN,

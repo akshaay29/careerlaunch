@@ -49,6 +49,8 @@ from app.core.errors import (
     InvalidInputError,
     NotFoundError,
     ProviderKeyUnreadableError,
+    RefreshCooldownError,
+    RefreshRefusedError,
 )
 from app.core.events import ListingsIngested, ProviderKeyChanged
 from app.core.jobs import enqueue, upsert_owner_schedule
@@ -683,6 +685,17 @@ REAP_BATCH = 200
 
 _ACTIVE = ("starting", "running")
 
+# "Refresh now" (manual runs): at most one per REFRESH_COOLDOWN, counted from the last run of
+# the Student (manual or scheduled) that may have reached Apify. Manual runs are polled faster.
+REFRESH_COOLDOWN = timedelta(hours=6)
+REFRESH_KEY_PREFIX = "refresh"
+REFRESH_POLL_FIRST_DELAY = timedelta(seconds=20)
+REFRESH_POLL_MAX_DELAY = timedelta(minutes=2)
+IN_PROGRESS = "in_progress"
+COOLDOWN = "cooldown"
+# Refusals of a scheduled run that only defer to another run (hidden from the refresh status).
+GATE_REFUSALS = (IN_PROGRESS, COOLDOWN)
+
 
 @dataclass(frozen=True)
 class RunOutcome:
@@ -699,11 +712,27 @@ def _outcome(run_id: uuid.UUID, run: ProviderRun | None) -> RunOutcome:
     return RunOutcome(run_id, run.status, run.error_kind)
 
 
-def poll_delay(attempts: int) -> timedelta:
+def poll_delay(attempts: int, *, manual: bool = False) -> timedelta:
     """The wait before the next poll after ``attempts`` polls: 2 min, 4 min, 8 min, then 10
-    min (the first poll runs 60 s after the start)."""
-    seconds = POLL_FIRST_DELAY.total_seconds() * 2 ** min(max(attempts, 0), 10)
-    return min(timedelta(seconds=seconds), POLL_MAX_DELAY)
+    min (the first poll runs 60 s after the start). A manual ("Refresh now") run: 40 s, 80 s,
+    then 2 min (its first poll runs 20 s after the start)."""
+    first, cap = (
+        (REFRESH_POLL_FIRST_DELAY, REFRESH_POLL_MAX_DELAY)
+        if manual
+        else (POLL_FIRST_DELAY, POLL_MAX_DELAY)
+    )
+    seconds = first.total_seconds() * 2 ** min(max(attempts, 0), 10)
+    return min(timedelta(seconds=seconds), cap)
+
+
+def refresh_key(owner_id: uuid.UUID) -> str:
+    """A fresh run key for one "Refresh now" press: ``refresh:<owner>:<uuid7>``."""
+    return f"{REFRESH_KEY_PREFIX}:{owner_id}:{uuid.uuid7()}"
+
+
+def is_manual(run_key: str) -> bool:
+    """Whether a run key is a "Refresh now" run's (else a scheduled or seed run)."""
+    return run_key.startswith(f"{REFRESH_KEY_PREFIX}:")
 
 
 def _clean_params(params: dict[str, Any]) -> dict[str, list[str]]:
@@ -760,6 +789,7 @@ async def _refusal(
     estimate: Decimal,
     charge: Decimal,
     caps: accounts_service.SpendCapsView | None,
+    lock_platform: bool = True,
 ) -> str | None:
     """Why a run may not start now, or None. Checked in order: role titles to search for,
     ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted), the platform
@@ -768,7 +798,8 @@ async def _refusal(
     month's committed spend plus this run's ``charge`` is above the monthly cap) and
     ``platform_cap`` (the same over every Student, above ``PLATFORM_MONTHLY_CAP_USD``).
     The caller holds the owner's spend lock. The System seed run (no owner) skips the
-    Student checks and the caps."""
+    Student checks and the caps. ``lock_platform`` False (a read-only status check) skips the
+    platform lock."""
     if not scope["role_titles"]:
         return "no_preferences"
     if owner_id is not None:
@@ -803,11 +834,90 @@ async def _refusal(
     if platform_cap is not None:
         # Serialises every Student's start while a platform cap is set (lock order: run
         # key, owner, platform).
-        await repo.lock_spend(session, "platform")
+        if lock_platform:
+            await repo.lock_spend(session, "platform")
         everyone = await repo.month_spend(session, since)
         if everyone.committed + charge > Decimal(str(platform_cap)):
             return "platform_cap"
     return None
+
+
+@dataclass(frozen=True)
+class Gate:
+    """Whether a Student run may start now: ``reason`` (None: it may), the ``run_id`` in
+    flight (``in_progress``) and when the cooldown ends (``next_allowed_at``, set whenever a
+    cooldown is running, whatever the reason)."""
+
+    reason: str | None
+    run_id: uuid.UUID | None = None
+    next_allowed_at: datetime | None = None
+
+
+async def _gate(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    actor: str | None,
+    scope: dict[str, list[str]],
+    *,
+    estimate: Decimal,
+    charge: Decimal,
+    caps: accounts_service.SpendCapsView,
+    lock_platform: bool = True,
+) -> Gate:
+    """Every Student run's checks, in order: a run already in flight (``in_progress``), then
+    :func:`_refusal`, then the cooldown (``cooldown``: a run that may have reached Apify was
+    created within :data:`REFRESH_COOLDOWN`). The caller holds the owner's spend lock (a
+    read-only status check may not)."""
+    now = utcnow()
+    last = await repo.last_run_start(session, owner_id, now - REFRESH_COOLDOWN)
+    next_allowed = last + REFRESH_COOLDOWN if last is not None else None
+    active = await repo.active_run(session, owner_id, now - STARTING_CRASHED_AFTER)
+    if active is not None:
+        return Gate(IN_PROGRESS, active.id, next_allowed)
+    refusal = await _refusal(
+        session,
+        owner_id,
+        actor,
+        scope,
+        estimate=estimate,
+        charge=charge,
+        caps=caps,
+        lock_platform=lock_platform,
+    )
+    if refusal is not None:
+        return Gate(refusal, None, next_allowed)
+    if next_allowed is not None:
+        return Gate(COOLDOWN, None, next_allowed)
+    return Gate(None)
+
+
+REFRESH_REFUSALS: dict[str, str] = {
+    IN_PROGRESS: "A collection is already running.",
+    "no_preferences": "Add role titles in your Preferences first.",
+    "no_consent": "Turn on consent for provider runs first.",
+    "paused": "Collection is paused for your account.",
+    "exhausted": "Your Apify credit is used up for this billing cycle.",
+    "disabled": "Collection is switched off for everyone right now.",
+    "source_disabled": "LinkedIn collection is switched off right now.",
+    "no_key": "Connect your Apify account first.",
+    "no_actor": "No collection actor is configured.",
+    "run_cap": "A run's estimate is above your per-run cap.",
+    "monthly_cap": "A run would pass your monthly spend cap.",
+    "platform_cap": "The platform's monthly limit is reached.",
+}
+
+
+def _refresh_error(gate: Gate) -> Exception:
+    """The error a refused "Refresh now" raises (nothing is written)."""
+    reason = gate.reason or "refused"
+    if reason == COOLDOWN and gate.next_allowed_at is not None:
+        retry = max(1, math.ceil((gate.next_allowed_at - utcnow()).total_seconds()))
+        return RefreshCooldownError(retry, gate.next_allowed_at.isoformat())
+    return RefreshRefusedError(
+        reason,
+        REFRESH_REFUSALS.get(reason, "A collection can't start right now."),
+        run_id=str(gate.run_id) if gate.run_id is not None else None,
+    )
 
 
 async def _abort(token: SecretStr | None, apify_run_id: str | None) -> None:
@@ -944,6 +1054,7 @@ async def start_provider_run(
     token: SecretStr | None = None,
     max_items: int | None = None,
     max_charge_usd: float | None = None,
+    manual: bool = False,
 ) -> RunOutcome:
     """THE Apify spend path (AD-12): the only caller of ``ProviderRunner.start_run``.
 
@@ -959,16 +1070,19 @@ async def start_provider_run(
        :data:`STARTING_CRASHED_AFTER`; an older one crashed after the call may have started a
        run, becomes ``failed``/``start_unknown`` and is never restarted. Otherwise the scope
        (role titles), consent, ``provider_status``, the kill switch, the Source, the key,
-       the actor allowlist and (under the owner's spend lock) the caps are checked: a
-       failure stores the row as ``refused`` with its
-       ``error_kind`` (a later call for the same key checks again); success stores it as
+       the actor allowlist and (under the owner's spend lock) the caps are checked; for a
+       Student run, first whether another of their runs is in flight (``in_progress``) and
+       last the "Refresh now" cooldown (``cooldown``, see :func:`_gate`). A failure stores
+       the row as ``refused`` with its ``error_kind`` (a later call for the same key checks
+       again), except for a ``manual`` run ("Refresh now"), which writes nothing and raises
+       ``RefreshRefusedError`` / ``RefreshCooldownError``; success stores it as
        ``starting``. Then commit.
     2. With no transaction open, the key is decrypted and the first allowlisted actor is
        started with its mapped input and the caps (``COLLECT_MAX_ITEMS``,
        ``COLLECT_MAX_CHARGE_USD``).
     3. In a new transaction, under the row lock, the run id is stored (``running``) only if
        the row is still ``starting`` without a run id, and for a Student run the first
-       ``listings.poll_provider_run`` is enqueued 60 s out. Otherwise (the row was failed
+       ``listings.poll_provider_run`` is enqueued 60 s out (20 s for a ``manual`` run). Otherwise (the row was failed
        meanwhile) the started run is an orphan: it is aborted (best effort) and
        ``listings.provider_run_orphaned`` is recorded. A start error marks the row
        ``failed`` with its ``error_kind`` instead (never retried: the next scheduled run
@@ -980,6 +1094,8 @@ async def start_provider_run(
         raise ValueError("only the System seed run (no owner) passes its own token")
     if owner_id is not None and max_charge_usd is not None:
         raise ValueError("a Student run is charged at most the Student's per-run cap")
+    if manual and (owner_id is None or not is_manual(run_key)):
+        raise ValueError("a manual run is a Student's, with a refresh run key")
     settings = get_settings()
     actors = settings.apify_actors
     actor = actors[0] if actors else None
@@ -1005,21 +1121,26 @@ async def start_provider_run(
                     existing_id, owner_id, "start_unknown", only=("starting",)
                 )
             return _outcome(existing.id, existing)
-        caps: accounts_service.SpendCapsView | None = None
         if owner_id is None:
             seed_charge = (
                 max_charge_usd if max_charge_usd is not None else settings.collect_max_charge_usd
             )
             charge_usd = Decimal(str(seed_charge))
+            refusal = await _refusal(
+                session, None, actor, scope, estimate=estimate, charge=charge_usd, caps=None
+            )
         else:
             # Every start of this owner's runs is serialised here, so two runs can never
-            # together pass the monthly cap.
+            # together pass the monthly cap, and only one is ever in flight.
             await repo.lock_spend(session, f"owner:{owner_id}")
             caps = await accounts_service.get_spend_caps(session, owner_id)
             charge_usd = caps.per_run_usd
-        refusal = await _refusal(
-            session, owner_id, actor, scope, estimate=estimate, charge=charge_usd, caps=caps
-        )
+            gate = await _gate(
+                session, owner_id, actor, scope, estimate=estimate, charge=charge_usd, caps=caps
+            )
+            if manual and gate.reason is not None:
+                raise _refresh_error(gate)  # the transaction rolls back: nothing written
+            refusal = gate.reason
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
             "error_kind": refusal,
@@ -1118,7 +1239,7 @@ async def start_provider_run(
                     session,
                     POLL_PROVIDER_RUN,
                     f"{POLL_PROVIDER_RUN}:{RUN_ENTITY}:{run_id}",
-                    run_at=utcnow() + POLL_FIRST_DELAY,
+                    run_at=utcnow() + (REFRESH_POLL_FIRST_DELAY if manual else POLL_FIRST_DELAY),
                     provider_run_id=run_id,
                 )
             await record_event(
@@ -1152,7 +1273,8 @@ async def poll_provider_run(
       ``reschedule``, the next poll is enqueued (key scoped by attempt) after
       :func:`poll_delay`. Past :data:`RUN_TIMEOUT` since the start the run is aborted (best
       effort) and ``failed``/``timeout`` instead.
-    * SUCCEEDED: at most ``max_items`` items are fetched and mapped, then in one transaction
+    * SUCCEEDED: the dataset id is stored first (the run is being ingested), then at most
+      ``max_items`` items are fetched and mapped, then in one transaction
       :func:`ingest_drafts` stores them and the cost, counts and ``succeeded`` are recorded
       with a ``listings.provider_run_succeeded`` ops event (counts only). Counts satisfy
       ``items == ingested + rejected + duplicates + not_visible``.
@@ -1171,6 +1293,7 @@ async def poll_provider_run(
             return _outcome(run_id, run)
         owner_id, actor, apify_run_id = run.owner_id, run.actor, run.apify_run_id
         max_items, started_at = run.max_items, run.started_at
+        manual = is_manual(run.run_key)
         if token is None:
             if owner_id is None:
                 raise ValueError("the System seed run is polled by its script with its token")
@@ -1221,7 +1344,7 @@ async def poll_provider_run(
                     session,
                     POLL_PROVIDER_RUN,
                     f"{POLL_PROVIDER_RUN}:{RUN_ENTITY}:{run_id}:{attempts}",
-                    run_at=now + poll_delay(attempts),
+                    run_at=now + poll_delay(attempts, manual=manual),
                     provider_run_id=run_id,
                 )
             await session.commit()
@@ -1234,6 +1357,15 @@ async def poll_provider_run(
     # SUCCEEDED
     if state.dataset_id is None:
         return await _fail_run(run_id, owner_id, "no_dataset", cost_usd=state.usage_usd)
+    # The dataset id on a still ``running`` row marks it as being ingested (the refresh
+    # status shows ``ingesting``); committed before the items are fetched.
+    async with get_sessionmaker()() as session:
+        locked = await repo.get_run(session, run_id, for_update=True)
+        if locked is None or locked.status != "running":
+            return _outcome(run_id, locked)
+        if locked.dataset_id != state.dataset_id:
+            await repo.update_run(session, run_id, dataset_id=state.dataset_id)
+            await session.commit()
     try:
         items = await runner.fetch_items(token, state.dataset_id, limit=max_items)
     except ProviderKeyInvalid as exc:
@@ -1623,7 +1755,9 @@ async def collect_for_owner(owner_id: uuid.UUID) -> RunOutcome | None:
     """The ``listings.collect`` job: one run scoped to the owner's Preferences, at most one
     per local day (``run_key`` ``collect:<owner>:<local_date>``, the day in the Student's
     time zone). Without role titles it records ``listings.collect_skipped``
-    (``no_preferences``) and returns None."""
+    (``no_preferences``) and returns None. While another run is in flight, or within
+    :data:`REFRESH_COOLDOWN` of the last one (e.g. a "Refresh now"), the day's run is
+    ``refused`` (``in_progress`` / ``cooldown``) and not retried that day."""
     async with get_sessionmaker()() as session:
         prefs = await profile_service.get_preferences(session, owner_id)
         if prefs is None or not prefs.role_titles:
@@ -1641,6 +1775,75 @@ async def collect_for_owner(owner_id: uuid.UUID) -> RunOutcome | None:
     return await start_provider_run(
         owner_id, PURPOSE_JOBS, params, run_key=f"collect:{owner_id}:{day.isoformat()}"
     )
+
+
+async def refresh_for_owner(owner_id: uuid.UUID) -> RunOutcome:
+    """"Refresh now": one run for the owner NOW, through :func:`start_provider_run` (the same
+    scope from Preferences, checks, caps, poll, ingest and scoring as the daily run) with a
+    fresh ``refresh:`` run key. Raises ``RefreshRefusedError`` (409: in flight, or a refusal
+    such as ``no_key``) or ``RefreshCooldownError`` (429) without writing anything."""
+    async with get_sessionmaker()() as session:
+        prefs = await profile_service.get_preferences(session, owner_id)
+        params = {
+            "role_titles": list(prefs.role_titles) if prefs is not None else [],
+            "locations": list(prefs.locations) if prefs is not None else [],
+            "job_types": list(prefs.job_types) if prefs is not None else [],
+        }
+    return await start_provider_run(
+        owner_id, PURPOSE_JOBS, params, run_key=refresh_key(owner_id), manual=True
+    )
+
+
+RefreshState = str  # none | queued | running | ingesting | succeeded | failed | refused
+
+
+def refresh_state(run: ProviderRun | None) -> RefreshState:
+    """A run as the refresh status shows it: ``starting`` is ``queued``; ``running`` with a
+    dataset id is ``ingesting`` (see :func:`poll_provider_run`)."""
+    if run is None:
+        return "none"
+    if run.status == "starting":
+        return "queued"
+    if run.status == "running":
+        return "ingesting" if run.dataset_id is not None else "running"
+    return run.status
+
+
+@dataclass(frozen=True)
+class RefreshStatus:
+    """The owner's latest run (refusals that only deferred to another run left out) and
+    whether "Refresh now" may start: ``blocking_reason`` None, or ``in_progress``, a
+    provider-run refusal code or ``cooldown``."""
+
+    run: ProviderRun | None
+    blocking_reason: str | None
+    next_allowed_at: datetime | None
+
+
+async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:
+    """Read-only: the same checks as :func:`refresh_for_owner` without starting anything (or
+    taking the platform lock, so a ``platform_cap`` can be missed until the POST)."""
+    settings = get_settings()
+    actors = settings.apify_actors
+    prefs = await profile_service.get_preferences(session, owner_id)
+    scope = _clean_params(
+        {"role_titles": list(prefs.role_titles), "locations": list(prefs.locations)}
+        if prefs is not None
+        else {}
+    )
+    caps = await accounts_service.get_spend_caps(session, owner_id)
+    gate = await _gate(
+        session,
+        owner_id,
+        actors[0] if actors else None,
+        scope,
+        estimate=estimate_usd(settings.collect_max_items),
+        charge=caps.per_run_usd,
+        caps=caps,
+        lock_platform=False,
+    )
+    run = await repo.latest_shown_run(session, owner_id, GATE_REFUSALS)
+    return RefreshStatus(run, gate.reason, gate.next_allowed_at)
 
 
 async def on_provider_key_changed(session: AsyncSession, event: ProviderKeyChanged) -> None:
