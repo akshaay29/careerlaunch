@@ -434,8 +434,9 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  *
  * Filters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing
  * with no job type matches only when none is given), ``location`` (a case-insensitive
- * substring of the location) and ``remote`` (a heuristic: the location or title mentions
- * "remote" or "work from home"). ``sort``: ``score`` (best first) or ``newest`` (newest
+ * substring of the location; surrounding whitespace is ignored, blank or with control
+ * characters is a 422) and ``remote`` (a heuristic: the location or title mentions
+ * "remote", "work from home", "work-from-home" or "WFH"). ``sort``: ``score`` (best first) or ``newest`` (newest
  * ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
  * came from.
  */
