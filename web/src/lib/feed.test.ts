@@ -173,6 +173,16 @@ test("controls are read from the URL, ignoring unknown values", () => {
   assert.equal(cleanLocation("  "), "");
 });
 
+test("cleanLocation drops control characters the API rejects", () => {
+  assert.equal(cleanLocation("Pune\u0000"), "Pune");
+  assert.equal(cleanLocation("\u0007Bengaluru‮"), "Bengaluru");
+  assert.equal(cleanLocation("New\tDelhi\n"), "New Delhi");
+  assert.equal(cleanLocation("\u0000 \u0000"), "");
+  // The joiners Indic scripts need stay.
+  assert.equal(cleanLocation("क्‍ष"), "क्‍ष");
+  assert.equal(controlsFromParams({ loc: "Pune\u0000" }).location, "Pune");
+});
+
 test("the URL round-trips and leaves defaults out", () => {
   assert.equal(feedSearch(DEFAULT_FEED_CONTROLS), "");
   assert.equal(feedHref(DEFAULT_FEED_CONTROLS), "/feed");

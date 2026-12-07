@@ -78,9 +78,16 @@ function all(value: ParamValue): string[] {
   return Array.isArray(value) ? value : [value];
 }
 
-/** A location as the API takes it: trimmed, at most 100 characters (code points). */
+// Control characters the API rejects in a location (Cc and the bidi controls, as in
+// Preferences text). Whitespace controls (tab, newline) become a space; the rest are dropped.
+const WHITESPACE_CONTROLS = /[\t\n\v\f\r]/g;
+const OTHER_CONTROLS = /[\p{Cc}‪-‮⁦-⁩]/gu;
+
+/** A location as the API takes it: control characters removed, trimmed, at most 100
+ * characters (code points). */
 export function cleanLocation(value: string): string {
-  return [...value.trim()].slice(0, LOCATION_MAX_CHARS).join("").trim();
+  const plain = value.replace(WHITESPACE_CONTROLS, " ").replace(OTHER_CONTROLS, "");
+  return [...plain.trim()].slice(0, LOCATION_MAX_CHARS).join("").trim();
 }
 
 /**
