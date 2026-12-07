@@ -141,6 +141,18 @@ export function payloadFrom(
   };
 }
 
+/**
+ * The PUT body that saves a new threshold (the feed's slider). Stored Preferences are sent as
+ * they are with the threshold changed; before the first save (`saved: false`) the body is
+ * what the Preferences form would first save ({@link initialForm}: India as the location),
+ * with the new threshold, so the slider never stores the bare API defaults.
+ */
+export function thresholdPayload(prefs: PreferencesOut, threshold: number): PreferencesIn {
+  if (prefs.saved) return payloadFrom(prefs, { threshold });
+  const result = toPayload({ ...initialForm(prefs), threshold });
+  return result.ok ? result.payload : payloadFrom(prefs, { threshold });
+}
+
 /** One item per non-blank line, trimmed and inner whitespace collapsed. */
 export function splitLines(text: string): string[] {
   return text

@@ -14,6 +14,7 @@ import {
   initialForm,
   payloadFrom,
   splitLines,
+  thresholdPayload,
   timeZoneOptions,
   toForm,
   toPayload,
@@ -217,6 +218,30 @@ test("stored Preferences are never changed by the first-form defaults", () => {
   const stored = prefs({ saved: true, threshold: 60, locations: [] });
   assert.deepEqual(initialForm(stored), toForm(stored));
   assert.equal(initialForm(prefs({ saved: true, threshold: 81 })).threshold, 81);
+});
+
+test("thresholdPayload saves the first-form defaults before the first save", () => {
+  assert.deepEqual(thresholdPayload(prefs(), 35), {
+    role_titles: [],
+    locations: ["India"],
+    job_types: [],
+    batch_year: null,
+    cgpa: null,
+    degree: null,
+    degree_other: null,
+    work_authorisation: null,
+    threshold: 35,
+    alert_frequency: "daily",
+    timezone: "Asia/Kolkata",
+  });
+  // Locations the API already returns are kept.
+  assert.deepEqual(thresholdPayload(prefs({ locations: ["Pune"] }), 35).locations, ["Pune"]);
+});
+
+test("thresholdPayload changes only the threshold of stored Preferences", () => {
+  const stored = prefs({ saved: true, locations: [], threshold: 81, timezone: "Europe/Berlin" });
+  assert.deepEqual(thresholdPayload(stored, 40), payloadFrom(stored, { threshold: 40 }));
+  assert.deepEqual(thresholdPayload(stored, 40).locations, []);
 });
 
 test("payloadFrom is the full body with the changes applied", () => {

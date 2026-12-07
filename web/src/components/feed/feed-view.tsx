@@ -61,7 +61,7 @@ import {
   hiddenNotice,
   toggleType,
 } from "@/lib/feed";
-import { SETTINGS_PREFERENCES_PATH, payloadFrom } from "@/lib/preferences";
+import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
 import {
   APIFY_BANNER_DISMISSED_KEY,
   APIFY_BANNER_MESSAGE,
@@ -110,13 +110,14 @@ async function fetchFeed(controls: FeedControls, cursor?: string): Promise<Load>
 
 type ThresholdSave = { kind: "saved" } | { kind: "signed-out" } | { kind: "failed" };
 
-/** Saves a new threshold: the full Preferences body (every field is required) with it changed. */
+/** Saves a new threshold: the full Preferences body (every field is required) with it changed;
+ * before the first save, the Preferences form's first values with it. */
 async function saveThreshold(threshold: number): Promise<ThresholdSave> {
   try {
     const current = await getPreferences();
     if (current.response?.status === 401) return { kind: "signed-out" };
     if (!current.data) return { kind: "failed" };
-    const saved = await savePreferences({ body: payloadFrom(current.data, { threshold }) });
+    const saved = await savePreferences({ body: thresholdPayload(current.data, threshold) });
     if (saved.response?.status === 401) return { kind: "signed-out" };
     return saved.data ? { kind: "saved" } : { kind: "failed" };
   } catch {
