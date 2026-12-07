@@ -15,6 +15,7 @@ import {
   PROVISIONAL_MESSAGE,
   SETUP_NEEDED_MESSAGE,
   SHOW_BELOW_LABEL,
+  appendFeedPage,
   belowFromParam,
   clampThreshold,
   cleanLocation,
@@ -106,6 +107,19 @@ test("score badge", () => {
   assert.equal(scoreBadge(72), "72 / 100");
   assert.equal(scoreBadge(0), "0 / 100");
   assert.equal(scoreBadge(100), "100 / 100");
+});
+
+test("appendFeedPage appends items and keeps the first page's hidden count", () => {
+  const first = { items: [item("a", 90)], hiddenBelow: true, hiddenCount: 7, next: "c1" };
+  const page = { items: [item("a", 90), item("b", 80)], hiddenBelow: false, hiddenCount: 0, next: null };
+  const merged = appendFeedPage(first, page);
+  assert.deepEqual(
+    merged.items.map((i) => i.id),
+    ["a", "b"],
+  );
+  assert.equal(merged.hiddenCount, 7);
+  assert.equal(merged.hiddenBelow, true);
+  assert.equal(merged.next, null);
 });
 
 test("mergeFeedPages keeps order and drops repeats", () => {
