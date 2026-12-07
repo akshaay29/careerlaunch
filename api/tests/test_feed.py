@@ -828,6 +828,64 @@ async def test_sort_newest_orders_by_posted_then_first_seen(
 
 
 @pytest.mark.usefixtures("drains")
+async def test_sort_newest_breaks_ties_by_first_seen_then_id_with_null_posted_last(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    now = datetime.now(UTC)
+    day = now - timedelta(days=1)
+    older = now - timedelta(days=3)
+    # Four share one posted_at; three have none.
+    ids = await _listings(
+        engine, db, 8, posted=[day, day, day, day, older, None, None, None]
+    )
+    same_a, same_b, twin_a, twin_b, old, unposted_new, unposted_twin_a, unposted_twin_b = ids
+    seen = now - timedelta(hours=2)
+    for listing_id, minutes in (
+        (same_a, 50),
+        (same_b, 40),
+        (twin_a, 10),
+        (twin_b, 10),
+        (old, 60),
+        (unposted_new, 70),
+        (unposted_twin_a, 0),
+        (unposted_twin_b, 0),
+    ):
+        db.execute(
+            "UPDATE app.listings SET first_seen_at = %s WHERE id = %s",
+            (seen + timedelta(minutes=minutes), listing_id),
+        )
+    _setup(db, owner)
+    # Scores in the reverse order, so the score sort would differ.
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 60 + n)
+
+    expected = [
+        same_a,
+        same_b,
+        *sorted([twin_a, twin_b], reverse=True),
+        old,
+        unposted_new,
+        *sorted([unposted_twin_a, unposted_twin_b], reverse=True),
+    ]
+    body = await _feed(client, headers, sort="newest", limit=50)
+    assert _ids(body) == [str(i) for i in expected]
+    # Paged two at a time: the same order.
+    seen_ids: list[str] = []
+    cursor = None
+    while True:
+        params: dict[str, object] = {"sort": "newest", "limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        page = await _feed(client, headers, **params)
+        seen_ids += _ids(page)
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen_ids == [str(i) for i in expected]
+
+
+@pytest.mark.usefixtures("drains")
 async def test_filters_combine(
     client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
 ) -> None:
