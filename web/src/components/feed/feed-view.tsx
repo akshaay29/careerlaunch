@@ -59,6 +59,7 @@ import {
   feedSearch,
   hasActiveFilters,
   hiddenNotice,
+  isFiltered,
   toggleType,
 } from "@/lib/feed";
 import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
@@ -634,7 +635,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   }
   const notice = feedNotice(state);
   const shownThreshold = sliderValue ?? threshold;
-  const filtered = hasActiveFilters(controls);
+  const filtered = isFiltered(controls);
   return (
     <div className="flex flex-col gap-5" data-testid="feed">
       <ApifyBanner />
