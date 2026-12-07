@@ -9,6 +9,9 @@ import {
   hasProviderRunsConsent,
   INVALID_TOKEN_FALLBACK,
   maskedHint,
+  ONBOARDING_APIFY_CONSENT_REDIRECT,
+  ONBOARDING_APIFY_PATH,
+  opensAtApifyStep,
   precheckToken,
   PROVIDER_KEY_CONSENT_REDIRECT,
   PROVIDER_UNAVAILABLE_MESSAGE,
@@ -75,6 +78,25 @@ test("a missing consent redirects to the consent page, which returns here", () =
     path: SETTINGS_PROVIDER_KEY_PATH,
     purpose: "provider_runs",
   });
+});
+
+test("from onboarding, the consent page returns to the Apify step", () => {
+  assert.equal(ONBOARDING_APIFY_PATH, "/onboarding?step=apify");
+  const url = new URL(ONBOARDING_APIFY_CONSENT_REDIRECT, "http://x");
+  assert.equal(url.pathname, "/settings/consent");
+  const next = url.searchParams.get("next");
+  const purpose = url.searchParams.get("purpose");
+  assert.equal(next, ONBOARDING_APIFY_PATH);
+  // The consent page accepts it as a safe local return path.
+  assert.deepEqual(consentReturnTarget(next, purpose), {
+    path: ONBOARDING_APIFY_PATH,
+    purpose: "provider_runs",
+  });
+  assert.equal(opensAtApifyStep("apify"), true);
+  assert.equal(opensAtApifyStep(["apify", "consent"]), true);
+  for (const value of [undefined, null, "", "APIFY", "done", ["done", "apify"]]) {
+    assert.equal(opensAtApifyStep(value), false);
+  }
 });
 
 test("the consent page returns only after the named purpose is granted", () => {

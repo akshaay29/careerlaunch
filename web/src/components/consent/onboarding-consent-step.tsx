@@ -18,6 +18,7 @@ import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
 import {
   APIFY_CONNECTION_TITLE,
   CONNECT_APIFY_OPTIONAL_TITLE,
+  ONBOARDING_APIFY_CONSENT_REDIRECT,
   SETTINGS_PROVIDER_KEY_PATH,
 } from "@/lib/provider-key";
 import { SETTINGS_RESUMES_PATH } from "@/lib/resumes";
@@ -119,10 +120,11 @@ function StepHeading({
  * Onboarding: step 1 consent, step 2 Resume, step 3 Skill Profile, step 4 Preferences, step 5
  * the optional Apify connection ("Skip for now"), then the "You're set up" screen. Consent is
  * optional here (the gate blocks the work itself, not the UI), so "Continue" always proceeds; Preferences start pre-filled with the defaults, so
- * "Save and continue" needs no input. The step state lives here.
+ * "Save and continue" needs no input. The step state lives here; `startAtApify` (from
+ * `?step=apify`, e.g. back from the consent page) opens the Apify step.
  */
-export function OnboardingConsentStep() {
-  const [step, setStep] = useState<Step>("consent");
+export function OnboardingConsentStep({ startAtApify = false }: { startAtApify?: boolean }) {
+  const [step, setStep] = useState<Step>(startAtApify ? "apify" : "consent");
   return (
     <div className="flex flex-col gap-8">
       <StepIndicator current={step} />
@@ -309,7 +311,10 @@ function ApifyStep({ setStep }: { setStep: (step: Step) => void }) {
         .
       </StepHeading>
       <ProviderKeySteps />
-      <ProviderKeyManager onKeyState={setHasKey} />
+      <ProviderKeyManager
+        onKeyState={setHasKey}
+        consentHref={ONBOARDING_APIFY_CONSENT_REDIRECT}
+      />
       <div className="flex flex-wrap justify-between gap-2 border-t pt-6">
         <Button type="button" variant="ghost" onClick={() => setStep("preferences")}>
           <ArrowLeft aria-hidden="true" />
