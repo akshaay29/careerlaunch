@@ -746,6 +746,33 @@ async def test_location_filter_is_a_case_insensitive_substring(
 
 
 @pytest.mark.usefixtures("drains")
+async def test_location_filter_agrees_between_ready_and_provisional(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
+) -> None:
+    """The SQL ``ILIKE`` (ready) and its Python twin (provisional) match the same Listings."""
+    ready_owner, ready_headers = student
+    ids = await _scored_varied(engine, db, ready_owner)
+    provisional_owner, provisional_headers = other_student
+    _setup(db, provisional_owner, threshold=0)
+
+    for location in ("bEnGaLuRu", "BENGALURU, india", "PUNE"):
+        ready = await _feed(
+            client, ready_headers, location=location, show_below_threshold=True
+        )
+        provisional = await _feed(
+            client, provisional_headers, location=location, show_below_threshold=True
+        )
+        assert ready["state"] == "ready" and provisional["state"] == "provisional"
+        assert set(_ids(ready)) == set(_ids(provisional)), location
+        assert _ids(ready)
+    assert set(_ids(ready)) == {str(ids["pune"])}
+
+
+@pytest.mark.usefixtures("drains")
 async def test_remote_matches_location_or_title(
     client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
 ) -> None:

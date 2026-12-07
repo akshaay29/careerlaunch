@@ -585,7 +585,9 @@ def _feed_sort_key(entry: FeedEntry, sort: FeedSort = "score") -> tuple:
 
 
 def _contains(haystack: str | None, needle: str) -> bool:
-    return needle.casefold() in (haystack or "").casefold()
+    # ``lower()``, not ``casefold()``: it mirrors the ready feed's SQL ``ILIKE`` (which does
+    # not fold e.g. "ß" to "ss" either).
+    return needle.lower() in (haystack or "").lower()
 
 
 def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
