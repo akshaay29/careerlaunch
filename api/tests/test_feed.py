@@ -838,6 +838,10 @@ async def test_newest_paging_is_stable_and_cursors_are_bound_to_their_sort(
         {"job_type": "x"},
         {"job_type": ["internship", "contract"]},
         {"location": ""},
+        {"location": "   "},
+        {"location": "Pune\x00"},
+        {"location": "Pu\tne"},
+        {"location": "Pune\u202e"},
         {"location": "a" * 101},
         {"remote": "maybe"},
         {"sort": "oldest"},
@@ -852,6 +856,16 @@ async def test_invalid_filters_are_422(
     resp = await client.get(FEED, params=params, headers=headers)  # type: ignore[arg-type]
     assert resp.status_code == 422, resp.text
     assert resp.headers["content-type"].startswith(PROBLEM)
+
+
+@pytest.mark.usefixtures("drains")
+async def test_location_is_stripped(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(client, headers, location="  pune \n", show_below_threshold=True)
+    assert _ids(body) == [str(ids["pune"])]
 
 
 @pytest.mark.usefixtures("drains")

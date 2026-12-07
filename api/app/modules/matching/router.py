@@ -119,8 +119,8 @@ async def get_match_scores(
     responses={
         401: {"description": "Not signed in", **_PROBLEM},
         422: {
-            "description": "The cursor, limit or a filter is invalid, or the cursor is of "
-            "another sort",
+            "description": "The cursor, limit or a filter is invalid (e.g. a blank location "
+            "or one with control characters), or the cursor is of another sort",
             **_PROBLEM,
         },
     },
@@ -143,7 +143,8 @@ async def get_feed(
 
     Filters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing
     with no job type matches only when none is given), ``location`` (a case-insensitive
-    substring of the location) and ``remote`` (a heuristic: the location or title mentions
+    substring of the location; surrounding whitespace is ignored, blank or with control
+    characters is a 422) and ``remote`` (a heuristic: the location or title mentions
     "remote" or "work from home"). ``sort``: ``score`` (best first) or ``newest`` (newest
     ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
     came from."""
@@ -155,7 +156,7 @@ async def get_feed(
         show_below_threshold=show_below_threshold,
         filters=service.FeedFilters(
             job_types=tuple(dict.fromkeys(job_type or [])),
-            location=location,
+            location=service.feed_location(location),
             remote=remote,
         ),
         sort=sort,

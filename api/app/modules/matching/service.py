@@ -50,6 +50,7 @@ from app.modules.matching.tasks import RECOMPUTE
 from app.modules.matching.weights import current_weights
 from app.modules.profile import service as profile_service
 from app.modules.profile.models import Preferences, SkillProfile
+from app.modules.profile.schemas import has_control_chars
 
 logger = logging.getLogger("app.matching")
 
@@ -506,6 +507,20 @@ class FeedPage:
 FeedFilters = repo.FeedFilters
 FeedSort = repo.FeedSort
 NO_FILTERS = repo.NO_FILTERS
+
+INVALID_LOCATION = "must not be blank or contain control characters"
+
+
+def feed_location(value: str | None) -> str | None:
+    """The feed's ``location`` filter: whitespace stripped; None when not given. Blank (only
+    whitespace) or with a control character (as in Preferences text) is
+    :class:`InvalidInputError` (422)."""
+    if value is None:
+        return None
+    location = value.strip()
+    if not location or has_control_chars(location):
+        raise InvalidInputError(["query", "location"], INVALID_LOCATION)
+    return location
 # The first part of a ``newest`` cursor (a ``score`` cursor starts with the score).
 _NEWEST_TAG = "new"
 
