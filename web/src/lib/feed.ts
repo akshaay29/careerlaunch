@@ -18,8 +18,10 @@ export const SORT_PARAM = "sort";
 /** The API's location filter limit, and how long the location input waits before searching. */
 export const LOCATION_MAX_CHARS = 100;
 export const LOCATION_DEBOUNCE_MS = 400;
-/** The feed's threshold slider moves in steps of 5. */
+/** The feed's threshold slider moves in steps of 5, and saves once it rests this long (each
+ * arrow key press commits a value). */
 export const THRESHOLD_STEP = 5;
+export const THRESHOLD_SAVE_DEBOUNCE_MS = 600;
 
 export type FeedJobType = "internship" | "full_time";
 export type FeedSort = "score" | "newest";
