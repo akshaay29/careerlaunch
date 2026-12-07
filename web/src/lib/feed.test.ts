@@ -6,20 +6,32 @@ import type { FeedItem } from "../api/types.gen.ts";
 import {
   BELOW_THRESHOLD_EMPTY_MESSAGE,
   BELOW_THRESHOLD_LABEL,
+  DEFAULT_FEED_CONTROLS,
   FEED_PAGE_SIZE,
   FEED_PATH,
+  FILTERED_EMPTY_MESSAGE,
+  LOCATION_DEBOUNCE_MS,
   NOTHING_TO_RANK_MESSAGE,
   PROVISIONAL_MESSAGE,
   SETUP_NEEDED_MESSAGE,
   SHOW_BELOW_LABEL,
   belowFromParam,
+  clampThreshold,
+  cleanLocation,
+  clearFilters,
+  controlsFromParams,
+  controlsFromSearch,
   feedChanged,
   feedEmptyMessage,
   feedHref,
   feedNotice,
   feedQuery,
+  feedSearch,
+  hasActiveFilters,
+  hiddenNotice,
   mergeFeedPages,
   scoreBadge,
+  toggleType,
 } from "./feed.ts";
 
 function item(id: string, score = 70, overrides: Partial<FeedItem> = {}): FeedItem {
@@ -122,4 +134,113 @@ test("a page from a changed feed is not appended", () => {
   assert.equal(feedChanged(ready, { state: "ready", threshold: 60 }), false);
   assert.equal(feedChanged(ready, { state: "ready", threshold: 70 }), true);
   assert.equal(feedChanged(ready, { state: "provisional", threshold: 60 }), true);
+});
+
+test("the hidden notice names the count and the threshold", () => {
+  assert.equal(hiddenNotice(200, 81), "200 Listings are below your threshold of 81.");
+  assert.equal(hiddenNotice(2, 60), "2 Listings are below your threshold of 60.");
+  assert.equal(hiddenNotice(1, 60), "1 Listing is below your threshold of 60.");
+});
+
+test("controls are read from the URL, ignoring unknown values", () => {
+  assert.deepEqual(controlsFromParams({}), DEFAULT_FEED_CONTROLS);
+  assert.deepEqual(
+    controlsFromParams({ type: "internship", remote: "1", sort: "newest", below: "1", loc: " Pune " }),
+    { types: ["internship"], remote: true, location: "Pune", sort: "newest", showBelow: true },
+  );
+  assert.deepEqual(
+    controlsFromParams({ type: ["full_time", "x", "internship", "full_time"] }).types,
+    ["internship", "full_time"],
+  );
+  const odd = controlsFromParams({ remote: "true", sort: "oldest", below: "yes", type: "" });
+  assert.deepEqual(odd, DEFAULT_FEED_CONTROLS);
+  assert.equal(controlsFromParams({ loc: ["a", "b"] }).location, "a");
+  assert.equal(controlsFromParams({ loc: "x".repeat(150) }).location.length, 100);
+  assert.equal(cleanLocation("  "), "");
+});
+
+test("the URL round-trips and leaves defaults out", () => {
+  assert.equal(feedSearch(DEFAULT_FEED_CONTROLS), "");
+  assert.equal(feedHref(DEFAULT_FEED_CONTROLS), "/feed");
+  const controls = {
+    types: ["internship" as const],
+    remote: true,
+    location: "Bengaluru",
+    sort: "newest" as const,
+    showBelow: false,
+  };
+  const href = feedHref(controls);
+  assert.equal(href, "/feed?type=internship&remote=1&loc=Bengaluru&sort=newest");
+  const params = new URLSearchParams(href.split("?")[1]);
+  assert.deepEqual(
+    controlsFromParams({
+      type: params.getAll("type"),
+      remote: params.get("remote"),
+      loc: params.get("loc"),
+      sort: params.get("sort"),
+      below: params.get("below"),
+    }),
+    controls,
+  );
+  assert.equal(feedHref({ ...DEFAULT_FEED_CONTROLS, location: "a&b=c" }), "/feed?loc=a%26b%3Dc");
+  assert.deepEqual(controlsFromSearch(feedSearch(controls)), controls);
+  assert.deepEqual(controlsFromSearch("type=full_time&type=internship&below=1").types, [
+    "internship",
+    "full_time",
+  ]);
+  assert.deepEqual(controlsFromSearch(""), DEFAULT_FEED_CONTROLS);
+});
+
+test("feedQuery sends only the filters that are set", () => {
+  assert.deepEqual(
+    feedQuery({
+      types: ["internship", "full_time"],
+      remote: true,
+      location: " bengaluru ",
+      sort: "newest",
+      showBelow: true,
+    }, "cur"),
+    {
+      limit: 20,
+      show_below_threshold: true,
+      job_type: ["internship", "full_time"],
+      location: "bengaluru",
+      remote: true,
+      sort: "newest",
+      cursor: "cur",
+    },
+  );
+  assert.deepEqual(feedQuery({ ...DEFAULT_FEED_CONTROLS, location: "   " }), {
+    limit: 20,
+    show_below_threshold: false,
+  });
+});
+
+test("filters: chips, clear and active", () => {
+  assert.equal(hasActiveFilters(DEFAULT_FEED_CONTROLS), false);
+  assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, showBelow: true }), false);
+  assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, sort: "newest" }), true);
+  assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, remote: true }), true);
+  assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, location: "x" }), true);
+  const on = toggleType(toggleType(DEFAULT_FEED_CONTROLS, "full_time"), "internship");
+  assert.deepEqual(on.types, ["internship", "full_time"]);
+  assert.deepEqual(toggleType(on, "internship").types, ["full_time"]);
+  const busy = { types: on.types, remote: true, location: "Pune", sort: "newest" as const, showBelow: true };
+  assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
+  assert.equal(LOCATION_DEBOUNCE_MS, 400);
+});
+
+test("an empty filtered feed says so, unless Listings are hidden below the threshold", () => {
+  assert.equal(feedEmptyMessage("ready", false, true), FILTERED_EMPTY_MESSAGE);
+  assert.equal(feedEmptyMessage("provisional", false, true), FILTERED_EMPTY_MESSAGE);
+  assert.equal(feedEmptyMessage("ready", true, true), BELOW_THRESHOLD_EMPTY_MESSAGE);
+  assert.equal(feedEmptyMessage("setup_needed", false, true), SETUP_NEEDED_MESSAGE);
+});
+
+test("clampThreshold keeps a whole number from 0 to 100", () => {
+  assert.equal(clampThreshold(50), 50);
+  assert.equal(clampThreshold(-5), 0);
+  assert.equal(clampThreshold(105), 100);
+  assert.equal(clampThreshold(52.4), 52);
+  assert.equal(clampThreshold(Number.NaN), 0);
 });
