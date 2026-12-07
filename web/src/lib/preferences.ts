@@ -95,6 +95,52 @@ export function toForm(prefs: PreferencesOut): PreferencesForm {
   };
 }
 
+/**
+ * What a Student without stored Preferences (`saved: false`) starts from. Only the form's
+ * first values; the API's own defaults are unchanged.
+ */
+export const FIRST_FORM_THRESHOLD = 50;
+export const FIRST_FORM_LOCATIONS: readonly string[] = ["India"];
+export const THRESHOLD_TYPICAL_HINT = "Most matches score between 30 and 70.";
+
+/**
+ * The form's first values: the stored Preferences as they are, or, before the first save, the
+ * API defaults with a threshold of 50 and India as the location (when none is given).
+ */
+export function initialForm(prefs: PreferencesOut): PreferencesForm {
+  const form = toForm(prefs);
+  if (prefs.saved) return form;
+  return {
+    ...form,
+    threshold: FIRST_FORM_THRESHOLD,
+    locations: prefs.locations.length > 0 ? form.locations : FIRST_FORM_LOCATIONS.join("\n"),
+  };
+}
+
+/**
+ * The full PUT body for stored Preferences (or the API defaults) with some fields changed,
+ * e.g. the feed's threshold slider. Every field is required by the API.
+ */
+export function payloadFrom(
+  prefs: PreferencesOut,
+  changes: Partial<PreferencesIn> = {},
+): PreferencesIn {
+  return {
+    role_titles: [...prefs.role_titles],
+    locations: [...prefs.locations],
+    job_types: [...prefs.job_types],
+    batch_year: prefs.batch_year,
+    cgpa: prefs.cgpa,
+    degree: prefs.degree,
+    degree_other: prefs.degree_other,
+    work_authorisation: prefs.work_authorisation,
+    threshold: prefs.threshold,
+    alert_frequency: prefs.alert_frequency,
+    timezone: prefs.timezone,
+    ...changes,
+  };
+}
+
 /** One item per non-blank line, trimmed and inner whitespace collapsed. */
 export function splitLines(text: string): string[] {
   return text
