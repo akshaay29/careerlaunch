@@ -977,6 +977,26 @@ async def test_hidden_count_follows_the_filters_and_the_read_guard(
 
 
 @pytest.mark.usefixtures("drains")
+async def test_hidden_count_is_only_counted_on_the_first_page(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _listings(engine, db, 5)
+    _setup(db, owner)
+    for listing_id, value in zip(ids, (90, 80, 70, 50, 40), strict=True):
+        _put_score(db, owner, listing_id, value)
+
+    first = await _feed(client, headers, limit=2)
+    assert first["hidden_below_threshold_count"] == 2
+    assert first["hidden_below_threshold"] is True
+    assert first["next_cursor"]
+    second = await _feed(client, headers, limit=2, cursor=first["next_cursor"])
+    assert _ids(second) == [str(ids[2])]
+    assert second["hidden_below_threshold_count"] == 0
+    assert second["hidden_below_threshold"] is False
+
+
+@pytest.mark.usefixtures("drains")
 async def test_setup_needed_has_a_zero_count(
     client: AsyncClient, student: Student
 ) -> None:

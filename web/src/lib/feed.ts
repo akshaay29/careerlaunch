@@ -191,6 +191,21 @@ export function mergeFeedPages(current: FeedItem[], next: FeedItem[]): FeedItem[
   return [...current, ...next.filter((item) => !seen.has(item.id))];
 }
 
+type LoadedPage = { items: FeedItem[]; hiddenBelow: boolean; hiddenCount: number };
+
+/**
+ * The feed after Load more: the next page's items appended. The below-threshold count is
+ * kept from the first page (the API counts it there only; a cursor page returns 0).
+ */
+export function appendFeedPage<T extends LoadedPage>(current: T, next: T): T {
+  return {
+    ...next,
+    hiddenBelow: current.hiddenBelow,
+    hiddenCount: current.hiddenCount,
+    items: mergeFeedPages(current.items, next.items),
+  };
+}
+
 /** The neutral status line above the list (provisional only), or null. */
 export function feedNotice(state: Feed["state"]): string | null {
   return state === "provisional" ? PROVISIONAL_MESSAGE : null;

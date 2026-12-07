@@ -46,6 +46,7 @@ import {
   LOCATION_MAX_CHARS,
   SHOW_BELOW_LABEL,
   THRESHOLD_STEP,
+  appendFeedPage,
   clampThreshold,
   cleanLocation,
   clearFilters,
@@ -58,7 +59,6 @@ import {
   feedSearch,
   hasActiveFilters,
   hiddenNotice,
-  mergeFeedPages,
   toggleType,
 } from "@/lib/feed";
 import { SETTINGS_PREFERENCES_PATH, payloadFrom } from "@/lib/preferences";
@@ -561,9 +561,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     setBusy(false);
     if (next.kind === "ok") {
       lookupSaved(next.items, false);
-      setLoad((prev) =>
-        prev.kind === "ok" ? { ...next, items: mergeFeedPages(prev.items, next.items) } : next,
-      );
+      setLoad((prev) => (prev.kind === "ok" ? appendFeedPage(prev, next) : next));
     } else if (next.kind === "signed-out") {
       setLoad(next);
     } else {

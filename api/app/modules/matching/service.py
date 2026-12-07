@@ -493,7 +493,7 @@ class FeedPage:
     items: list[FeedEntry]
     next_cursor: str | None
     # With the toggle off: how many Listings the feed could show (matching the filters) score
-    # below the threshold (0 with the toggle on).
+    # below the threshold (0 with the toggle on, and on a cursor page: first page only).
     hidden_below_threshold_count: int = 0
     # A priority recompute was queued on the caller's session: the router commits it and
     # starts the after-response priority drain.
@@ -652,7 +652,8 @@ async def feed(
       (``feed_first_open``) and sets ``queued``.
     * ``hidden_below_threshold_count``: with the toggle off, how many visible, unexpired
       Listings matching ``filters`` score below the threshold (stored: one count query;
-      provisional: from the scored set); 0 with the toggle on.
+      provisional: from the scored set); 0 with the toggle on. Counted on the first page
+      only: a cursor page returns 0 (the client keeps the first page's count).
     """
     after = decode_feed_cursor(cursor, sort) if cursor else None
     skill_profile = await profile_service.get_skill_profile(session, owner_id)
@@ -694,7 +695,7 @@ async def feed(
             )
         hidden = (
             0
-            if show_below_threshold
+            if show_below_threshold or after is not None
             else await repo.count_below(session, owner_id, below=threshold, filters=filters)
         )
         return FeedPage(
