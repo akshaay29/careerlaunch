@@ -1,11 +1,20 @@
 import { FileText, KeyRound, ListChecks, Sparkles, type LucideIcon } from "lucide-react";
 
 import { Logo } from "@/components/brand/logo";
-import { LandingHeroActions, LandingNavActions } from "@/components/landing/landing-actions";
+import {
+  ApifyFeatureLink,
+  LandingHeroActions,
+  LandingNavActions,
+} from "@/components/landing/landing-actions";
 import { Badge } from "@/components/ui/badge";
 import { NOT_AFFILIATED_NOTICE } from "@/lib/listings";
 
-const FEATURES: ReadonlyArray<{ icon: LucideIcon; title: string; description: string }> = [
+const FEATURES: ReadonlyArray<{
+  icon: LucideIcon;
+  title: string;
+  description: string;
+  apify?: boolean;
+}> = [
   {
     icon: Sparkles,
     title: "Ranked feed with explained Match Scores",
@@ -29,6 +38,7 @@ const FEATURES: ReadonlyArray<{ icon: LucideIcon; title: string; description: st
     title: "Bring your own Apify key",
     description:
       "Add your own Apify key to collect fresh LinkedIn Listings, with per-run and monthly cost caps you set.",
+    apify: true,
   },
 ];
 
@@ -93,7 +103,7 @@ export default function Home() {
               </p>
             </div>
             <ul className="grid gap-4 sm:grid-cols-2">
-              {FEATURES.map(({ icon: Icon, title, description }) => (
+              {FEATURES.map(({ icon: Icon, title, description, apify }) => (
                 <li
                   key={title}
                   className="flex flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs transition-shadow hover:shadow-md"
@@ -103,6 +113,7 @@ export default function Home() {
                   </span>
                   <h3 className="text-lg font-semibold tracking-tight">{title}</h3>
                   <p className="text-sm text-muted-foreground">{description}</p>
+                  {apify ? <ApifyFeatureLink /> : null}
                 </li>
               ))}
             </ul>

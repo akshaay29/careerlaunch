@@ -6,7 +6,7 @@ import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
@@ -198,12 +198,61 @@ def _shown(owner_id: uuid.UUID) -> tuple[Any, ...]:
 
 @dataclass(frozen=True)
 class FeedKey:
-    """The keyset of one feed row: ``posted_at`` None sorts last."""
+    """The keyset of one feed row: ``posted_at`` None sorts last. ``score`` is None for the
+    ``newest`` sort, whose keyset has no score."""
 
-    score: int
+    score: int | None
     posted_at: datetime | None
     first_seen_at: datetime
     listing_id: uuid.UUID
+
+
+FeedSort = Literal["score", "newest"]
+
+# The "remote" heuristic (no workplace field yet): these words in the location or title, case
+# ignored. Both the SQL filter and its Python twin (``service.matches_filters``) use them.
+REMOTE_WORDS = ("remote", "work from home", "work-from-home", "wfh")
+
+
+@dataclass(frozen=True)
+class FeedFilters:
+    """Optional feed filters. ``job_types``: any of them (a NULL job type matches only when
+    empty). ``location``: a case-insensitive substring of the location. ``remote``: the
+    location or title mentions one of :data:`REMOTE_WORDS` (a heuristic)."""
+
+    job_types: tuple[str, ...] = ()
+    location: str | None = None
+    remote: bool = False
+
+
+NO_FILTERS = FeedFilters()
+
+
+def _like_escape(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _contains(column: Any, value: str) -> Any:
+    return column.ilike(f"%{_like_escape(value)}%", escape="\\")
+
+
+def _filtered(filters: FeedFilters) -> list[Any]:
+    clauses: list[Any] = []
+    if filters.job_types:
+        clauses.append(Listing.job_type.in_(list(filters.job_types)))
+    if filters.location:
+        clauses.append(_contains(Listing.location, filters.location))
+    if filters.remote:
+        clauses.append(
+            or_(
+                *(
+                    _contains(column, word)
+                    for word in REMOTE_WORDS
+                    for column in (Listing.location, Listing.title)
+                )
+            )
+        )
+    return clauses
 
 
 async def feed_page(
@@ -213,19 +262,22 @@ async def feed_page(
     min_score: int | None,
     limit: int,
     after: FeedKey | None,
+    filters: FeedFilters = NO_FILTERS,
+    sort: FeedSort = "score",
 ) -> list[tuple[Listing, str, int]]:
     """One page of the owner's stored scores joined to their Listings and Sources, in one
     query (uses the ``(owner_id, score DESC)`` index): only Listings visible to the owner and
     not expired (a stale score row of an expired, taken-down or now-private Listing never
-    shows), ``score >= min_score`` unless None. Ordered ``score DESC, posted_at DESC NULLS
-    LAST, first_seen_at DESC, id DESC``; ``after`` is the exclusive keyset cursor."""
+    shows), matching ``filters``, ``score >= min_score`` unless None. Ordered ``score DESC,
+    posted_at DESC NULLS LAST, first_seen_at DESC, id DESC`` (``sort="score"``) or without the
+    score (``sort="newest"``); ``after`` is the exclusive keyset cursor of the same sort."""
     posted = _posted_key()
     stmt = (
         select(Listing, Source.label, MatchScore.score)
         .select_from(MatchScore)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .join(Source, Source.id == Listing.source)
-        .where(MatchScore.owner_id == owner_id, *_shown(owner_id))
+        .where(MatchScore.owner_id == owner_id, *_shown(owner_id), *_filtered(filters))
     )
     if min_score is not None:
         stmt = stmt.where(MatchScore.score >= min_score)
@@ -235,43 +287,59 @@ async def feed_page(
             if after.posted_at is not None
             else _NO_POST
         )
-        stmt = stmt.where(
-            tuple_(MatchScore.score, posted, Listing.first_seen_at, Listing.id)
-            < tuple_(
-                literal(after.score),
-                after_posted,
-                literal(after.first_seen_at, type_=Listing.first_seen_at.type),
-                literal(after.listing_id, type_=Listing.id.type),
+        tail = (
+            after_posted,
+            literal(after.first_seen_at, type_=Listing.first_seen_at.type),
+            literal(after.listing_id, type_=Listing.id.type),
+        )
+        if sort == "score":
+            stmt = stmt.where(
+                tuple_(MatchScore.score, posted, Listing.first_seen_at, Listing.id)
+                < tuple_(literal(after.score), *tail)
             )
-        )
-    stmt = (
-        stmt.order_by(
-            MatchScore.score.desc(),
-            posted.desc(),
-            Listing.first_seen_at.desc(),
-            Listing.id.desc(),
-        )
-        .limit(limit)
-        .execution_options(populate_existing=True)
-    )
+        else:
+            stmt = stmt.where(tuple_(posted, Listing.first_seen_at, Listing.id) < tuple_(*tail))
+    order = (posted.desc(), Listing.first_seen_at.desc(), Listing.id.desc())
+    if sort == "score":
+        order = (MatchScore.score.desc(), *order)
+    stmt = stmt.order_by(*order).limit(limit).execution_options(populate_existing=True)
     rows = (await session.execute(stmt)).all()
     return [(listing, label, int(score)) for listing, label, score in rows]
 
 
-async def has_scores(
-    session: AsyncSession, owner_id: uuid.UUID, *, below: int | None = None
-) -> bool:
+async def has_scores(session: AsyncSession, owner_id: uuid.UUID) -> bool:
     """Whether the owner has a stored score for a Listing the feed can show (visible to them,
-    not expired; the same predicates as :func:`feed_page`), with ``score < below`` when
-    given."""
+    not expired; the same predicates as :func:`feed_page`)."""
     stmt = (
         select(MatchScore.listing_id)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .where(MatchScore.owner_id == owner_id, *_shown(owner_id))
     )
-    if below is not None:
-        stmt = stmt.where(MatchScore.score < below)
     return bool((await session.execute(select(exists(stmt)))).scalar())
+
+
+async def count_below(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    below: int,
+    filters: FeedFilters = NO_FILTERS,
+) -> int:
+    """How many of the owner's stored scores the feed could show (the same predicates and
+    ``filters`` as :func:`feed_page`) are under ``below``, in one query (uses the
+    ``(owner_id, score DESC)`` index)."""
+    stmt = (
+        select(func.count())
+        .select_from(MatchScore)
+        .join(Listing, Listing.id == MatchScore.listing_id)
+        .where(
+            MatchScore.owner_id == owner_id,
+            MatchScore.score < below,
+            *_shown(owner_id),
+            *_filtered(filters),
+        )
+    )
+    return int((await session.execute(stmt)).scalar_one())
 
 
 # --------------------------------------------------------------------------- breakdowns (3.4)

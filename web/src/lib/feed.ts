@@ -1,6 +1,6 @@
 // Display rules for the ranked feed (Story 3.3; pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
-import type { Feed, FeedItem } from "../api/types.gen.ts";
+import type { Feed, FeedItem, GetFeedData } from "../api/types.gen.ts";
 import { FEED_PATH } from "./auth-paths.ts";
 
 export { FEED_PATH };
@@ -9,6 +9,48 @@ export const FEED_PAGE_SIZE = 20;
 
 /** The URL parameter of the "Show below my threshold" toggle: `below=1`. */
 export const BELOW_PARAM = "below";
+/** The filter bar's URL parameters: `type` (repeatable), `remote=1`, `loc` and `sort`. */
+export const TYPE_PARAM = "type";
+export const REMOTE_PARAM = "remote";
+export const LOCATION_PARAM = "loc";
+export const SORT_PARAM = "sort";
+
+/** The API's location filter limit, and how long the location input waits before searching. */
+export const LOCATION_MAX_CHARS = 100;
+export const LOCATION_DEBOUNCE_MS = 400;
+/** The feed's threshold slider moves in steps of 5, and saves once it rests this long (each
+ * arrow key press commits a value). */
+export const THRESHOLD_STEP = 5;
+export const THRESHOLD_SAVE_DEBOUNCE_MS = 600;
+
+export type FeedJobType = "internship" | "full_time";
+export type FeedSort = "score" | "newest";
+
+export const FEED_JOB_TYPES: ReadonlyArray<{ value: FeedJobType; label: string }> = [
+  { value: "internship", label: "Internship" },
+  { value: "full_time", label: "Full-time" },
+];
+export const FEED_SORTS: ReadonlyArray<{ value: FeedSort; label: string }> = [
+  { value: "score", label: "Best match" },
+  { value: "newest", label: "Newest" },
+];
+
+/** What the feed shows: its filters, sort and the below-threshold toggle (all in the URL). */
+export type FeedControls = {
+  types: FeedJobType[];
+  remote: boolean;
+  location: string;
+  sort: FeedSort;
+  showBelow: boolean;
+};
+
+export const DEFAULT_FEED_CONTROLS: FeedControls = {
+  types: [],
+  remote: false,
+  location: "",
+  sort: "score",
+  showBelow: false,
+};
 
 export const SHOW_BELOW_LABEL = "Show below my threshold";
 export const BELOW_THRESHOLD_LABEL = "Below your threshold";
@@ -19,6 +61,7 @@ export const SETUP_NEEDED_MESSAGE =
 export const BELOW_THRESHOLD_EMPTY_MESSAGE =
   "No Listings meet your threshold yet. You can show the ones below it.";
 export const NOTHING_TO_RANK_MESSAGE = "No Listings match your Preferences yet.";
+export const FILTERED_EMPTY_MESSAGE = "No Listings match these filters.";
 
 /** Whether the toggle is on: only `below=1` (the first value when repeated). */
 export function belowFromParam(value: string | string[] | null | undefined): boolean {
@@ -26,22 +69,130 @@ export function belowFromParam(value: string | string[] | null | undefined): boo
   return first === "1";
 }
 
-/** The feed page with the toggle on (`/feed?below=1`) or off (`/feed`). */
-export function feedHref(showBelow: boolean): string {
-  return showBelow ? `${FEED_PATH}?${BELOW_PARAM}=1` : FEED_PATH;
+type ParamValue = string | string[] | null | undefined;
+
+function first(value: ParamValue): string | undefined {
+  return (Array.isArray(value) ? value[0] : value) ?? undefined;
 }
 
-/** The `getFeed` query for one page. */
-export function feedQuery(
-  showBelow: boolean,
-  cursor?: string | null,
-): { limit: number; show_below_threshold: boolean; cursor?: string } {
-  const query: { limit: number; show_below_threshold: boolean; cursor?: string } = {
-    limit: FEED_PAGE_SIZE,
-    show_below_threshold: showBelow,
+function all(value: ParamValue): string[] {
+  if (value === null || value === undefined) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
+// Control characters the API rejects in a location (Cc and the bidi controls, as in
+// Preferences text). Whitespace controls (tab, newline) become a space; the rest are dropped.
+const WHITESPACE_CONTROLS = /[\t\n\v\f\r]/g;
+const OTHER_CONTROLS = /[\p{Cc}‪-‮⁦-⁩]/gu;
+
+/** A location as the API takes it: control characters removed, trimmed, at most 100
+ * characters (code points). */
+export function cleanLocation(value: string): string {
+  const plain = value.replace(WHITESPACE_CONTROLS, " ").replace(OTHER_CONTROLS, "");
+  return [...plain.trim()].slice(0, LOCATION_MAX_CHARS).join("").trim();
+}
+
+/**
+ * The controls in `/feed` search params. Unknown values are ignored: `type` keeps only
+ * `internship`/`full_time` (deduped, in a fixed order), `remote` and `below` are on only for
+ * `1`, `sort` is `newest` or else `score`.
+ */
+export function controlsFromParams(params: Record<string, ParamValue>): FeedControls {
+  const types = all(params[TYPE_PARAM]);
+  return {
+    types: FEED_JOB_TYPES.map((t) => t.value).filter((t) => types.includes(t)),
+    remote: first(params[REMOTE_PARAM]) === "1",
+    location: cleanLocation(first(params[LOCATION_PARAM]) ?? ""),
+    sort: first(params[SORT_PARAM]) === "newest" ? "newest" : "score",
+    showBelow: belowFromParam(params[BELOW_PARAM]),
   };
+}
+
+/** The controls of a search string made by {@link feedSearch} (or any `/feed` query). */
+export function controlsFromSearch(search: string): FeedControls {
+  const params = new URLSearchParams(search);
+  const record: Record<string, string[]> = {};
+  for (const [name, value] of params) (record[name] ??= []).push(value);
+  return controlsFromParams(record);
+}
+
+/** The search string for the controls (defaults left out), e.g. `type=internship&remote=1`. */
+export function feedSearch(controls: FeedControls): string {
+  const params = new URLSearchParams();
+  for (const type of controls.types) params.append(TYPE_PARAM, type);
+  if (controls.remote) params.set(REMOTE_PARAM, "1");
+  const location = cleanLocation(controls.location);
+  if (location) params.set(LOCATION_PARAM, location);
+  if (controls.sort !== "score") params.set(SORT_PARAM, controls.sort);
+  if (controls.showBelow) params.set(BELOW_PARAM, "1");
+  return params.toString();
+}
+
+/** The feed page for the controls (or just the toggle: `/feed?below=1` or `/feed`). */
+export function feedHref(controls: boolean | FeedControls): string {
+  const full =
+    typeof controls === "boolean" ? { ...DEFAULT_FEED_CONTROLS, showBelow: controls } : controls;
+  const search = feedSearch(full);
+  return search ? `${FEED_PATH}?${search}` : FEED_PATH;
+}
+
+/** Whether a filter or a non-default sort is set ("Clear filters" is offered). */
+export function hasActiveFilters(controls: FeedControls): boolean {
+  return (
+    controls.types.length > 0 ||
+    controls.remote ||
+    cleanLocation(controls.location) !== "" ||
+    controls.sort !== "score"
+  );
+}
+
+/** Whether a filter narrows the feed (job type, remote or location; the sort is no filter):
+ * an empty feed then says the filters match nothing. */
+export function isFiltered(controls: FeedControls): boolean {
+  return controls.types.length > 0 || controls.remote || cleanLocation(controls.location) !== "";
+}
+
+/** "Clear filters": the default filters and sort; the below-threshold toggle stays. */
+export function clearFilters(controls: FeedControls): FeedControls {
+  return { ...DEFAULT_FEED_CONTROLS, showBelow: controls.showBelow };
+}
+
+/** A job type chip turned on or off. */
+export function toggleType(controls: FeedControls, type: FeedJobType): FeedControls {
+  const on = controls.types.includes(type);
+  const types = on
+    ? controls.types.filter((t) => t !== type)
+    : FEED_JOB_TYPES.map((t) => t.value).filter((t) => t === type || controls.types.includes(t));
+  return { ...controls, types };
+}
+
+type FeedApiQuery = NonNullable<GetFeedData["query"]>;
+
+/** The `getFeed` query for one page (only non-default filters are sent). */
+export function feedQuery(controls: boolean | FeedControls, cursor?: string | null): FeedApiQuery {
+  const full =
+    typeof controls === "boolean" ? { ...DEFAULT_FEED_CONTROLS, showBelow: controls } : controls;
+  const query: FeedApiQuery = { limit: FEED_PAGE_SIZE, show_below_threshold: full.showBelow };
+  if (full.types.length > 0) query.job_type = [...full.types];
+  const location = cleanLocation(full.location);
+  if (location) query.location = location;
+  if (full.remote) query.remote = true;
+  if (full.sort !== "score") query.sort = full.sort;
   if (cursor) query.cursor = cursor;
   return query;
+}
+
+/** The notice above a feed that hides Listings below the threshold. */
+export function hiddenNotice(count: number, threshold: number): string {
+  return count === 1
+    ? `1 Listing is below your threshold of ${threshold}.`
+    : `${count} Listings are below your threshold of ${threshold}.`;
+}
+
+/** A slider value: a whole number from 0 to 100. */
+export function clampThreshold(value: number): number {
+  if (!Number.isFinite(value)) return 0;
+  return Math.min(100, Math.max(0, Math.round(value)));
 }
 
 /** The score badge: "72 / 100". */
@@ -55,6 +206,21 @@ export function mergeFeedPages(current: FeedItem[], next: FeedItem[]): FeedItem[
   return [...current, ...next.filter((item) => !seen.has(item.id))];
 }
 
+type LoadedPage = { items: FeedItem[]; hiddenBelow: boolean; hiddenCount: number };
+
+/**
+ * The feed after Load more: the next page's items appended. The below-threshold count is
+ * kept from the first page (the API counts it there only; a cursor page returns 0).
+ */
+export function appendFeedPage<T extends LoadedPage>(current: T, next: T): T {
+  return {
+    ...next,
+    hiddenBelow: current.hiddenBelow,
+    hiddenCount: current.hiddenCount,
+    items: mergeFeedPages(current.items, next.items),
+  };
+}
+
 /** The neutral status line above the list (provisional only), or null. */
 export function feedNotice(state: Feed["state"]): string | null {
   return state === "provisional" ? PROVISIONAL_MESSAGE : null;
@@ -63,10 +229,16 @@ export function feedNotice(state: Feed["state"]): string | null {
 /**
  * What an empty feed says. `setup_needed` gets the finish-setup prompt. The toggle is offered
  * only when the API says Listings are hidden below the threshold (`hidden_below_threshold`).
+ * With filters set (`filtered`), an otherwise empty feed says the filters match nothing.
  */
-export function feedEmptyMessage(state: Feed["state"], hiddenBelowThreshold: boolean): string {
+export function feedEmptyMessage(
+  state: Feed["state"],
+  hiddenBelowThreshold: boolean,
+  filtered = false,
+): string {
   if (state === "setup_needed") return SETUP_NEEDED_MESSAGE;
-  return hiddenBelowThreshold ? BELOW_THRESHOLD_EMPTY_MESSAGE : NOTHING_TO_RANK_MESSAGE;
+  if (hiddenBelowThreshold) return BELOW_THRESHOLD_EMPTY_MESSAGE;
+  return filtered ? FILTERED_EMPTY_MESSAGE : NOTHING_TO_RANK_MESSAGE;
 }
 
 /** Whether a further page no longer fits the one shown (its state or threshold changed), so

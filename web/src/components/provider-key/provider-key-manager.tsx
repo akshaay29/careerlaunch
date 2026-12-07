@@ -74,8 +74,19 @@ function formatTime(iso: string | null): string | null {
 /**
  * Add, replace or delete the Student's Apify token (FR-28). The token is sent once, on save,
  * and never shown again: after saving, only the masked last-4 hint is displayed.
+ * `onChanged` runs after a save or delete; `onKeyState` gets whether a key is saved, once
+ * loaded and after every change.
  */
-export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {}) {
+export function ProviderKeyManager({
+  onChanged,
+  onKeyState,
+  consentHref = PROVIDER_KEY_CONSENT_REDIRECT,
+}: {
+  onChanged?: () => void;
+  onKeyState?: (hasKey: boolean) => void;
+  /** The consent page link (returning to the page this manager is on). */
+  consentHref?: string;
+} = {}) {
   const router = useRouter();
   const inputId = useId();
   const errorId = `${inputId}-error`;
@@ -99,8 +110,18 @@ export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {
     };
   }, []);
 
+  // The latest callback, so the effect below runs only when the key status changes.
+  const keyStateRef = useRef(onKeyState);
+  useEffect(() => {
+    keyStateRef.current = onKeyState;
+  });
+  const hasKey = load.kind === "ok" ? load.meta.has_key : null;
+  useEffect(() => {
+    if (hasKey !== null) keyStateRef.current?.(hasKey);
+  }, [hasKey]);
+
   if (load.kind === "loading") {
-    return <SkeletonList label="Loading your Provider Key…" count={1} />;
+    return <SkeletonList label="Loading your Apify connection…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
@@ -116,7 +137,7 @@ export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {
       <Alert variant="destructive">
         <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
           <span role="alert" className="text-destructive">
-            Could not load your Provider Key ({load.message}).
+            Could not load your Apify connection ({load.message}).
           </span>
           <Button
             type="button"
@@ -166,7 +187,7 @@ export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {
         if (outcome.kind === "consent-required") {
           // Consent was withdrawn meanwhile (the form is only offered with consent).
           busy.current = false;
-          router.push(outcome.redirect);
+          router.push(consentHref);
           return;
         }
         if (outcome.kind === "field") setFieldError(outcome.message);
@@ -278,7 +299,7 @@ export function ProviderKeyManager({ onChanged }: { onChanged?: () => void } = {
                 Apify for you.{" "}
                 <Link
                   className="font-medium text-primary underline underline-offset-4"
-                  href={PROVIDER_KEY_CONSENT_REDIRECT}
+                  href={consentHref}
                 >
                   Review the provider runs consent
                 </Link>

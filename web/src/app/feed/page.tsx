@@ -8,22 +8,20 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonList } from "@/components/ui/skeleton";
 import { LISTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
-import { belowFromParam } from "@/lib/feed";
+import { controlsFromParams } from "@/lib/feed";
 import { NOT_AFFILIATED_NOTICE } from "@/lib/listings";
 
 export const metadata: Metadata = { title: "My feed · CareerLaunch" };
 
-// The `below` search param (the "Show below my threshold" toggle) is read inside <Suspense> so
-// the page shell can still be prerendered. The feed is keyed by the toggle, so switching it
-// starts from a clean first page.
+// The search params (`type`, `remote`, `loc`, `sort` and the `below` toggle) are read inside
+// <Suspense> so the page shell can still be prerendered. The feed refetches its first page
+// whenever they change.
 async function FeedFromSearchParams({
   searchParams,
 }: {
   searchParams: PageProps<"/feed">["searchParams"];
 }) {
-  const { below } = await searchParams;
-  const showBelow = belowFromParam(below);
-  return <FeedView key={showBelow ? "below" : "default"} showBelow={showBelow} />;
+  return <FeedView controls={controlsFromParams(await searchParams)} />;
 }
 
 // Protected by the proxy (signed-out visitors go to /login).

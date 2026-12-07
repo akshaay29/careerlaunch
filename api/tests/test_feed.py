@@ -213,6 +213,7 @@ async def test_everything_below_threshold_is_an_empty_ready_feed(
         "state": "ready",
         "threshold": 60,
         "hidden_below_threshold": True,
+        "hidden_below_threshold_count": 1,
         "items": [],
         "next_cursor": None,
     }
@@ -365,6 +366,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "state": "setup_needed",
         "threshold": 60,
         "hidden_below_threshold": False,
+        "hidden_below_threshold_count": 0,
         "items": [],
         "next_cursor": None,
     }
@@ -378,6 +380,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "state": "setup_needed",
         "threshold": 70,
         "hidden_below_threshold": False,
+        "hidden_below_threshold_count": 0,
         "items": [],
         "next_cursor": None,
     }
@@ -472,6 +475,7 @@ async def test_provisional_with_no_candidates_is_empty(
         "state": "provisional",
         "threshold": 60,
         "hidden_below_threshold": False,
+        "hidden_below_threshold_count": 0,
         "items": [],
         "next_cursor": None,
     }
@@ -540,6 +544,7 @@ async def test_a_cursor_never_falls_back_to_the_provisional_page(
         "state": "ready",
         "threshold": 0,
         "hidden_below_threshold": False,
+        "hidden_below_threshold_count": 0,
         "items": [],
         "next_cursor": None,
     }
@@ -659,3 +664,437 @@ async def test_provisional_order_matches_the_ready_order(
     second = (await client.get(FEED, headers=headers)).json()
     assert second["state"] == "ready"
     assert _ids(second) == _ids(first)
+
+
+# --------------------------------------------------------------------------- filters and sort
+
+
+async def _varied(engine: AsyncEngine, db: MatchDb) -> dict[str, uuid.UUID]:
+    """Five Listings with different job types, locations and titles."""
+    now = datetime.now(UTC)
+    await ingest(
+        engine,
+        [
+            draft(1, job_type="internship", location_raw="BENGALURU, India", posted_at=now),
+            draft(2, job_type="full_time", location_raw="Pune", posted_at=now - timedelta(days=1)),
+            draft(3, job_type=None, location_raw="Remote", posted_at=now - timedelta(days=2)),
+            draft(
+                4,
+                job_type="internship",
+                location_raw="Mumbai",
+                title="Backend Intern Work From Home",
+                posted_at=now - timedelta(days=3),
+            ),
+            draft(5, job_type="full_time", location_raw="Bengaluru 100%", posted_at=None),
+        ],
+    )
+    return {
+        "blr": db.id_of("job-1"),
+        "pune": db.id_of("job-2"),
+        "remote": db.id_of("job-3"),
+        "wfh": db.id_of("job-4"),
+        "blr_pct": db.id_of("job-5"),
+    }
+
+
+async def _scored_varied(
+    engine: AsyncEngine, db: MatchDb, owner: uuid.UUID
+) -> dict[str, uuid.UUID]:
+    ids = await _varied(engine, db)
+    _setup(db, owner)
+    # Scores 90, 80, 70, 65, 50: the 50 is below the default threshold of 60.
+    for key, value in zip(ids, (90, 80, 70, 65, 50), strict=True):
+        _put_score(db, owner, ids[key], value)
+    return ids
+
+
+async def _feed(client: AsyncClient, headers: dict[str, str], **params: object) -> dict:
+    resp = await client.get(FEED, params=params, headers=headers)  # type: ignore[arg-type]
+    assert resp.status_code == 200, resp.text
+    return resp.json()
+
+
+@pytest.mark.usefixtures("drains")
+async def test_job_type_filter_is_any_of_and_null_matches_only_without_it(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    show = {"show_below_threshold": True}
+
+    body = await _feed(client, headers, job_type="internship", **show)
+    assert _ids(body) == [str(ids["blr"]), str(ids["wfh"])]
+    body = await _feed(client, headers, job_type=["internship", "full_time"], **show)
+    assert set(_ids(body)) == {str(ids[k]) for k in ("blr", "pune", "wfh", "blr_pct")}
+    body = await _feed(client, headers, **show)
+    assert len(body["items"]) == 5  # the NULL job type only without a filter
+
+
+@pytest.mark.usefixtures("drains")
+async def test_location_filter_is_a_case_insensitive_substring(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(client, headers, location="bengaluru", show_below_threshold=True)
+    assert _ids(body) == [str(ids["blr"]), str(ids["blr_pct"])]
+    # LIKE wildcards are literal.
+    body = await _feed(client, headers, location="%", show_below_threshold=True)
+    assert _ids(body) == [str(ids["blr_pct"])]
+    body = await _feed(client, headers, location="_", show_below_threshold=True)
+    assert _ids(body) == []
+
+
+@pytest.mark.usefixtures("drains")
+async def test_location_filter_agrees_between_ready_and_provisional(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
+) -> None:
+    """The SQL ``ILIKE`` (ready) and its Python twin (provisional) match the same Listings."""
+    ready_owner, ready_headers = student
+    ids = await _scored_varied(engine, db, ready_owner)
+    provisional_owner, provisional_headers = other_student
+    _setup(db, provisional_owner, threshold=0)
+
+    for location in ("bEnGaLuRu", "BENGALURU, india", "PUNE"):
+        ready = await _feed(
+            client, ready_headers, location=location, show_below_threshold=True
+        )
+        provisional = await _feed(
+            client, provisional_headers, location=location, show_below_threshold=True
+        )
+        assert ready["state"] == "ready" and provisional["state"] == "provisional"
+        assert set(_ids(ready)) == set(_ids(provisional)), location
+        assert _ids(ready)
+    assert set(_ids(ready)) == {str(ids["pune"])}
+
+
+@pytest.mark.usefixtures("drains")
+async def test_remote_matches_location_or_title(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(client, headers, remote=True)
+    assert _ids(body) == [str(ids["remote"]), str(ids["wfh"])]
+    body = await _feed(client, headers, remote=False)
+    assert len(body["items"]) == 4  # remote=false is no filter
+
+    await ingest(
+        engine,
+        [
+            draft(11, location_raw="Pune", title="REMOTE Backend Engineer"),
+            draft(12, location_raw="Work From Home, India"),
+            draft(13, location_raw="Pune", title="Backend Intern (Work-From-Home)"),
+            draft(14, location_raw="WFH / Bengaluru"),
+            draft(15, location_raw="Pune", title="Backend Intern, wfh"),
+            draft(16, location_raw="Pune", title="Backend Intern, on site"),
+        ],
+    )
+    extra = {n: db.id_of(f"job-{n}") for n in range(11, 17)}
+    for listing_id in extra.values():
+        _put_score(db, owner, listing_id, 95)
+    body = await _feed(client, headers, remote=True)
+    assert set(_ids(body)) == {
+        *(str(extra[n]) for n in range(11, 16)),
+        str(ids["remote"]),
+        str(ids["wfh"]),
+    }
+    # The provisional feed's Python twin matches the same Listings.
+    other, other_headers = other_student
+    _setup(db, other, threshold=0)
+    provisional = await _feed(client, other_headers, remote=True, limit=50)
+    assert provisional["state"] == "provisional"
+    assert set(_ids(provisional)) == set(_ids(body))
+
+
+@pytest.mark.usefixtures("drains")
+async def test_sort_newest_orders_by_posted_then_first_seen(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(client, headers, sort="newest", show_below_threshold=True)
+    assert _ids(body) == [str(ids[k]) for k in ("blr", "pune", "remote", "wfh", "blr_pct")]
+    body = await _feed(client, headers, sort="score", show_below_threshold=True)
+    assert [i["score"] for i in body["items"]] == [90, 80, 70, 65, 50]
+
+
+@pytest.mark.usefixtures("drains")
+async def test_sort_newest_breaks_ties_by_first_seen_then_id_with_null_posted_last(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    now = datetime.now(UTC)
+    day = now - timedelta(days=1)
+    older = now - timedelta(days=3)
+    # Four share one posted_at; three have none.
+    ids = await _listings(
+        engine, db, 8, posted=[day, day, day, day, older, None, None, None]
+    )
+    same_a, same_b, twin_a, twin_b, old, unposted_new, unposted_twin_a, unposted_twin_b = ids
+    seen = now - timedelta(hours=2)
+    for listing_id, minutes in (
+        (same_a, 50),
+        (same_b, 40),
+        (twin_a, 10),
+        (twin_b, 10),
+        (old, 60),
+        (unposted_new, 70),
+        (unposted_twin_a, 0),
+        (unposted_twin_b, 0),
+    ):
+        db.execute(
+            "UPDATE app.listings SET first_seen_at = %s WHERE id = %s",
+            (seen + timedelta(minutes=minutes), listing_id),
+        )
+    _setup(db, owner)
+    # Scores in the reverse order, so the score sort would differ.
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 60 + n)
+
+    expected = [
+        same_a,
+        same_b,
+        *sorted([twin_a, twin_b], reverse=True),
+        old,
+        unposted_new,
+        *sorted([unposted_twin_a, unposted_twin_b], reverse=True),
+    ]
+    body = await _feed(client, headers, sort="newest", limit=50)
+    assert _ids(body) == [str(i) for i in expected]
+    # Paged two at a time: the same order.
+    seen_ids: list[str] = []
+    cursor = None
+    while True:
+        params: dict[str, object] = {"sort": "newest", "limit": 2}
+        if cursor:
+            params["cursor"] = cursor
+        page = await _feed(client, headers, **params)
+        seen_ids += _ids(page)
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen_ids == [str(i) for i in expected]
+
+
+@pytest.mark.usefixtures("drains")
+async def test_filters_combine(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(
+        client,
+        headers,
+        job_type="full_time",
+        location="BENGALURU",
+        sort="newest",
+        show_below_threshold=True,
+    )
+    assert _ids(body) == [str(ids["blr_pct"])]
+    body = await _feed(client, headers, job_type="internship", remote=True)
+    assert _ids(body) == [str(ids["wfh"])]
+    body = await _feed(client, headers, job_type="full_time", remote=True)
+    assert body["items"] == [] and body["state"] == "ready"
+
+
+@pytest.mark.usefixtures("drains")
+async def test_newest_paging_is_stable_and_cursors_are_bound_to_their_sort(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    now = datetime.now(UTC)
+    posted = [None if n % 4 == 0 else now - timedelta(hours=n % 5) for n in range(25)]
+    ids = await _listings(engine, db, 25, posted=posted)
+    _setup(db, owner)
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 60 + n % 7)
+
+    for sort in ("newest", "score"):
+        full = await _feed(client, headers, sort=sort, limit=50, job_type="internship")
+        assert len(full["items"]) == 25
+        seen: list[str] = []
+        cursor = None
+        while True:
+            params: dict[str, object] = {"limit": 7, "sort": sort, "job_type": "internship"}
+            if cursor:
+                params["cursor"] = cursor
+            body = await _feed(client, headers, **params)
+            seen += _ids(body)
+            cursor = body["next_cursor"]
+            if cursor is None:
+                break
+        assert seen == _ids(full)
+
+    score_cursor = (await _feed(client, headers, limit=5))["next_cursor"]
+    newest_cursor = (await _feed(client, headers, limit=5, sort="newest"))["next_cursor"]
+    assert score_cursor and newest_cursor
+    for cursor, sort in ((score_cursor, "newest"), (newest_cursor, "score")):
+        resp = await client.get(
+            FEED, params={"cursor": cursor, "sort": sort}, headers=headers
+        )
+        assert resp.status_code == 422, resp.text
+        assert resp.headers["content-type"].startswith(PROBLEM)
+    # Omitting sort means score.
+    resp = await client.get(FEED, params={"cursor": newest_cursor}, headers=headers)
+    assert resp.status_code == 422
+
+
+@pytest.mark.parametrize(
+    "params",
+    [
+        {"job_type": "x"},
+        {"job_type": ["internship", "contract"]},
+        {"location": ""},
+        {"location": "   "},
+        {"location": "Pune\x00"},
+        {"location": "Pu\tne"},
+        {"location": "Pune\u202e"},
+        {"location": "a" * 101},
+        {"remote": "maybe"},
+        {"sort": "oldest"},
+    ],
+)
+@pytest.mark.usefixtures("drains")
+async def test_invalid_filters_are_422(
+    client: AsyncClient, db: MatchDb, student: Student, params: dict[str, object]
+) -> None:
+    owner, headers = student
+    _setup(db, owner)
+    resp = await client.get(FEED, params=params, headers=headers)  # type: ignore[arg-type]
+    assert resp.status_code == 422, resp.text
+    assert resp.headers["content-type"].startswith(PROBLEM)
+
+
+@pytest.mark.usefixtures("drains")
+async def test_location_is_stripped(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    body = await _feed(client, headers, location="  pune \n", show_below_threshold=True)
+    assert _ids(body) == [str(ids["pune"])]
+
+
+@pytest.mark.usefixtures("drains")
+async def test_location_of_100_characters_is_accepted(
+    client: AsyncClient, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    _setup(db, owner)
+    resp = await client.get(FEED, params={"location": "a" * 100}, headers=headers)
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.usefixtures("drains")
+async def test_hidden_count_when_everything_is_below_the_threshold(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """The real Student: threshold 81, best score 66, 200 scored Listings."""
+    owner, headers = student
+    ids = await _listings(engine, db, 200)
+    _setup(db, owner, threshold=81)
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 30 + n % 37)  # 30..66
+
+    body = await _feed(client, headers)
+    assert body["state"] == "ready"
+    assert body["items"] == []
+    assert body["threshold"] == 81
+    assert body["hidden_below_threshold_count"] == 200
+    assert body["hidden_below_threshold"] is True
+
+    shown = await _feed(client, headers, show_below_threshold=True, limit=50)
+    assert shown["hidden_below_threshold_count"] == 0
+    assert shown["hidden_below_threshold"] is False
+    assert len(shown["items"]) == 50 and max(i["score"] for i in shown["items"]) == 66
+
+
+@pytest.mark.usefixtures("drains")
+async def test_hidden_count_follows_the_filters_and_the_read_guard(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _scored_varied(engine, db, owner)
+    db.execute(
+        "UPDATE app.preferences SET threshold = 75 WHERE owner_id = %s", (owner,)
+    )  # 70, 65, 50 hidden
+    assert (await _feed(client, headers))["hidden_below_threshold_count"] == 3
+    assert (await _feed(client, headers, remote=True))["hidden_below_threshold_count"] == 2
+    assert (await _feed(client, headers, location="pune"))["hidden_below_threshold_count"] == 0
+    db.execute("UPDATE app.listings SET expired_at = now() WHERE id = %s", (ids["remote"],))
+    assert (await _feed(client, headers))["hidden_below_threshold_count"] == 2
+
+
+@pytest.mark.usefixtures("drains")
+async def test_hidden_count_is_only_counted_on_the_first_page(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _listings(engine, db, 5)
+    _setup(db, owner)
+    for listing_id, value in zip(ids, (90, 80, 70, 50, 40), strict=True):
+        _put_score(db, owner, listing_id, value)
+
+    first = await _feed(client, headers, limit=2)
+    assert first["hidden_below_threshold_count"] == 2
+    assert first["hidden_below_threshold"] is True
+    assert first["next_cursor"]
+    second = await _feed(client, headers, limit=2, cursor=first["next_cursor"])
+    assert _ids(second) == [str(ids[2])]
+    assert second["hidden_below_threshold_count"] == 0
+    assert second["hidden_below_threshold"] is False
+
+
+@pytest.mark.usefixtures("drains")
+async def test_setup_needed_has_a_zero_count(
+    client: AsyncClient, student: Student
+) -> None:
+    _, headers = student
+    body = await _feed(client, headers, job_type="internship", sort="newest")
+    assert body["state"] == "setup_needed"
+    assert body["hidden_below_threshold_count"] == 0
+
+
+@pytest.mark.usefixtures("drains")
+async def test_provisional_applies_filters_sort_and_count_to_the_scored_set(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    ids = await _varied(engine, db)
+    _setup(db, owner, threshold=0)
+
+    body = await _feed(client, headers, limit=10)
+    assert body["state"] == "provisional"
+    assert set(_ids(body)) == {str(i) for i in ids.values()}
+    assert body["hidden_below_threshold_count"] == 0
+
+    body = await _feed(client, headers, job_type="internship")
+    assert body["state"] == "provisional"
+    assert set(_ids(body)) == {str(ids["blr"]), str(ids["wfh"])}
+    body = await _feed(client, headers, location="bengaluru")
+    assert set(_ids(body)) == {str(ids["blr"]), str(ids["blr_pct"])}
+    body = await _feed(client, headers, remote=True)
+    assert set(_ids(body)) == {str(ids["remote"]), str(ids["wfh"])}
+    body = await _feed(client, headers, sort="newest", limit=10)
+    assert _ids(body) == [str(ids[k]) for k in ("blr", "pune", "remote", "wfh", "blr_pct")]
+    assert body["next_cursor"] is None
+
+    db.execute("UPDATE app.preferences SET threshold = 100 WHERE owner_id = %s", (owner,))
+    shown = await _feed(client, headers, job_type="full_time", show_below_threshold=True)
+    assert shown["hidden_below_threshold_count"] == 0
+    assert set(_ids(shown)) == {str(ids["pune"]), str(ids["blr_pct"])}
+    below = [i["id"] for i in shown["items"] if i["below_threshold"]]
+    assert below  # these Listings score under 100
+    body = await _feed(client, headers, job_type="full_time")
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == len(below)
+    assert set(_ids(body)) == set(_ids(shown)) - set(below)

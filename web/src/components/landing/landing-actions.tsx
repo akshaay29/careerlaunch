@@ -6,6 +6,7 @@ import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { FEED_PATH, LOGIN_PATH, SIGNUP_PATH } from "@/lib/auth-paths";
+import { CONNECT_APIFY_TITLE, apifyFeatureHref } from "@/lib/provider-key";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 /** Whether the browser holds a session (display only; protected pages are checked by the proxy). */
@@ -81,5 +82,20 @@ export function LandingHeroActions() {
         </>
       )}
     </div>
+  );
+}
+
+/** The "Bring your own Apify key" card's link: sign up first, or straight to Connect Apify. */
+export function ApifyFeatureLink() {
+  const signedIn = useSignedIn();
+  return (
+    <Link
+      href={apifyFeatureHref(signedIn)}
+      className="mt-auto inline-flex w-fit items-center gap-1 rounded-sm text-sm font-medium text-primary underline-offset-4 outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
+      data-testid="landing-apify-link"
+    >
+      {signedIn ? CONNECT_APIFY_TITLE : "Sign up to connect Apify"}
+      <ArrowRight className="size-3.5" aria-hidden="true" />
+    </Link>
   );
 }
