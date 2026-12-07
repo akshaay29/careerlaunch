@@ -147,6 +147,10 @@ def _no_credentials(value: object) -> None:
         assert word not in text
 
 
+def _q(url: str) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(url).query)
+
+
 def test_curious_coder_input() -> None:
     run_input = ls.run_input(PRIMARY, QUERY)
     _no_credentials(run_input)
@@ -158,32 +162,88 @@ def test_curious_coder_input() -> None:
         "autoConvertToAiSearch",
     }
     assert run_input["scrapeCompany"] is False and run_input["splitByLocation"] is False
+    # "Remote" in the Preferences is covered by the worldwide-remote search: 2 titles x
+    # (Bengaluru + remote), the budget split evenly.
     assert len(run_input["urls"]) == 4 and run_input["limitPerSource"] == 25
     parts = urlsplit(run_input["urls"][0])
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == "https://www.linkedin.com/jobs/search/"
-    q = parse_qs(parts.query)
-    assert q == {
+    assert _q(run_input["urls"][0]) == {
         "keywords": ["Backend Intern"],
         "location": ["Bengaluru"],
         "f_TPR": ["r604800"],
         "f_JT": ["I,F"],
     }
+    assert _q(run_input["urls"][1]) == {
+        "keywords": ["Backend Intern"],
+        "location": ["Worldwide"],
+        "geoId": ["92000000"],
+        "f_TPR": ["r604800"],
+        "f_JT": ["I,F"],
+        "f_WT": ["2"],
+    }
+    assert [_q(u)["keywords"][0] for u in run_input["urls"]] == [
+        "Backend Intern",
+        "Backend Intern",
+        "Data Analyst",
+        "Data Analyst",
+    ]
 
 
 def test_curious_coder_input_without_locations_or_types() -> None:
+    """No Preferences location: India (any work mode) plus worldwide remote."""
     run_input = ls.run_input(PRIMARY, SourceQuery(role_titles=("SDE",), limit=50))
-    (url,) = run_input["urls"]
-    assert parse_qs(urlsplit(url).query) == {"keywords": ["SDE"], "f_TPR": ["r604800"]}
-    assert run_input["limitPerSource"] == 50
+    india, remote = run_input["urls"]
+    assert _q(india) == {"keywords": ["SDE"], "location": ["India"], "f_TPR": ["r604800"]}
+    assert _q(remote) == {
+        "keywords": ["SDE"],
+        "location": ["Worldwide"],
+        "geoId": ["92000000"],
+        "f_TPR": ["r604800"],
+        "f_WT": ["2"],
+    }
+    assert run_input["limitPerSource"] == 25  # half the budget each
 
 
-def test_searches_are_capped() -> None:
+def test_only_the_remote_search_has_the_remote_filter() -> None:
+    query = SourceQuery(role_titles=("a", "b"), locations=("Pune", "Delhi"), limit=60)
+    urls = ls.run_input(PRIMARY, query)["urls"]
+    assert len(urls) == 6
+    remote = [u for u in urls if "f_WT" in _q(u)]
+    assert len(remote) == 2
+    assert all(_q(u)["f_WT"] == ["2"] and _q(u)["location"] == ["Worldwide"] for u in remote)
+    assert {_q(u)["location"][0] for u in urls if u not in remote} == {"Pune", "Delhi"}
+
+
+def test_remote_like_and_duplicate_locations_are_folded() -> None:
     query = SourceQuery(
-        role_titles=tuple(f"t{i}" for i in range(5)),
-        locations=tuple(f"l{i}" for i in range(5)),
+        role_titles=("a",),
+        locations=("Remote", "pune", "Pune", " Work  from home ", "ANYWHERE", "WFH"),
+    )
+    titles, locations = ls._search_lists(query)
+    assert titles == ["a"] and locations == ["pune"]
+    only_remote = SourceQuery(role_titles=("a",), locations=("Remote", "Worldwide"))
+    assert ls._search_lists(only_remote)[1] == ["India"]
+
+
+@pytest.mark.parametrize(
+    ("titles", "locations"),
+    [(5, 5), (12, 0), (3, 12), (1, 20), (10, 1), (4, 2)],
+)
+def test_searches_are_capped(titles: int, locations: int) -> None:
+    query = SourceQuery(
+        role_titles=tuple(f"t{i}" for i in range(titles)),
+        locations=tuple(f"l{i}" for i in range(locations)),
         limit=100,
     )
-    assert len(ls.run_input(PRIMARY, query)["urls"]) == ls.MAX_SEARCHES
+    urls = ls.run_input(PRIMARY, query)["urls"]
+    assert 2 <= len(urls) <= ls.MAX_SEARCHES
+    # Every title searched also gets its worldwide-remote search.
+    searched = {_q(u)["keywords"][0] for u in urls}
+    remote = {_q(u)["keywords"][0] for u in urls if "f_WT" in _q(u)}
+    assert searched == remote
+    harvest = ls.run_input(FALLBACK, query)
+    pairs = len(harvest["jobTitles"]) * len(harvest["locations"])
+    assert pairs == len(urls) and harvest["locations"][-1] == "Remote"
 
 
 def test_harvestapi_input_never_sets_the_cookie() -> None:
@@ -199,7 +259,13 @@ def test_harvestapi_input_never_sets_the_cookie() -> None:
         "sortBy": "date",
     }
     minimal = ls.run_input(FALLBACK, SourceQuery(role_titles=("SDE",), limit=10))
-    assert minimal == {"jobTitles": ["SDE"], "maxItems": 10, "postedLimit": "week", "sortBy": "date"}
+    assert minimal == {
+        "jobTitles": ["SDE"],
+        "locations": ["India", "Remote"],
+        "maxItems": 5,
+        "postedLimit": "week",
+        "sortBy": "date",
+    }
 
 
 def test_harvestapi_input_respects_max_searches() -> None:
@@ -209,22 +275,19 @@ def test_harvestapi_input_respects_max_searches() -> None:
         limit=100,
     )
     run_input = ls.run_input(FALLBACK, query)
-    assert run_input["jobTitles"] == ["t0", "t1"] and run_input["locations"] == [
-        "l0",
-        "l1",
-        "l2",
-        "l3",
-    ]
+    assert run_input["jobTitles"] == ["t0", "t1"]
+    assert run_input["locations"] == ["l0", "l1", "l2", "l3", "Remote"]
     assert len(run_input["jobTitles"]) * len(run_input["locations"]) <= ls.MAX_SEARCHES
-    assert run_input["maxItems"] == 13  # ceil(100 / 8)
+    assert run_input["maxItems"] == 10  # ceil(100 / 10)
     # Same choice as the primary actor's searches.
     urls = ls.run_input(PRIMARY, query)["urls"]
-    assert len(urls) == 8
+    assert len(urls) == 10
     many_locations = SourceQuery(
         role_titles=("a", "b"), locations=tuple(f"l{i}" for i in range(12)), limit=10
     )
     capped = ls.run_input(FALLBACK, many_locations)
     assert capped["jobTitles"] == ["a"] and len(capped["locations"]) == ls.MAX_SEARCHES
+    assert capped["locations"][-1] == "Remote"
 
 
 @pytest.mark.parametrize(

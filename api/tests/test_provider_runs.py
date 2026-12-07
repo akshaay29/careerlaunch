@@ -71,9 +71,12 @@ async def test_collect_starts_a_run(
     (call,) = runner.started
     assert call.token == TOKEN and call.actor == PRIMARY
     assert call.max_items == 100 and call.max_charge_usd == 0.25
-    assert call.run_input["limitPerSource"] == 100
-    (url,) = call.run_input["urls"]
-    assert "keywords=Backend+Engineering+Intern" in url and "f_JT=I" in url
+    # The Preferences location plus the worldwide-remote search, the budget split evenly.
+    assert call.run_input["limitPerSource"] == 50
+    located, remote = call.run_input["urls"]
+    assert "keywords=Backend+Engineering+Intern" in located and "f_JT=I" in located
+    assert "location=Bengaluru" in located and "f_WT" not in located
+    assert "location=Worldwide" in remote and "f_WT=2" in remote
     assert "cookie" not in repr(call.run_input).lower()
 
     row = runs_db.run(outcome.run_id)

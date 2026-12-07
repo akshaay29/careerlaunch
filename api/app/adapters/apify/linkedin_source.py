@@ -22,6 +22,11 @@ Actors (checked against the Apify Store pages and their input schemas, 2026-11-1
   ``location.linkedinText``, ``employmentType`` ("full_time", ...), ``postedDate`` (ISO),
   ``expireAt`` (ISO), ``descriptionText``.
 
+Scope (2026-12-08): every run searches each role title in the Preferences locations (``India``
+when there are none) AND once worldwide-remote (curious_coder: location ``Worldwide`` with
+``f_WT=2``; harvestapi: location ``Remote``, its ``workplaceType`` input filtering the whole
+run), at most ``MAX_SEARCHES`` searches in all, the item budget split evenly per search.
+
 ``expireAt`` is LinkedIn's display expiry, NOT an application deadline, so it is not
 mapped: ``deadline`` comes only from an explicit application-deadline field, which neither
 actor provides today (always None). Expiry is by not-seen counts (Story 2.5).
@@ -50,10 +55,21 @@ SOURCE = "linkedin"
 CURIOUS_CODER = "curious_coder/linkedin-jobs-scraper"
 HARVESTAPI = "harvestapi/linkedin-job-search"
 
-# One run never fans out into more searches than this (role titles x locations).
+# One run never fans out into more searches than this (role titles x (locations + remote)).
 MAX_SEARCHES = 10
 SEARCH_URL = "https://www.linkedin.com/jobs/search/"
 JOB_URL = "https://www.linkedin.com/jobs/view/{}/"
+# Searched when the Preferences name no location (any work mode: onsite, hybrid, remote).
+DEFAULT_LOCATION = "India"
+# The worldwide-remote search: LinkedIn's "Worldwide" geo with the Remote workplace filter
+# (``f_WT=2``) for curious_coder; harvestapi's ``workplaceType`` filters the WHOLE run (not
+# one search), so it searches the location "Remote" instead.
+WORLDWIDE = "Worldwide"
+WORLDWIDE_GEO_ID = "92000000"
+F_WT_REMOTE = "2"
+HARVEST_REMOTE_LOCATION = "Remote"
+# Preferences locations the remote search already covers (case-insensitive).
+_REMOTE_WORDS = frozenset({"remote", "worldwide", "anywhere", "work from home", "wfh"})
 # LinkedIn's classic job-type filter codes.
 _F_JT: dict[str, str] = {"internship": "I", "full_time": "F"}
 _HARVEST_TYPES: dict[str, str] = {"internship": "internship", "full_time": "full-time"}
@@ -75,23 +91,41 @@ FORBIDDEN_INPUT_WORDS: tuple[str, ...] = (
 # --------------------------------------------------------------------------- input
 
 
+def _locations(query: SourceQuery) -> list[str]:
+    """The located searches' places: the Preferences locations (deduped case-insensitively,
+    remote-like ones dropped since the remote search covers them), else ``India``; at most
+    ``MAX_SEARCHES - 1`` so the remote search always fits."""
+    seen: set[str] = set()
+    places: list[str] = []
+    for raw in query.locations:
+        place = " ".join(raw.split())
+        key = place.casefold()
+        if not place or key in _REMOTE_WORDS or key in seen:
+            continue
+        seen.add(key)
+        places.append(place)
+    return (places or [DEFAULT_LOCATION])[: MAX_SEARCHES - 1]
+
+
 def _search_lists(query: SourceQuery) -> tuple[list[str], list[str]]:
-    """The role titles and locations one run searches, with
-    ``len(titles) * max(len(locations), 1) <= MAX_SEARCHES``: up to ``MAX_SEARCHES`` locations,
-    then as many titles as still fit (at least one)."""
-    locations = list(query.locations)[:MAX_SEARCHES]
-    per_title = max(len(locations), 1)
+    """The role titles and locations one run searches. Each title is searched in every
+    location plus once worldwide-remote, with ``len(titles) * (len(locations) + 1) <=
+    MAX_SEARCHES``: the locations first, then as many titles as still fit (at least one)."""
+    locations = _locations(query)
+    per_title = len(locations) + 1
     titles = list(query.role_titles)[: max(1, MAX_SEARCHES // per_title)]
     return titles, locations
 
 
 def _searches(query: SourceQuery) -> list[tuple[str, str | None]]:
+    """``(title, location)`` pairs; location None is the worldwide-remote search."""
     titles, locations = _search_lists(query)
-    locs: list[str | None] = list(locations) or [None]
-    return [(title, loc) for title in titles for loc in locs]
+    places: list[str | None] = [*locations, None]
+    return [(title, place) for title in titles for place in places]
 
 
 def _per_search(total: int, searches: int) -> int:
+    """The item budget split evenly per search (Apify's ``maxItems`` caps the run total)."""
     return max(1, math.ceil(total / max(searches, 1)))
 
 
@@ -101,11 +135,16 @@ def _curious_coder_input(query: SourceQuery) -> dict[str, Any]:
     urls: list[str] = []
     for title, location in searches:
         params = {"keywords": title}
-        if location:
+        if location is None:
+            params["location"] = WORLDWIDE
+            params["geoId"] = WORLDWIDE_GEO_ID
+        else:
             params["location"] = location
         params["f_TPR"] = "r604800"  # posted in the last week
         if job_types:
             params["f_JT"] = job_types
+        if location is None:
+            params["f_WT"] = F_WT_REMOTE
         urls.append(f"{SEARCH_URL}?{urlencode(params)}")
     return {
         "urls": urls,
@@ -118,15 +157,14 @@ def _curious_coder_input(query: SourceQuery) -> dict[str, Any]:
 
 def _harvestapi_input(query: SourceQuery) -> dict[str, Any]:
     titles, locations = _search_lists(query)
-    pairs = len(titles) * max(len(locations), 1)
+    places = [*locations, HARVEST_REMOTE_LOCATION]
     run_input: dict[str, Any] = {
         "jobTitles": titles,
-        "maxItems": _per_search(query.limit, pairs),
+        "locations": places,
+        "maxItems": _per_search(query.limit, len(titles) * len(places)),
         "postedLimit": "week",
         "sortBy": "date",
     }
-    if locations:
-        run_input["locations"] = locations
     employment = [_HARVEST_TYPES[t] for t in query.job_types if t in _HARVEST_TYPES]
     if employment:
         run_input["employmentType"] = employment
