@@ -488,6 +488,12 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // Bumped on every first-page fetch: a response (or saved-state lookup) of an older one is
   // dropped.
   const generation = useRef(0);
+  // The URL's latest controls: work that finishes after an await (a threshold save, Try again)
+  // refetches these, not the ones it started with, so it never undoes a newer navigation.
+  const latestSearch = useRef(search);
+  useEffect(() => {
+    latestSearch.current = search;
+  }, [search]);
 
   useEffect(() => {
     mounted.current = true;
@@ -546,7 +552,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   async function reload() {
     setBusy(true);
     setMessage(null);
-    await fetchFirst(search);
+    await fetchFirst(latestSearch.current);
   }
 
   async function loadMore(cursor: string) {
@@ -582,7 +588,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     if (!mounted.current) return;
     if (result.kind === "saved") {
       toast(`Threshold set to ${value}.`);
-      await fetchFirst(search);
+      await fetchFirst(latestSearch.current);
       if (!mounted.current) return;
     } else if (result.kind === "signed-out") {
       setLoad({ kind: "signed-out" });
