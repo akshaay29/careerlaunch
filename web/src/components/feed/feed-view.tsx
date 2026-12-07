@@ -313,16 +313,34 @@ function FilterBar({
   const locationId = useId();
   const remoteId = useId();
   const sortId = useId();
-  const [text, setText] = useState(controls.location);
-  // The last location this box sent, and the URL's location seen at the last render: a URL
-  // change that did not come from typing here (Clear filters, back/forward) resets the box.
+  // What the Student typed in the location box (null: show the URL's location). Only typing
+  // starts the debounce, so Clear filters or back/forward never re-send an old value.
+  const [draft, setDraft] = useState<string | null>(null);
+  // The last location the box sent, and the URL's location seen at the last render: a URL
+  // change that did not come from typing here (back/forward) drops the draft.
   const [sent, setSent] = useState<string | null>(null);
   const [seen, setSeen] = useState(controls.location);
   if (controls.location !== seen) {
     setSeen(controls.location);
-    if (controls.location !== sent && controls.location !== cleanLocation(text)) {
-      setText(controls.location);
+    const fromHere = controls.location === sent || controls.location === cleanLocation(draft ?? "");
+    if (draft !== null && !fromHere) setDraft(null);
+  }
+  const text = draft ?? controls.location;
+
+  // The pending debounce: a change from another control sends the typed location at once.
+  const timer = useRef<number | null>(null);
+
+  /** A change from the bar; a location still being typed goes with it (and is not re-sent). */
+  function emit(next: FeedControls) {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    if (draft === null) {
+      onChange(next);
+      return;
     }
+    const location = cleanLocation(draft);
+    setSent(location);
+    onChange({ ...next, location });
   }
 
   // The latest onChange/controls, read when the debounce fires.
@@ -331,14 +349,20 @@ function FilterBar({
     latest.current = { controls, onChange };
   });
   useEffect(() => {
-    const value = cleanLocation(text);
+    if (draft === null) return;
+    const value = cleanLocation(draft);
     if (value === controls.location) return;
-    const timer = window.setTimeout(() => {
+    const id = window.setTimeout(() => {
+      timer.current = null;
       setSent(value);
       latest.current.onChange({ ...latest.current.controls, location: value });
     }, LOCATION_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [text, controls.location]);
+    timer.current = id;
+    return () => {
+      window.clearTimeout(id);
+      if (timer.current === id) timer.current = null;
+    };
+  }, [draft, controls.location]);
 
   const active = hasActiveFilters(controls);
   return (
@@ -361,7 +385,7 @@ function FilterBar({
                 variant={on ? "secondary" : "outline"}
                 aria-pressed={on}
                 className={cn("rounded-full", on && "border border-primary/40 text-accent-foreground")}
-                onClick={() => onChange(toggleType(controls, value))}
+                onClick={() => emit(toggleType(controls, value))}
                 data-testid={`feed-type-${value}`}
               >
                 {label}
@@ -374,7 +398,7 @@ function FilterBar({
         <Switch
           id={remoteId}
           checked={controls.remote}
-          onCheckedChange={(on) => onChange({ ...controls, remote: on })}
+          onCheckedChange={(on) => emit({ ...controls, remote: on })}
           data-testid="feed-remote"
         />
         <label htmlFor={remoteId} className="cursor-pointer text-sm font-medium">
@@ -392,7 +416,7 @@ function FilterBar({
           maxLength={LOCATION_MAX_CHARS}
           placeholder="e.g. Bengaluru"
           autoComplete="off"
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => setDraft(e.target.value)}
           className="h-8"
           data-testid="feed-location"
         />
@@ -404,7 +428,7 @@ function FilterBar({
         <Select
           id={sortId}
           value={controls.sort}
-          onChange={(e) => onChange({ ...controls, sort: e.target.value as FeedSort })}
+          onChange={(e) => emit({ ...controls, sort: e.target.value as FeedSort })}
           className="h-8"
           data-testid="feed-sort"
         >
@@ -421,7 +445,7 @@ function FilterBar({
           variant="ghost"
           size="sm"
           onClick={() => {
-            setText("");
+            setDraft(null);
             onChange(clearFilters(controls));
           }}
           data-testid="feed-clear-filters"
