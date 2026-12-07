@@ -475,7 +475,15 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // The controls the shown results are for: when they differ from the URL's, a first-page
   // fetch is running while the previous results stay on screen.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
-  const refreshing = loadedFor !== null && loadedFor !== search;
+  // A first-page fetch that failed while results were shown: they stay, with an inline error
+  // for the controls (`query`) it was for.
+  const [refreshError, setRefreshError] = useState<{ query: string; message: string } | null>(
+    null,
+  );
+  const failed = refreshError !== null && refreshError.query === search ? refreshError : null;
+  // The shown results are for other controls than the URL's (fetching them, or that failed).
+  const stale = loadedFor !== null && loadedFor !== search;
+  const refreshing = stale && failed === null;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   // The slider's value while dragging or saving (null: the feed's threshold).
@@ -492,6 +500,14 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // The URL's latest controls: work that finishes after an await (a threshold save, Try again)
   // refetches these, not the ones it started with, so it never undoes a newer navigation.
   const latestSearch = useRef(search);
+  useEffect(() => {
+    latestSearch.current = search;
+  }, [search]);
+  // What is shown, for a response that arrives later (a failed refresh keeps it).
+  const shown = useRef<Load>(load);
+  useEffect(() => {
+    shown.current = load;
+  }, [load]);
   // The threshold slider's saves (see commitThreshold): the committed value not yet saved,
   // the debounce timer, whether a save (and its refetch) is in flight, and the threshold the
   // server has as far as this page knows.
@@ -499,9 +515,6 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const thresholdTimer = useRef<number | null>(null);
   const thresholdSaving = useRef(false);
   const feedThreshold = useRef<number | null>(null);
-  useEffect(() => {
-    latestSearch.current = search;
-  }, [search]);
 
   useEffect(() => {
     mounted.current = true;
@@ -528,9 +541,15 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const showFirst = useCallback(
     (next: Load, query: string, mine: number) => {
       if (!mounted.current || generation.current !== mine) return;
-      setLoadedFor(query);
       setBusy(false);
       setMessage(null);
+      if (next.kind === "error" && shown.current.kind === "ok") {
+        // A refresh (filters, sort, threshold) failed: keep the results and the controls.
+        setRefreshError({ query, message: next.message });
+        return;
+      }
+      setRefreshError(null);
+      setLoadedFor(query);
       setLoad(next);
       if (next.kind === "ok") {
         feedThreshold.current = next.threshold;
@@ -660,7 +679,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     );
   }
   if (load.kind === "error") {
-    return (
+    const alert = (
       <Alert variant="destructive">
         <AlertDescription className="flex flex-col items-start gap-3">
           <p role="alert" className="text-destructive">
@@ -672,6 +691,14 @@ export function FeedView({ controls }: { controls: FeedControls }) {
           </Button>
         </AlertDescription>
       </Alert>
+    );
+    // With filters set, they stay visible (and clearable): they may be why it failed.
+    if (!hasActiveFilters(controls)) return alert;
+    return (
+      <div className="flex flex-col gap-5">
+        <FilterBar controls={controls} onChange={navigate} />
+        {alert}
+      </div>
     );
   }
 
@@ -700,6 +727,19 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         onShowBelow={(on) => navigate({ ...controls, showBelow: on })}
       />
       <FilterBar controls={controls} onChange={navigate} />
+      {failed ? (
+        <Alert variant="destructive" data-testid="feed-refresh-error">
+          <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
+            <p role="alert" className="text-destructive">
+              Could not update your feed ({failed.message}). Showing the earlier results.
+            </p>
+            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={reload}>
+              {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+              {busy ? "Loading…" : "Try again"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {hiddenCount > 0 && !controls.showBelow ? (
         <Alert variant="warning" data-testid="feed-hidden-notice">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
@@ -743,7 +783,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       ) : null}
       <div
         aria-busy={refreshing}
-        className={cn("flex flex-col gap-5 transition-opacity", refreshing && "opacity-60")}
+        className={cn("flex flex-col gap-5 transition-opacity", stale && "opacity-60")}
       >
         {items.length === 0 ? (
           <EmptyState
@@ -780,7 +820,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
           <Button
             type="button"
             variant="outline"
-            disabled={busy || refreshing}
+            disabled={busy || stale}
             onClick={() => loadMore(next)}
           >
             {busy ? <Spinner /> : null}
