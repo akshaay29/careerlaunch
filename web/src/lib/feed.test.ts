@@ -30,6 +30,7 @@ import {
   feedSearch,
   hasActiveFilters,
   hiddenNotice,
+  isFiltered,
   mergeFeedPages,
   scoreBadge,
   toggleType,
@@ -252,6 +253,20 @@ test("filters: chips, clear and active", () => {
   const busy = { types: on.types, remote: true, location: "Pune", sort: "newest" as const, showBelow: true };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
   assert.equal(LOCATION_DEBOUNCE_MS, 400);
+});
+
+test("only job type, remote and location filter the feed; the sort alone does not", () => {
+  assert.equal(isFiltered(DEFAULT_FEED_CONTROLS), false);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, sort: "newest" }), false);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, showBelow: true }), false);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, types: ["internship"] }), true);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, remote: true }), true);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, location: "Pune" }), true);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, location: "  " }), false);
+  // Sorted by newest with nothing to rank: not "No Listings match these filters".
+  const newest = { ...DEFAULT_FEED_CONTROLS, sort: "newest" as const };
+  assert.equal(hasActiveFilters(newest), true); // Clear filters is still offered
+  assert.equal(feedEmptyMessage("ready", false, isFiltered(newest)), NOTHING_TO_RANK_MESSAGE);
 });
 
 test("an empty filtered feed says so, unless Listings are hidden below the threshold", () => {

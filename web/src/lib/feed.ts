@@ -144,6 +144,12 @@ export function hasActiveFilters(controls: FeedControls): boolean {
   );
 }
 
+/** Whether a filter narrows the feed (job type, remote or location; the sort is no filter):
+ * an empty feed then says the filters match nothing. */
+export function isFiltered(controls: FeedControls): boolean {
+  return controls.types.length > 0 || controls.remote || cleanLocation(controls.location) !== "";
+}
+
 /** "Clear filters": the default filters and sort; the below-threshold toggle stays. */
 export function clearFilters(controls: FeedControls): FeedControls {
   return { ...DEFAULT_FEED_CONTROLS, showBelow: controls.showBelow };
