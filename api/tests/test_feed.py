@@ -774,7 +774,11 @@ async def test_location_filter_agrees_between_ready_and_provisional(
 
 @pytest.mark.usefixtures("drains")
 async def test_remote_matches_location_or_title(
-    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
 ) -> None:
     owner, headers = student
     ids = await _scored_varied(engine, db, owner)
@@ -782,6 +786,33 @@ async def test_remote_matches_location_or_title(
     assert _ids(body) == [str(ids["remote"]), str(ids["wfh"])]
     body = await _feed(client, headers, remote=False)
     assert len(body["items"]) == 4  # remote=false is no filter
+
+    await ingest(
+        engine,
+        [
+            draft(11, location_raw="Pune", title="REMOTE Backend Engineer"),
+            draft(12, location_raw="Work From Home, India"),
+            draft(13, location_raw="Pune", title="Backend Intern (Work-From-Home)"),
+            draft(14, location_raw="WFH / Bengaluru"),
+            draft(15, location_raw="Pune", title="Backend Intern, wfh"),
+            draft(16, location_raw="Pune", title="Backend Intern, on site"),
+        ],
+    )
+    extra = {n: db.id_of(f"job-{n}") for n in range(11, 17)}
+    for listing_id in extra.values():
+        _put_score(db, owner, listing_id, 95)
+    body = await _feed(client, headers, remote=True)
+    assert set(_ids(body)) == {
+        *(str(extra[n]) for n in range(11, 16)),
+        str(ids["remote"]),
+        str(ids["wfh"]),
+    }
+    # The provisional feed's Python twin matches the same Listings.
+    other, other_headers = other_student
+    _setup(db, other, threshold=0)
+    provisional = await _feed(client, other_headers, remote=True, limit=50)
+    assert provisional["state"] == "provisional"
+    assert set(_ids(provisional)) == set(_ids(body))
 
 
 @pytest.mark.usefixtures("drains")
