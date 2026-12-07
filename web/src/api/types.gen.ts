@@ -989,6 +989,68 @@ export type ProviderUsageStatus = {
 };
 
 /**
+ * RefreshStatus
+ *
+ * My latest collection run and whether "Refresh now" may start.
+ *
+ * ``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is
+ * searching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or
+ * ``refused``. ``trigger`` is ``manual`` ("Refresh now") or ``scheduled`` (the daily run).
+ * ``found`` is the number of items Apify returned, ``added`` the Listings stored that I can
+ * see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
+ * ``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,
+ * ``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,
+ * ``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;
+ * ``next_allowed_at`` is when the cooldown ends (null when none is running).
+ */
+export type RefreshStatus = {
+    /**
+     * State
+     */
+    state: 'none' | 'queued' | 'running' | 'ingesting' | 'succeeded' | 'failed' | 'refused';
+    /**
+     * Trigger
+     */
+    trigger: 'manual' | 'scheduled' | null;
+    /**
+     * Run Id
+     */
+    run_id: string | null;
+    /**
+     * Started At
+     */
+    started_at: string | null;
+    /**
+     * Finished At
+     */
+    finished_at: string | null;
+    /**
+     * Found
+     */
+    found: number | null;
+    /**
+     * Added
+     */
+    added: number | null;
+    /**
+     * Reason
+     */
+    reason: string | null;
+    /**
+     * Can Refresh
+     */
+    can_refresh: boolean;
+    /**
+     * Blocking Reason
+     */
+    blocking_reason: string | null;
+    /**
+     * Next Allowed At
+     */
+    next_allowed_at: string | null;
+};
+
+/**
  * ResumeDownload
  *
  * A signed URL that downloads the file as an attachment; it stops working at
@@ -2235,6 +2297,49 @@ export type ListListingsResponses = {
 };
 
 export type ListListingsResponse = ListListingsResponses[keyof ListListingsResponses];
+
+export type GetRefreshStatusData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/listings/refresh';
+};
+
+export type GetRefreshStatusResponses = {
+    /**
+     * Successful Response
+     */
+    200: RefreshStatus;
+};
+
+export type GetRefreshStatusResponse = GetRefreshStatusResponses[keyof GetRefreshStatusResponses];
+
+export type RefreshListingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/listings/refresh';
+};
+
+export type RefreshListingsErrors = {
+    /**
+     * Refused (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`
+     */
+    409: unknown;
+    /**
+     * Within 6 hours of the last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header
+     */
+    429: unknown;
+};
+
+export type RefreshListingsResponses = {
+    /**
+     * Successful Response
+     */
+    202: RefreshStatus;
+};
+
+export type RefreshListingsResponse = RefreshListingsResponses[keyof RefreshListingsResponses];
 
 export type SearchListingsData = {
     body?: never;

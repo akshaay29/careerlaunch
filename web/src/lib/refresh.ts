@@ -1,0 +1,178 @@
+// Rules for the feed's "Refresh now" button (pure, so they can be unit tested with node --test).
+// Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
+import type { RefreshStatus } from "../api/types.gen.ts";
+import { FEED_PATH } from "./auth-paths.ts";
+import { SETTINGS_PREFERENCES_PATH } from "./preferences.ts";
+import { SETTINGS_PROVIDER_KEY_PATH, providerKeyConsentHref } from "./provider-key.ts";
+
+export type RefreshState = RefreshStatus["state"];
+
+/** How often the status is polled while a run is in flight, and the waits after failed polls. */
+export const REFRESH_POLL_MS = 3000;
+export const REFRESH_BACKOFF_MS: readonly number[] = [3000, 6000, 12000, 30000];
+/** How often the cooldown countdown is redrawn. */
+export const COUNTDOWN_TICK_MS = 30_000;
+
+/** The spend caps section of the Apify connection page (`id="spend-caps"`). */
+export const SPEND_CAPS_HREF = `${SETTINGS_PROVIDER_KEY_PATH}#spend-caps`;
+
+export const REFRESH_LABEL = "Refresh now";
+export const REFRESH_START_FAILED_MESSAGE = "Could not start a refresh. Try again.";
+export const REFRESH_SIGNED_OUT_MESSAGE = "Your session has ended. Log in again to refresh.";
+
+/** Whether a run is still going: queued, searching or adding its Listings. */
+export function isInFlight(state: RefreshState): boolean {
+  return state === "queued" || state === "running" || state === "ingesting";
+}
+
+/** The wait before the next status poll after `failures` failed polls in a row. */
+export function nextPollDelay(failures: number): number {
+  if (failures <= 0) return REFRESH_POLL_MS;
+  return REFRESH_BACKOFF_MS[Math.min(failures, REFRESH_BACKOFF_MS.length) - 1];
+}
+
+/** "1 Listing" / "23 Listings". */
+function listings(n: number): string {
+  return `${n} Listing${n === 1 ? "" : "s"}`;
+}
+
+/** The success line (and toast) once a run is done. */
+export function doneMessage(added: number | null | undefined): string {
+  const n = added ?? 0;
+  return n === 0
+    ? "Done — no new Listings this time."
+    : `Done — ${listings(n)} collected.`;
+}
+
+const FAILURES: Record<string, string> = {
+  key_invalid: "Apify rejected your token.",
+  rejected: "Apify refused the run.",
+  unavailable: "Apify could not be reached.",
+  start_unknown: "the start could not be confirmed.",
+  key_unreadable: "your saved token can't be read. Re-enter it.",
+  credentials_unavailable: "tokens are temporarily unavailable.",
+  no_key: "no Apify token is saved.",
+  timeout: "it took longer than 3 hours.",
+  timed_out: "it timed out on Apify.",
+  aborted: "it was aborted on Apify.",
+  failed: "the Apify run failed.",
+  no_dataset: "Apify returned no results.",
+  poll_exhausted: "we stopped checking on the run.",
+  oversized: "Apify returned too much data.",
+  bad_input: "the search could not be built.",
+  start_error: "it could not be started.",
+};
+
+/** The error line (and toast) for a failed run. */
+export function failureMessage(reason: string | null | undefined): string {
+  const why = (reason && FAILURES[reason]) || null;
+  return why ? `Refresh failed: ${why}` : "Refresh failed. Try again later.";
+}
+
+/** The live progress line for a run, or null when there is nothing to say. */
+export function progressLabel(
+  status: Pick<RefreshStatus, "state" | "added" | "reason">,
+): string | null {
+  switch (status.state) {
+    case "queued":
+      return "Starting…";
+    case "running":
+      return "Searching LinkedIn…";
+    case "ingesting":
+      return "Adding Listings…";
+    case "succeeded":
+      return doneMessage(status.added);
+    case "failed":
+      return failureMessage(status.reason);
+    default:
+      return null;
+  }
+}
+
+/** "3 h 12 m", "45 m", or "less than a minute" (minutes rounded up). */
+export function formatCountdown(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 60_000) return "less than a minute";
+  const minutes = Math.ceil(ms / 60_000);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  if (h === 0) return `${m} m`;
+  return m === 0 ? `${h} h` : `${h} h ${m} m`;
+}
+
+/** Milliseconds from `now` until an ISO time (0 when past, unparseable or missing). */
+export function msUntil(iso: string | null | undefined, now: number): number {
+  if (!iso) return 0;
+  const at = Date.parse(iso);
+  return Number.isFinite(at) ? Math.max(0, at - now) : 0;
+}
+
+export type RefreshAction = { label: string; href: string };
+export type RefreshBlock = { message: string; action: RefreshAction | null };
+
+const CONNECT: RefreshAction = { label: "Connect Apify", href: SETTINGS_PROVIDER_KEY_PATH };
+const CAPS: RefreshAction = { label: "Spend caps", href: SPEND_CAPS_HREF };
+
+const BLOCKS: Record<string, RefreshBlock> = {
+  in_progress: { message: "A collection is running.", action: null },
+  no_key: { message: "Connect Apify to collect fresh jobs.", action: CONNECT },
+  no_consent: {
+    message: "Turn on consent for provider runs to collect.",
+    action: { label: "Review consent", href: providerKeyConsentHref(FEED_PATH) },
+  },
+  no_preferences: {
+    message: "Add role titles to your Preferences to collect.",
+    action: { label: "Preferences", href: SETTINGS_PREFERENCES_PATH },
+  },
+  paused: {
+    message: "Collection is paused for your account.",
+    action: { label: "Apify connection", href: SETTINGS_PROVIDER_KEY_PATH },
+  },
+  exhausted: {
+    message: "Your Apify credit is used up for this billing cycle.",
+    action: { label: "Apify connection", href: SETTINGS_PROVIDER_KEY_PATH },
+  },
+  run_cap: { message: "A run's estimate is above your per-run cap.", action: CAPS },
+  monthly_cap: { message: "A run would pass your monthly spend cap.", action: CAPS },
+  platform_cap: { message: "The platform's monthly limit is reached.", action: null },
+  disabled: { message: "Collection is switched off right now.", action: null },
+  source_disabled: { message: "LinkedIn collection is switched off right now.", action: null },
+  no_actor: { message: "Collection is not set up yet.", action: null },
+};
+
+/**
+ * Why the button is disabled, and what to do about it: `cooldown` counts down to
+ * `nextAllowedAt` ("Next refresh in 3 h 12 m"); unknown reasons get a generic line.
+ */
+export function blockInfo(
+  reason: string | null | undefined,
+  nextAllowedAt: string | null | undefined,
+  now: number,
+): RefreshBlock | null {
+  if (!reason) return null;
+  if (reason === "cooldown") {
+    return {
+      message: `Next refresh in ${formatCountdown(msUntil(nextAllowedAt, now))}`,
+      action: null,
+    };
+  }
+  return BLOCKS[reason] ?? { message: "A refresh can't start right now.", action: null };
+}
+
+/** The `reason` of a refused POST's problem body (409 / 429), or null. */
+export function problemReason(body: unknown): string | null {
+  if (body && typeof body === "object" && "reason" in body) {
+    const reason = (body as { reason: unknown }).reason;
+    return typeof reason === "string" ? reason : null;
+  }
+  return null;
+}
+
+/** The toast for a refused POST: the block's message (with the cooldown countdown). */
+export function refusalMessage(body: unknown, now: number): string {
+  const reason = problemReason(body);
+  const next =
+    body && typeof body === "object" && "next_allowed_at" in body
+      ? String((body as { next_allowed_at: unknown }).next_allowed_at ?? "")
+      : null;
+  return blockInfo(reason, next, now)?.message ?? REFRESH_START_FAILED_MESSAGE;
+}

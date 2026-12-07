@@ -158,7 +158,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
   }
 
   return (
-    <Card data-testid="provider-usage">
+    <Card id="spend-caps" className="scroll-mt-20" data-testid="provider-usage">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Gauge className="size-4 text-muted-foreground" aria-hidden="true" />
