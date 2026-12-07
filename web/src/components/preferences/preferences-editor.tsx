@@ -35,8 +35,10 @@ import {
   PREFERENCE_MAX_ITEMS,
   THRESHOLD_MAX,
   THRESHOLD_MIN,
+  THRESHOLD_TYPICAL_HINT,
   WORK_AUTHORISATION_OPTIONS,
   fieldErrorsFromProblem,
+  initialForm,
   supportedTimeZones,
   thresholdHint,
   timeZoneOptions,
@@ -59,7 +61,7 @@ async function fetchAll(): Promise<Loaded> {
     if (prefs.data && degrees.data) {
       return {
         load: { kind: "ok", degrees: degrees.data, storedTimezone: prefs.data.timezone },
-        form: toForm(prefs.data),
+        form: initialForm(prefs.data),
       };
     }
     if (prefs.response?.status === 401 || degrees.response?.status === 401) {
@@ -449,6 +451,9 @@ export function PreferencesEditor({
             disabled={busy}
             onChange={(e) => set("threshold", Number(e.target.value))}
           />
+          <p className="text-xs text-muted-foreground" data-testid="preferences-threshold-typical">
+            {THRESHOLD_TYPICAL_HINT}
+          </p>
           <FieldError id={errorId("threshold")} messages={errors.threshold} />
         </Field>
         <Field label="Alert emails" htmlFor={id("alert_frequency")}>
