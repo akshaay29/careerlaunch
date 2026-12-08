@@ -133,12 +133,17 @@ context:
   - `blocking_reason` uses the same gate read-only. It skips the platform advisory lock, so it can be momentarily optimistic about `platform_cap`; the POST re-checks under the locks.
 - **Faster polling for manual runs:** the first poll is 20 s after the start, then every 20 s × 2ⁿ, capped at 2 min. The daily runs keep 60 s, then up to 10 min. The 3 h timeout and the reaper are unchanged.
 - **Scope:**
-  - Preferences locations that mean remote (`remote`, `worldwide`, `anywhere`, `work from home`, `wfh`; case-insensitive) are dropped, because the remote search covers them. Locations are deduped case-insensitively.
+  - Remote words in a Preferences location (`remote`, `worldwide`, `anywhere`, `work from home` / `work-from-home`, `wfh`; whole words, case-insensitive) are stripped with the punctuation around them (`linkedin_source.clean_location`): "Remote, India", "India (Remote)" and "Remote - India" search "India", "WFH Bangalore" searches "Bangalore". A location left empty ("Remote") is covered by the remote search. Locations and titles are deduped case-insensitively.
   - With nothing left, the location is `India`.
-  - At most `MAX_SEARCHES - 1` locations are kept. Titles are capped at `max(1, MAX_SEARCHES // (locations + 1))`, so `titles × (locations + 1) ≤ 10`.
+  - **Budget** (`plan_searches`), so that every role title is searched at least once in a location within `MAX_SEARCHES` (10):
+    1. Past 10 titles, the rest are dropped.
+    2. If `titles × (locations + 1) > 10`, locations are dropped (the last ones first) down to one.
+    3. If even `titles × 2 > 10`, every title keeps its located search and the remote search goes on as many titles as fit (`10 − titles`), the first titles first. So the remote search exists whenever there are fewer than 10 titles.
+    - Examples: 10 titles with India = 10 located searches, no remote; 9 titles = 9 + 1 remote; 5 titles × 3 locations = 5 × (1 location + remote).
+    - What was left out is in the run's `listings.provider_run_started` ops event counts: `searches`, `titles_dropped`, `locations_dropped`, `remote_dropped` (titles without the remote search). They come from the new `ProviderSource.search_counts`. No UI.
   - **Split:** the per-run item budget is split evenly per search (`ceil(limit / searches)`, Apify's `maxItems` still caps the run). The remote search therefore gets `1 / (locations + 1)`, which is half with the default India-only scope.
   - curious_coder's remote URL: `keywords`, `location=Worldwide`, `geoId=92000000` (LinkedIn's worldwide geo), `f_TPR`, `f_WT=2`, plus `f_JT`.
-  - harvestapi gets `Remote` appended to `locations`. Its `workplaceType` input filters the whole run, so it cannot scope one search.
+  - harvestapi gets `Remote` appended to `locations`. Its `workplaceType` input filters the whole run, so it cannot scope one search. It searches every title in every location (no per-pair searches), so `Remote` is added only when the plan gives every title its remote search; otherwise (6+ titles) the harvestapi run has no remote search (`remote_dropped` = all titles).
 - **Existing cap tests:** `test_spend_caps.py` starts several runs of one Student back to back to exercise the caps. It now uses a `no_run_gate` fixture (cooldown 0, no in-flight lookup); the gate itself is covered in `test_refresh.py`. `test_provider_usage.py`'s exhaustion acceptance test ages its first run by 7 h, since the cycle end is days later in reality.
 - **Errors:** `DomainError` gained optional response `headers` (used for `Retry-After`). `RefreshRefusedError` is 409 `refresh-refused`; `RefreshCooldownError` is 429 `refresh-cooldown`.
 - **Web:**

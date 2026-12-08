@@ -1196,10 +1196,13 @@ async def start_provider_run(
                 return await _fail_run(run_id, owner_id, "credentials_unavailable")
             if token is None:
                 return await _fail_run(run_id, owner_id, "no_key")
+        source = get_provider_source()
         try:
-            run_input = get_provider_source().run_input(actor, _query(scope, limit))
+            run_input = source.run_input(actor, _query(scope, limit))
         except ValueError:
             return await _fail_run(run_id, owner_id, "bad_input")
+        # What the run searches and what the search budget left out (ops counts only).
+        plan_counts = source.search_counts(actor, _query(scope, limit))
         calling = True
         apify_run_id = await get_provider_runner().start_run(
             token, actor, run_input, max_items=limit, max_charge_usd=charge
@@ -1259,6 +1262,7 @@ async def start_provider_run(
                 owner_id=owner_id,
                 entity_type=RUN_ENTITY,
                 entity_id=run_id,
+                counts=plan_counts,
             )
             await session.commit()
     if orphaned:

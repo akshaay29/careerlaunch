@@ -95,7 +95,14 @@ async def test_collect_starts_a_run(
     assert key == f"listings.poll_provider_run:provider_run:{outcome.run_id}"
     assert args == {"provider_run_id": str(outcome.run_id)}
     assert run_at - row["started_at"] >= timedelta(seconds=55)
-    assert runs_db.ops("listings.provider_run_started") == [(owner, outcome.run_id, {})]
+    # What the run searches (and what the budget left out) is in the started event.
+    assert runs_db.ops("listings.provider_run_started") == [
+        (
+            owner,
+            outcome.run_id,
+            {"searches": 2, "titles_dropped": 0, "locations_dropped": 0, "remote_dropped": 0},
+        )
+    ]
 
 
 @pytest.mark.parametrize(
@@ -578,6 +585,9 @@ class _BadInputSource:
 
     def run_input(self, actor: str, query: object) -> dict:
         raise ValueError("cannot drive this actor")
+
+    def search_counts(self, actor: str, query: object) -> dict[str, int]:
+        return {}
 
     def drafts_from_items(self, actor: str, items: list) -> tuple[list, int]:
         return [], 0

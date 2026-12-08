@@ -35,6 +35,7 @@ actor provides today (always None). Expiry is by not-seen counts (Story 2.5).
 import math
 import re
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -68,8 +69,12 @@ WORLDWIDE = "Worldwide"
 WORLDWIDE_GEO_ID = "92000000"
 F_WT_REMOTE = "2"
 HARVEST_REMOTE_LOCATION = "Remote"
-# Preferences locations the remote search already covers (case-insensitive).
-_REMOTE_WORDS = frozenset({"remote", "worldwide", "anywhere", "work from home", "wfh"})
+# Words in a Preferences location that the remote search covers (case-insensitive): they
+# are stripped from the location ("Remote, India" is searched as "India").
+_REMOTE_LOCATION_RE = re.compile(
+    r"\b(?:remote|worldwide|anywhere|work[\s-]+from[\s-]+home|wfh)\b", re.IGNORECASE
+)
+_EDGE_PUNCTUATION = " ,;:/|-\u2013\u2014()[]"
 # LinkedIn's classic job-type filter codes.
 _F_JT: dict[str, str] = {"internship": "I", "full_time": "F"}
 _HARVEST_TYPES: dict[str, str] = {"internship": "internship", "full_time": "full-time"}
@@ -91,37 +96,101 @@ FORBIDDEN_INPUT_WORDS: tuple[str, ...] = (
 # --------------------------------------------------------------------------- input
 
 
+def clean_location(raw: str) -> str | None:
+    """A Preferences location as searched: whitespace collapsed. One that names a remote
+    word (``remote``, ``worldwide``, ``anywhere``, ``work from home``, ``wfh``; e.g.
+    "Remote, India", "India (Remote)", "WFH Bangalore") has the word and the punctuation
+    around it stripped: "India", "Bangalore". None when nothing is left (the remote search
+    covers it) or the location is blank."""
+    place = " ".join(raw.split())
+    if _REMOTE_LOCATION_RE.search(place):
+        place = _REMOTE_LOCATION_RE.sub(" ", place)
+        place = re.sub(r"[(\[]\s*[)\]]", " ", place)  # brackets left empty
+        place = re.sub(r"\s*([,;/|])[\s,;/|]*", r"\1 ", place)  # separators collapsed
+        place = " ".join(place.split()).strip(_EDGE_PUNCTUATION)
+        place = re.sub(r"^(?:in|from)\s+", "", place, flags=re.IGNORECASE)  # "Anywhere in X"
+    return place or None
+
+
 def _locations(query: SourceQuery) -> list[str]:
-    """The located searches' places: the Preferences locations (deduped case-insensitively,
-    remote-like ones dropped since the remote search covers them), else ``India``; at most
-    ``MAX_SEARCHES - 1`` so the remote search always fits."""
+    """The located searches' places: the Preferences locations cleaned
+    (:func:`clean_location`) and deduped case-insensitively, else ``India``."""
     seen: set[str] = set()
     places: list[str] = []
     for raw in query.locations:
-        place = " ".join(raw.split())
-        key = place.casefold()
-        if not place or key in _REMOTE_WORDS or key in seen:
+        place = clean_location(raw)
+        if place is None or place.casefold() in seen:
             continue
-        seen.add(key)
+        seen.add(place.casefold())
         places.append(place)
-    return (places or [DEFAULT_LOCATION])[: MAX_SEARCHES - 1]
+    return places or [DEFAULT_LOCATION]
 
 
-def _search_lists(query: SourceQuery) -> tuple[list[str], list[str]]:
-    """The role titles and locations one run searches. Each title is searched in every
-    location plus once worldwide-remote, with ``len(titles) * (len(locations) + 1) <=
-    MAX_SEARCHES``: the locations first, then as many titles as still fit (at least one)."""
-    locations = _locations(query)
-    per_title = len(locations) + 1
-    titles = list(query.role_titles)[: max(1, MAX_SEARCHES // per_title)]
-    return titles, locations
+@dataclass(frozen=True)
+class SearchPlan:
+    """The searches one run makes: ``(title, location)`` pairs, location None being the
+    worldwide-remote search, and what the :data:`MAX_SEARCHES` budget left out."""
+
+    titles: tuple[str, ...]
+    locations: tuple[str, ...]
+    searches: tuple[tuple[str, str | None], ...]
+    titles_dropped: int = 0
+    locations_dropped: int = 0
+    remote_dropped: int = 0
+
+    @property
+    def remote_titles(self) -> int:
+        return sum(1 for _, place in self.searches if place is None)
+
+    def counts(self) -> dict[str, int]:
+        return {
+            "searches": len(self.searches),
+            "titles_dropped": self.titles_dropped,
+            "locations_dropped": self.locations_dropped,
+            "remote_dropped": self.remote_dropped,
+        }
 
 
-def _searches(query: SourceQuery) -> list[tuple[str, str | None]]:
-    """``(title, location)`` pairs; location None is the worldwide-remote search."""
-    titles, locations = _search_lists(query)
-    places: list[str | None] = [*locations, None]
-    return [(title, place) for title in titles for place in places]
+def plan_searches(query: SourceQuery) -> SearchPlan:
+    """Every role title is searched at least once in a location, within
+    :data:`MAX_SEARCHES`:
+
+    1. Titles are deduped case-insensitively; past ``MAX_SEARCHES`` the rest are dropped.
+    2. Each title gets every location plus the remote search when that fits
+       (``titles x (locations + 1) <= MAX_SEARCHES``). Otherwise locations are dropped
+       (the last ones first) down to one.
+    3. If even one location plus the remote search for every title does not fit, every
+       title keeps its located search and the remote search goes on as many titles as fit,
+       the first ones first.
+    """
+    seen: set[str] = set()
+    every_title: list[str] = []
+    for raw in query.role_titles:
+        title = " ".join(raw.split())
+        if title and title.casefold() not in seen:
+            seen.add(title.casefold())
+            every_title.append(title)
+    titles = every_title[:MAX_SEARCHES]
+    every_location = _locations(query)
+    if not titles:
+        return SearchPlan((), tuple(every_location), ())
+    count = len(titles)
+    kept = max(1, min(len(every_location), MAX_SEARCHES // count - 1))
+    locations = every_location[:kept]
+    remote = min(count, MAX_SEARCHES - count * kept)
+    searches: list[tuple[str, str | None]] = []
+    for index, title in enumerate(titles):
+        searches.extend((title, place) for place in locations)
+        if index < remote:
+            searches.append((title, None))
+    return SearchPlan(
+        titles=tuple(titles),
+        locations=tuple(locations),
+        searches=tuple(searches),
+        titles_dropped=len(every_title) - count,
+        locations_dropped=len(every_location) - kept,
+        remote_dropped=count - remote,
+    )
 
 
 def _per_search(total: int, searches: int) -> int:
@@ -130,7 +199,7 @@ def _per_search(total: int, searches: int) -> int:
 
 
 def _curious_coder_input(query: SourceQuery) -> dict[str, Any]:
-    searches = _searches(query)
+    searches = plan_searches(query).searches
     job_types = ",".join(_F_JT[t] for t in query.job_types if t in _F_JT)
     urls: list[str] = []
     for title, location in searches:
@@ -155,9 +224,17 @@ def _curious_coder_input(query: SourceQuery) -> dict[str, Any]:
     }
 
 
+def _harvest_places(plan: SearchPlan) -> list[str]:
+    """harvestapi searches every title in every location (no per-pair searches), so its
+    remote location is searched only when the plan has the remote search for every title."""
+    remote = plan.titles and plan.remote_titles == len(plan.titles)
+    return [*plan.locations, *([HARVEST_REMOTE_LOCATION] if remote else [])]
+
+
 def _harvestapi_input(query: SourceQuery) -> dict[str, Any]:
-    titles, locations = _search_lists(query)
-    places = [*locations, HARVEST_REMOTE_LOCATION]
+    plan = plan_searches(query)
+    titles = list(plan.titles)
+    places = _harvest_places(plan)
     run_input: dict[str, Any] = {
         "jobTitles": titles,
         "locations": places,
@@ -333,6 +410,21 @@ def run_input(actor: str, query: SourceQuery) -> dict[str, Any]:
     return built
 
 
+def search_counts(actor: str, query: SourceQuery) -> dict[str, int]:
+    """What the run searches and what the ``MAX_SEARCHES`` budget left out (ops counts):
+    ``searches``, ``titles_dropped``, ``locations_dropped``, ``remote_dropped`` (titles
+    without the remote search)."""
+    _mapping(actor)
+    plan = plan_searches(query)
+    counts = plan.counts()
+    if actor == HARVESTAPI:
+        places = _harvest_places(plan)
+        counts["searches"] = len(plan.titles) * len(places)
+        if HARVEST_REMOTE_LOCATION not in places:
+            counts["remote_dropped"] = len(plan.titles)
+    return counts
+
+
 def drafts_from_items(
     actor: str, items: Iterable[Any]
 ) -> tuple[list[ListingDraft], int]:
@@ -358,6 +450,9 @@ class ApifyLinkedInSource:
 
     def run_input(self, actor: str, query: SourceQuery) -> dict[str, Any]:
         return run_input(actor, query)
+
+    def search_counts(self, actor: str, query: SourceQuery) -> dict[str, int]:
+        return search_counts(actor, query)
 
     def drafts_from_items(
         self, actor: str, items: list[dict[str, Any]]
