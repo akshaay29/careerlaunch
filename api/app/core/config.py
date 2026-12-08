@@ -101,10 +101,10 @@ class Settings(BaseSettings):
     )
 
     # Collection (Story 2.3, AD-12). Allowlisted actors, comma-separated, in order of use: the
-    # first one runs; reorder to switch to the fallback. ``owner/name`` each.
-    apify_actor_allowlist: str = (
-        "curious_coder/linkedin-jobs-scraper,harvestapi/linkedin-job-search"
-    )
+    # first one runs. ``owner/name`` each. harvestapi/linkedin-job-search (still mapped) is
+    # NOT allowlisted by default: since 2026-12 it requires "full access" approval on the
+    # Apify account that runs it, which Students should never be asked to grant.
+    apify_actor_allowlist: str = "curious_coder/linkedin-jobs-scraper"
     # Hours between a Student's scheduled collection runs.
     collect_interval_hours: int = Field(default=24, ge=24, le=24 * 7)
     # Scheduled runs happen at this hour in the Student's time zone.
