@@ -1,6 +1,7 @@
 """FR-18, AD-7, AD-5: adding a job from another site as a private manual Listing, saved and
 scored like any other (Story 4.3). One test (or more) per row of the I/O matrix."""
 
+import asyncio
 import logging
 import os
 import socket
@@ -16,7 +17,10 @@ from httpx import AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.errors import NotFoundError
 from app.modules.listings import service as listings_service
+from app.modules.tracker import repo as tracker_repo
+from app.modules.tracker import service as tracker_service
 from app.modules.tracker import router as tracker_router
 from app.ports.source_adapter import ListingDraft
 from tests.maintenance_fixtures import MaintenanceDb, mdb  # noqa: F401 (fixture)
@@ -24,8 +28,10 @@ from tests.match_fixtures import MatchDb, recompute
 from tests.tracker_fixtures import (  # noqa: F401 (fixtures)
     APPLICATIONS,
     PROBLEM,
+    EventLog,
     Student,
     TrackerDb,
+    event_log,
     other_student,
     save,
     student,
@@ -760,6 +766,106 @@ async def test_an_unpinned_manual_listing_with_an_application_is_not_unused(
     resp = await client.delete(f"{LISTINGS}/manual/unused", headers=headers)
     assert resp.json() == {"deleted": 0}
     assert db.exists(uuid.UUID(tracked["listing_id"]))
+
+
+async def _wait_for_a_lock_wait(db: ManualDb) -> None:
+    """Return once some backend of this database waits on a lock (or fail after ~5 s)."""
+    for _ in range(100):
+        waiting = db.execute(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )[0][0]
+        if waiting:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("no session waited on a lock")
+
+
+async def test_a_save_landing_during_the_delete_is_deleted_too(
+    engine: AsyncEngine, student: Student, db: ManualDb
+) -> None:
+    """Tab B saves the untracked Listing (pins it, uncommitted) while tab A deletes it: A's
+    ``DELETE ... pin_count = 0`` waits, then matches nothing, and A deletes B's Application
+    through the Application path. No Application is left without its Listing."""
+    owner, _ = student
+    orphan = _orphan(db, owner, "orphan-race")
+    async with AsyncSession(engine) as tab_b:
+        view, created = await tracker_service.save_listing(tab_b, owner, orphan)
+        assert created
+        application_id = view.application.id
+
+        async def tab_a() -> None:
+            async with AsyncSession(engine) as session:
+                await tracker_service.delete_manual_listing(session, owner, orphan)
+                await session.commit()
+
+        deleting = asyncio.create_task(tab_a())
+        await _wait_for_a_lock_wait(db)
+        assert not deleting.done()
+        await tab_b.commit()
+        await deleting
+    assert not db.exists(orphan)
+    assert db.application(application_id) is None
+    assert db.count_applications(owner) == 0
+
+
+async def test_a_pinned_listing_found_untracked_goes_through_the_application(
+    client: AsyncClient,
+    student: Student,
+    db: ManualDb,
+    drains: list[int],
+    event_log: EventLog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first Application lookup misses (the save had not committed yet), the guarded
+    delete then finds the Listing pinned: the Application is re-read and deleted with it."""
+    owner, headers = student
+    body = (await _add(client, headers, FULL)).json()
+    listing_id = uuid.UUID(body["listing_id"])
+    real = tracker_repo.get_by_listing
+    calls: list[int] = []
+
+    async def first_misses(*args, **kwargs):  # noqa: ANN202
+        calls.append(1)
+        return None if len(calls) == 1 else await real(*args, **kwargs)
+
+    monkeypatch.setattr(tracker_repo, "get_by_listing", first_misses)
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    assert len(calls) == 2
+    assert event_log.kinds() == ["ApplicationClosed"]
+    assert not db.exists(listing_id) and db.application(body["id"]) is None
+
+
+async def test_an_application_deleted_meanwhile_is_a_listing_404(
+    engine: AsyncEngine, student: Student, db: ManualDb, drains: list[int]
+) -> None:
+    """Tab B deletes the Application (and the Listing with it, uncommitted) while tab A
+    deletes the Listing: A waits on the Application, then finds nothing: "No such Listing."."""
+    owner, _ = student
+    async with AsyncSession(engine) as session:
+        view, _ = await tracker_service.save_listing(session, owner, _orphan(db, owner, "o-2"))
+        application_id = view.application.id
+        listing_id = view.application.listing_id
+        await session.commit()
+    assert listing_id is not None
+    async with AsyncSession(engine) as tab_b:
+        await tracker_service.delete_application(tab_b, owner, application_id)
+
+        async def tab_a() -> str:
+            async with AsyncSession(engine) as session:
+                try:
+                    await tracker_service.delete_manual_listing(session, owner, listing_id)
+                except NotFoundError as exc:
+                    return exc.detail
+                return "deleted"
+
+        deleting = asyncio.create_task(tab_a())
+        await _wait_for_a_lock_wait(db)
+        await tab_b.commit()
+        assert await deleting == "No such Listing."
+    assert not db.exists(listing_id) and db.application(application_id) is None
 
 
 async def test_deleting_manual_listings_signed_out_is_401(

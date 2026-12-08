@@ -1119,15 +1119,28 @@ async def delete_manual(
     return result.first() is not None
 
 
-async def is_own_manual(
-    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID, *, lock: bool = False
-) -> bool:
-    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). ``lock``:
-    ``FOR UPDATE`` until the transaction ends (it is about to be deleted)."""
+async def is_own_manual(session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID) -> bool:
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). A plain
+    read: it takes no row lock."""
     stmt = select(Listing.id).where(Listing.id == listing_id, _manual_for(owner_id))
-    if lock:
-        stmt = stmt.with_for_update()
     return (await session.execute(stmt)).first() is not None
+
+
+async def delete_manual_unpinned(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> bool:
+    """Delete the owner's own manual Listing only while nothing pins it (``pin_count`` 0);
+    False when it is pinned, gone, or not theirs. One statement: a concurrent save that pins
+    it first makes this wait and then re-check ``pin_count`` on the committed row, so a
+    Listing an Application holds is never deleted here. Takes no lock when nothing matches."""
+    result = await session.execute(
+        text(
+            "DELETE FROM listings WHERE id = :id AND source = :manual "
+            "AND visibility_owner_id = :owner AND pin_count = 0 RETURNING id"
+        ),
+        {"id": listing_id, "manual": MANUAL_SOURCE, "owner": owner_id},
+    )
+    return result.first() is not None
 
 
 async def unpinned_manual_ids(session: AsyncSession, owner_id: uuid.UUID) -> list[uuid.UUID]:
