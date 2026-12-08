@@ -37,7 +37,7 @@ context:
 - **`GET /api/v1/listings/refresh`** (`getRefreshStatus`). It returns the caller's latest run:
   - `state`: `none` | `queued` | `running` | `ingesting` | `succeeded` | `failed` | `refused`;
   - `trigger` (`manual` | `scheduled`), `run_id`, `started_at`, `finished_at`;
-  - the counts `found` (items Apify returned) and `added` (Listings stored that the Student can see);
+  - the counts `found` (items Apify returned) and `added` (Listings ingested (added or refreshed) visible to the Student);
   - `reason` (the failure or refusal code);
   - `next_allowed_at`, plus `can_refresh` with `blocking_reason`. The blocking reason is `in_progress`, a refusal code, or `cooldown`. It is computed without starting anything, so the button can explain itself without trying.
 - **Daily job:**
