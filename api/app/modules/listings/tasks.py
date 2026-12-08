@@ -1,8 +1,10 @@
 """listings.tasks: job entry points (AD-4). Arguments are ids only.
 
-* ``listings.collect`` (``owner_id``): one collection run for a Student, scoped to their
-  Preferences. Enqueued by the daily ``schedules`` row (``scheduler_tick``) and, on a saved
-  Provider Key, as ``listings.collect:student:<owner>:<local_date>``.
+* ``listings.collect`` (``owner_id``, optional ``day``): one collection run for a Student,
+  scoped to their Preferences. Enqueued by the daily ``schedules`` row (``scheduler_tick``)
+  and, on a saved Provider Key, as ``listings.collect:student:<owner>:<local_date>``. A run
+  refused by the refresh gate (``in_progress`` / ``cooldown``) re-enqueues itself under that
+  same key with ``day``, for when the gate opens.
 * ``listings.poll_provider_run`` (``provider_run_id``): one poll of a running Apify run; it
   re-enqueues itself with backoff until the run ends. A transient Apify error raises, so the
   retry policy backs off; a failed actor run is never re-run. When the last retry fails the
@@ -39,11 +41,15 @@ POLL_RETRY = RetryPolicy(max_attempts=8, exponential_wait=4)
 
 
 @task(COLLECT)
-async def collect(*, owner_id: uuid.UUID) -> None:
+async def collect(*, owner_id: uuid.UUID, day: int | None = None) -> None:
+    """``day`` (a ``date.toordinal()``) is set on a run deferred by the refresh gate, so it
+    still collects for the day it was due."""
     # Imported here: service imports this module for the task names.
+    from datetime import date
+
     from app.modules.listings import service
 
-    await service.collect_for_owner(owner_id)
+    await service.collect_for_owner(owner_id, date.fromordinal(day) if day else None)
 
 
 async def _poll_exhausted(*, provider_run_id: uuid.UUID) -> None:

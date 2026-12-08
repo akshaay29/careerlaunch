@@ -705,11 +705,13 @@ GATE_REFUSALS = (IN_PROGRESS, COOLDOWN)
 
 @dataclass(frozen=True)
 class RunOutcome:
-    """Where a provider run stands after a call: its row id, ``status`` and ``error_kind``."""
+    """Where a provider run stands after a call: its row id, ``status`` and ``error_kind``;
+    for a refused Student run, when the cooldown ends (``next_allowed_at``, if running)."""
 
     run_id: uuid.UUID
     status: str
     error_kind: str | None = None
+    next_allowed_at: datetime | None = None
 
 
 def _outcome(run_id: uuid.UUID, run: ProviderRun | None) -> RunOutcome:
@@ -1139,6 +1141,7 @@ async def start_provider_run(
             refusal = await _refusal(
                 session, None, actor, scope, estimate=estimate, charge=charge_usd, caps=None
             )
+            next_allowed: datetime | None = None
         else:
             # Every start of this owner's runs is serialised here, so two runs can never
             # together pass the monthly cap, and only one is ever in flight.
@@ -1151,6 +1154,7 @@ async def start_provider_run(
             if manual and gate.reason is not None:
                 raise _refresh_error(gate)  # the transaction rolls back: nothing written
             refusal = gate.reason
+            next_allowed = gate.next_allowed_at
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
             "error_kind": refusal,
@@ -1181,7 +1185,7 @@ async def start_provider_run(
             )
         await session.commit()
     if refusal:
-        return RunOutcome(run_id, "refused", refusal)
+        return RunOutcome(run_id, "refused", refusal, next_allowed)
     if actor is None:  # _refusal returns "no_actor" first; kept explicit for type checkers
         raise RuntimeError("no allowlisted actor")
     charge = float(charge_usd)
@@ -1794,13 +1798,22 @@ def collect_key(owner_id: uuid.UUID, day: date) -> str:
     return f"{COLLECT}:student:{owner_id}:{day.isoformat()}"
 
 
-async def collect_for_owner(owner_id: uuid.UUID) -> RunOutcome | None:
+# How long a daily run refused ``in_progress`` waits before it checks again.
+DAILY_IN_PROGRESS_RETRY = timedelta(minutes=30)
+
+
+async def collect_for_owner(owner_id: uuid.UUID, day: date | None = None) -> RunOutcome | None:
     """The ``listings.collect`` job: one run scoped to the owner's Preferences, at most one
     per local day (``run_key`` ``collect:<owner>:<local_date>``, the day in the Student's
-    time zone). Without role titles it records ``listings.collect_skipped``
-    (``no_preferences``) and returns None. While another run is in flight, or within
-    :data:`REFRESH_COOLDOWN` of the last one (e.g. a "Refresh now"), the day's run is
-    ``refused`` (``in_progress`` / ``cooldown``) and not retried that day."""
+    time zone, or ``day`` for a deferred run). Without role titles it records
+    ``listings.collect_skipped`` (``no_preferences``) and returns None.
+
+    While another run is in flight, or within :data:`REFRESH_COOLDOWN` of the last one (e.g.
+    a "Refresh now"), the day's run is ``refused`` (``in_progress`` / ``cooldown``) and the
+    job is deferred, with the same ``day``, to when the gate opens: the cooldown's end, or
+    :data:`DAILY_IN_PROGRESS_RETRY` while a run is in flight. Each check reuses the day's one
+    row (same run key), so a deferral never adds rows; the job key is the day's
+    ``collect_key``, so a duplicate deferral is dropped while one is pending."""
     async with get_sessionmaker()() as session:
         prefs = await profile_service.get_preferences(session, owner_id)
         if prefs is None or not prefs.role_titles:
@@ -1814,10 +1827,28 @@ async def collect_for_owner(owner_id: uuid.UUID) -> RunOutcome | None:
             "locations": list(prefs.locations),
             "job_types": list(prefs.job_types),
         }
-        day = local_day(prefs.timezone)
-    return await start_provider_run(
+        if day is None:
+            day = local_day(prefs.timezone)
+    outcome = await start_provider_run(
         owner_id, PURPOSE_JOBS, params, run_key=f"collect:{owner_id}:{day.isoformat()}"
     )
+    if outcome.status == "refused" and outcome.error_kind in GATE_REFUSALS:
+        now = utcnow()
+        if outcome.error_kind == COOLDOWN and outcome.next_allowed_at is not None:
+            run_at = max(outcome.next_allowed_at, now)
+        else:
+            run_at = now + DAILY_IN_PROGRESS_RETRY
+        async with get_sessionmaker()() as session:
+            await enqueue(
+                session,
+                COLLECT,
+                collect_key(owner_id, day),
+                run_at=run_at,
+                owner_id=owner_id,
+                day=day.toordinal(),
+            )
+            await session.commit()
+    return outcome
 
 
 async def refresh_for_owner(owner_id: uuid.UUID) -> RunOutcome:

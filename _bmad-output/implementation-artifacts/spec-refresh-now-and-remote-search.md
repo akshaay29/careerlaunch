@@ -42,7 +42,7 @@ context:
   - `next_allowed_at`, plus `can_refresh` with `blocking_reason`. The blocking reason is `in_progress`, a refusal code, or `cooldown`. It is computed without starting anything, so the button can explain itself without trying.
 - **Daily job:**
   - Its `listings.collect:student:<owner>:<local_date>` key and the `collect:<owner>:<day>` run key are unchanged.
-  - It goes through the same gate, so it is refused (`in_progress` / `cooldown`) while a run is in flight or one started within 6 hours.
+  - It goes through the same gate, so it is refused (`in_progress` / `cooldown`) while a run is in flight or one started within 6 hours. It is then deferred, not lost: the same day's job runs again when the gate opens (at `next_allowed_at`, or in 30 min while a run is in flight), reusing that day's run key and row.
 - **Scope (B):**
   - Searches are role titles × the Preferences locations (`India` when there are none), plus role titles × one worldwide-remote search.
   - curious_coder: a LinkedIn URL with location `Worldwide` and `f_WT=2`.
@@ -81,7 +81,7 @@ context:
 | Status | no runs | `none`, `can_refresh` true | N/A |
 | Status | a running run whose Apify run succeeded and is being ingested | `ingesting` | N/A |
 | Isolation | B asks for status | B's own state (`none`), nothing of A's | N/A |
-| Daily after manual | manual 3 h ago, daily fires | daily refused `cooldown` | N/A |
+| Daily after manual | manual 3 h ago, daily fires | daily refused `cooldown`, deferred to 6 h after the manual run, then runs that day's collection | N/A |
 | Scope | 1 title, no locations | 2 searches: India, and Worldwide with `f_WT=2` | N/A |
 | Scope | many titles and locations | total searches ≤ 10 | N/A |
 
@@ -123,7 +123,8 @@ context:
   - `unavailable` is kept only for definite refusals: the connection never opened (connect error or timeout, pool timeout, proxy error, unusable URL), or Apify's own 4xx/429 error answer.
 - **Manual vs daily refusals:**
   - A manual refusal writes NOTHING: no refused row and no ops event. Each disabled-button click would otherwise add a row.
-  - A daily refusal keeps the existing behaviour: a `refused` row with `error_kind` `in_progress`/`cooldown`, or a `_refusal` code. The day is not retried; the next day's run collects.
+  - A daily refusal keeps the existing behaviour: a `refused` row with `error_kind` `in_progress`/`cooldown`, or a `_refusal` code.
+  - A daily `in_progress`/`cooldown` refusal is deferred, not lost: `collect_for_owner` enqueues the day's `listings.collect:student:<owner>:<local_date>` job again with `run_at` = `next_allowed_at` (cooldown; `RunOutcome` now carries it) or now + 30 min (`in_progress`), and a `day` argument (`date.toordinal()`) so it still collects for the day it was due (run key `collect:<owner>:<that day>`). Each check reuses that day's one row (the same run key; a refused row is re-checked in place), so a deferral never adds rows; the queueing lock drops a duplicate deferral while one is pending. The enqueue is its own short transaction after the refusal commits. Other refusals (`no_consent`, caps, …) are not deferred: the next day's run collects.
   - The status endpoint ignores `in_progress`/`cooldown` refused rows when picking the latest run, so a skipped daily never hides the manual run it deferred to.
 - **Status mapping:**
   - `starting` is `queued`. A `starting` row older than `STARTING_CRASHED_AFTER` (10 min) crashed mid-start: it shows as `failed` with `reason` `start_unknown` (`service.refresh_state` / `refresh_reason`) until the reaper fails it. It is not in flight, but it still counts toward the cooldown.
@@ -165,6 +166,8 @@ context:
   - The usage page's run outcomes gained `cooldown`/`in_progress` labels.
 
 ## Spec Change Log
+
+- 2026-12-08 (review fixes, requested by the human's review brief): the frozen **Daily job** line and the "Daily after manual" matrix row now say a daily run refused by the gate is deferred to when the gate opens instead of skipped for the day. The `added` definition was amended to "Listings ingested (added or refreshed) visible to the Student". The frozen curious_coder remote-search wording (`f_WT=2`) was NOT changed (not in the brief's list); see the Scope notes: `f_WT=2` is ignored by LinkedIn and is no longer sent.
 
 ## Review Triage Log
 
