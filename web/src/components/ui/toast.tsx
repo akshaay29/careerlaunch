@@ -47,8 +47,8 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
 
   function close(id: number) {
     setItems((prev) => prev.map((t) => (t.id === id ? { ...t, open: false } : t)))
-    // Drop it once the close animation (if any) is over.
-    window.setTimeout(() => setItems((prev) => prev.filter((t) => t.id !== id)), 300)
+    // Drop it once the close animation (300 ms) is over.
+    window.setTimeout(() => setItems((prev) => prev.filter((t) => t.id !== id)), 350)
   }
 
   return (
@@ -68,7 +68,13 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
               data-testid={`toast-${variant}`}
               className={cn(
                 "flex w-full items-start gap-3 rounded-lg border bg-card px-4 py-3 text-sm text-card-foreground shadow-lg",
-                "data-[state=closed]:opacity-0 data-[swipe=move]:translate-x-(--radix-toast-swipe-move-x) data-[swipe=end]:translate-x-full transition-opacity",
+                // Slides in from the right corner, fades out; a swipe right follows the finger,
+                // snaps back when cancelled and slides away when it ends (opacity only under
+                // reduced motion, see globals.css).
+                "duration-(--duration-slow) ease-standard data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:slide-in-from-right-full",
+                "data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:slide-out-to-right-full",
+                "data-[swipe=move]:translate-x-(--radix-toast-swipe-move-x) data-[swipe=move]:transition-none",
+                "data-[swipe=cancel]:translate-x-0 data-[swipe=cancel]:transition-[translate] data-[swipe=end]:translate-x-(--radix-toast-swipe-end-x) data-[swipe=end]:animate-out data-[swipe=end]:fade-out-0",
                 variant === "error" ? "border-destructive/30" : "border-success/30"
               )}
             >
@@ -91,7 +97,7 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
             </ToastPrimitive.Root>
           )
         })}
-        <ToastPrimitive.Viewport className="fixed right-0 bottom-0 z-[100] m-0 flex w-full max-w-sm list-none flex-col gap-2 p-4 outline-none" />
+        <ToastPrimitive.Viewport className="fixed right-0 bottom-0 z-[100] m-0 flex w-full max-w-sm list-none flex-col gap-2 overflow-x-hidden p-4 outline-none" />
       </ToastPrimitive.Provider>
     </ToastContext.Provider>
   )
