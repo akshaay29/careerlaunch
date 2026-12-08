@@ -135,6 +135,24 @@ export function showChecklist(items: readonly ChecklistItem[]): boolean {
   return items.some((i) => !i.optional && i.state !== "done");
 }
 
+/**
+ * How the setup checklist renders: the full card while a required item is known to be to do;
+ * only a small "Couldn't check your setup" line with Try again when every required item left
+ * is one that could not be checked (a set-up Student is not shown a checklist because a read
+ * failed); nothing once every required item is done.
+ */
+export function checklistDisplay(items: readonly ChecklistItem[]): "card" | "retry" | "hidden" {
+  const required = items.filter((i) => !i.optional);
+  if (required.some((i) => i.state === "todo")) return "card";
+  if (required.some((i) => i.state === "unknown")) return "retry";
+  return "hidden";
+}
+
+/** Whether any item (optional ones too) could not be checked: the card offers Try again. */
+export function hasUnknown(items: readonly ChecklistItem[]): boolean {
+  return items.some((i) => i.state === "unknown");
+}
+
 // --------------------------------------------------------------------------- top matches
 
 export const TOP_MATCHES_LIMIT = 5;

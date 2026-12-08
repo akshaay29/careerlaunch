@@ -1,23 +1,27 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowRight, CircleCheck, CircleDashed, CircleHelp, ListChecks } from "lucide-react";
+import { ArrowRight, CircleCheck, CircleDashed, CircleHelp, ListChecks, RefreshCw } from "lucide-react";
 import Link from "next/link";
-import { useCallback } from "react";
+import { useCallback, useRef } from "react";
 
 import {
   type PreferencesOut,
+  getPreferences,
   getProviderKey,
   getSkillProfile,
   listConsents,
 } from "@/api";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { Spinner } from "@/components/ui/spinner";
 import {
   type ChecklistItem,
+  checklistDisplay,
   checklistProgress,
+  hasUnknown,
   setupChecklist,
-  showChecklist,
 } from "@/lib/dashboard";
 
 import { CardSkeleton, DashboardCard, type Load, loadFrom, useCardLoad } from "./dashboard-card";
@@ -28,23 +32,38 @@ function okOrNull<T>(load: Load<T>): T | null {
   return load.kind === "ok" ? load.data : null;
 }
 
-/** The four sources at once; any one failing leaves only its item "Couldn't check". */
-async function fetchSources(preferences: PreferencesOut | null): Promise<Load<Sources>> {
-  const [skills, consents, key] = await Promise.all([
+/** The sources at once; any one failing leaves only its item "Couldn't check". Preferences
+ * are read again only when the dashboard's read of them failed (`known` null). */
+async function fetchSources(known: Pick<PreferencesOut, "saved"> | null): Promise<Load<Sources>> {
+  const [skills, consents, key, prefs] = await Promise.all([
     loadFrom(() => getSkillProfile()),
     loadFrom(() => listConsents()),
     loadFrom(() => getProviderKey()),
+    known !== null
+      ? Promise.resolve<Load<Pick<PreferencesOut, "saved">>>({ kind: "ok", data: known })
+      : loadFrom(() => getPreferences()),
   ]);
-  if ([skills, consents, key].some((l) => l.kind === "signed-out")) return { kind: "signed-out" };
+  if ([skills, consents, key, prefs].some((l) => l.kind === "signed-out")) {
+    return { kind: "signed-out" };
+  }
   return {
     kind: "ok",
     data: {
       skillProfile: okOrNull(skills),
-      preferences,
+      preferences: okOrNull(prefs),
       consents: consents.kind === "ok" ? consents.data.purposes : null,
       providerKey: okOrNull(key),
     },
   };
+}
+
+function TryAgain({ onClick, busy }: { onClick: () => void; busy: boolean }) {
+  return (
+    <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClick}>
+      {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+      {busy ? "Checkingâ€¦" : "Try again"}
+    </Button>
+  );
 }
 
 const ICONS = { done: CircleCheck, todo: CircleDashed, unknown: CircleHelp } as const;
@@ -92,22 +111,42 @@ function Item({ item }: { item: ChecklistItem }) {
 /**
  * "Finish setting up": Skill Profile, Preferences, consent and the optional Apify connection,
  * each linking to its settings page, with a progress bar over the required ones. Rendered only
- * while a required item is not done (nothing at all once set up).
+ * while a required item is known to be to do (nothing at all once set up). When the only
+ * items left are ones that could not be checked, a small line with Try again replaces it. Try
+ * again re-reads every failed source, Preferences included when the dashboard's read failed.
  */
 export function SetupChecklistCard({ preferences }: { preferences: PreferencesOut | null }) {
-  const fetcher = useCallback(() => fetchSources(preferences), [preferences]);
-  const { load } = useCardLoad(fetcher);
+  // The newest Preferences read (the dashboard's, or a successful re-read here).
+  const known = useRef<Pick<PreferencesOut, "saved"> | null>(preferences);
+  const fetcher = useCallback(async () => {
+    const next = await fetchSources(known.current);
+    if (next.kind === "ok" && next.data.preferences) known.current = next.data.preferences;
+    return next;
+  }, []);
+  const { load, reload, reloading } = useCardLoad(fetcher);
 
   if (load.kind === "signed-out" || load.kind === "error") return null; // other cards explain
   if (load.kind === "loading") {
     return (
       <DashboardCard title="Finish setting up" icon={ListChecks} testId="dashboard-setup" className="md:col-span-2">
-        <CardSkeleton label="Checking your setup…" rows={2} />
+        <CardSkeleton label="Checking your setupâ€¦" rows={2} />
       </DashboardCard>
     );
   }
   const items = setupChecklist(load.data);
-  if (!showChecklist(items)) return null;
+  const display = checklistDisplay(items);
+  if (display === "hidden") return null;
+  if (display === "retry") {
+    return (
+      <div
+        className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground md:col-span-2"
+        data-testid="dashboard-setup-retry"
+      >
+        <p role="status">Couldn&apos;t check your setup right now.</p>
+        <TryAgain onClick={reload} busy={reloading} />
+      </div>
+    );
+  }
   const progress = checklistProgress(items);
   return (
     <DashboardCard
@@ -134,6 +173,11 @@ export function SetupChecklistCard({ preferences }: { preferences: PreferencesOu
           <Item key={item.key} item={item} />
         ))}
       </ul>
+      {hasUnknown(items) ? (
+        <div>
+          <TryAgain onClick={reload} busy={reloading} />
+        </div>
+      ) : null}
     </DashboardCard>
   );
 }

@@ -4,8 +4,10 @@ import { test } from "node:test";
 
 import {
   appliedThisWeekText,
+  checklistDisplay,
   checklistProgress,
   greeting,
+  hasUnknown,
   needsOnboarding,
   refreshLines,
   relativeDue,
@@ -106,6 +108,22 @@ test("a source that failed to load is unknown, not done", () => {
   );
   assert.equal(showChecklist(items), true);
   assert.equal(checklistProgress(items).done, 0);
+});
+
+test("the checklist card shows only for a known to-do; unknowns alone get a small retry", () => {
+  const done = { skillProfile: READY, preferences: { saved: true }, consents: GRANTED };
+  assert.equal(checklistDisplay(setupChecklist({ ...done, providerKey: null })), "hidden");
+  // Preferences could not be read, everything else is done: no checklist card.
+  const prefsFailed = setupChecklist({ ...done, preferences: null, providerKey: null });
+  assert.equal(checklistDisplay(prefsFailed), "retry");
+  assert.equal(hasUnknown(prefsFailed), true);
+  // A known to-do next to an unknown: the card (with its unknown item and Try again).
+  const mixed = setupChecklist({ ...done, preferences: null, consents: [] });
+  assert.equal(checklistDisplay(mixed), "card");
+  assert.equal(hasUnknown(mixed), true);
+  const allDone = setupChecklist({ ...done, providerKey: { has_key: true, needs_reentry: false } });
+  assert.equal(hasUnknown(allDone), false);
+  assert.equal(checklistDisplay(setupChecklist({})), "retry");
 });
 
 test("items link to their settings pages", () => {
