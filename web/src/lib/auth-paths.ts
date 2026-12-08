@@ -7,6 +7,10 @@ export const AUTH_ERROR_PATH = "/auth/error";
 export const SETTINGS_PATH = "/settings";
 /** Browse the shared Listing pool (Story 2.1). */
 export const LISTINGS_PATH = "/listings";
+/** The signed-in home: setup, top matches, refresh, Tracker summary, deadlines (Release 3). */
+export const DASHBOARD_PATH = "/dashboard";
+/** Where a signed-in user goes when no safe `?next=` says otherwise. */
+export const HOME_PATH = DASHBOARD_PATH;
 /** My Listings ranked by Match Score (Story 3.3). */
 export const FEED_PATH = "/feed";
 /** One saved Application (Story 4.1). */
@@ -16,6 +20,7 @@ export const ACCOUNT_DELETED_PATH = "/account-deleted";
 
 /** Pages only a signed-in user may see (the proxy redirects others to /login). */
 export const PROTECTED_PREFIXES = [
+  DASHBOARD_PATH,
   ONBOARDING_PATH,
   SETTINGS_PATH,
   LISTINGS_PATH,
@@ -23,7 +28,7 @@ export const PROTECTED_PREFIXES = [
   TRACKER_PATH,
 ];
 
-/** Pages a signed-in user is sent away from (to /onboarding). */
+/** Pages a signed-in user is sent away from (to the dashboard). */
 export const GUEST_ONLY_PATHS = [LOGIN_PATH, SIGNUP_PATH];
 
 export function isProtectedPath(pathname: string): boolean {
@@ -44,16 +49,31 @@ const PROBE_ORIGIN = "http://x";
  */
 export function safeNextPath(next: string | null | undefined): string {
   if (!next || !next.startsWith("/") || next.startsWith("//") || UNSAFE_CHARS.test(next)) {
-    return ONBOARDING_PATH;
+    return HOME_PATH;
   }
   let url: URL;
   try {
     url = new URL(next, PROBE_ORIGIN);
   } catch {
-    return ONBOARDING_PATH;
+    return HOME_PATH;
   }
-  if (url.origin !== PROBE_ORIGIN || url.pathname.startsWith("//")) return ONBOARDING_PATH;
+  if (url.origin !== PROBE_ORIGIN || url.pathname.startsWith("//")) return HOME_PATH;
   return url.pathname + url.search + url.hash;
+}
+
+/**
+ * Where the proxy sends a SIGNED-IN user, or null to let the request through. The landing page
+ * goes home (the dashboard, which itself sends a Student who has not finished onboarding to
+ * /onboarding); /login and /signup go to their safe `?next=` (so an already signed-in user
+ * following a "log in to continue" link still lands where it pointed), else home.
+ */
+export function signedInRedirect(pathname: string, search: string): string | null {
+  if (pathname === "/") return HOME_PATH;
+  if (!GUEST_ONLY_PATHS.includes(pathname)) return null;
+  const next = safeNextPath(new URLSearchParams(search).get("next"));
+  // Never back to a page that would redirect again (`?next=/login` would loop).
+  const nextPath = new URL(next, PROBE_ORIGIN).pathname;
+  return nextPath === "/" || GUEST_ONLY_PATHS.includes(nextPath) ? HOME_PATH : next;
 }
 
 /** The email OTP types `/auth/confirm` accepts: sign-up confirmation only. */

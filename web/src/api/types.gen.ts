@@ -126,6 +126,29 @@ export type ApplicationOut = {
 };
 
 /**
+ * ApplicationSummary
+ *
+ * Your Application counts: ``counts`` has every Status in lifecycle order (Saved,
+ * Applied, Interview, Offer, Rejected, Withdrawn), zeros included. ``applied_last_7_days``
+ * counts Applications whose applied date is today or one of the 6 days before it (your time
+ * zone), whatever their Status now.
+ */
+export type ApplicationSummary = {
+    /**
+     * Counts
+     */
+    counts: Array<StatusCount>;
+    /**
+     * Total
+     */
+    total: number;
+    /**
+     * Applied Last 7 Days
+     */
+    applied_last_7_days: number;
+};
+
+/**
  * ApplicationUpdate
  *
  * A partial update: only the fields sent are changed. ``notes`` is trimmed (empty clears
@@ -1366,6 +1389,20 @@ export type StatusChange = {
      * Changed At
      */
     changed_at: string;
+};
+
+/**
+ * StatusCount
+ */
+export type StatusCount = {
+    /**
+     * Status
+     */
+    status: 'saved' | 'applied' | 'interview' | 'offer' | 'rejected' | 'withdrawn';
+    /**
+     * Count
+     */
+    count: number;
 };
 
 /**
@@ -2746,6 +2783,29 @@ export type ListUpcomingDeadlinesResponses = {
 };
 
 export type ListUpcomingDeadlinesResponse = ListUpcomingDeadlinesResponses[keyof ListUpcomingDeadlinesResponses];
+
+export type GetApplicationSummaryData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/applications/summary';
+};
+
+export type GetApplicationSummaryErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+};
+
+export type GetApplicationSummaryResponses = {
+    /**
+     * Successful Response
+     */
+    200: ApplicationSummary;
+};
+
+export type GetApplicationSummaryResponse = GetApplicationSummaryResponses[keyof GetApplicationSummaryResponses];
 
 export type GetApplicationsForListingsData = {
     body?: never;

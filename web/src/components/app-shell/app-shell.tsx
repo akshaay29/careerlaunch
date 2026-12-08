@@ -4,6 +4,7 @@ import { cn } from "cn";
 import {
   CircleUser,
   KanbanSquare,
+  LayoutDashboard,
   LayoutList,
   LogOut,
   Menu,
@@ -26,10 +27,17 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { FEED_PATH, LISTINGS_PATH, SETTINGS_PATH, TRACKER_PATH } from "@/lib/auth-paths";
+import {
+  DASHBOARD_PATH,
+  FEED_PATH,
+  LISTINGS_PATH,
+  SETTINGS_PATH,
+  TRACKER_PATH,
+} from "@/lib/auth-paths";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
 const NAV: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = [
+  { href: DASHBOARD_PATH, label: "Dashboard", icon: LayoutDashboard },
   { href: FEED_PATH, label: "Feed", icon: Sparkles },
   { href: LISTINGS_PATH, label: "Listings", icon: LayoutList },
   { href: TRACKER_PATH, label: "Tracker", icon: KanbanSquare },
@@ -198,7 +206,7 @@ function ActiveAccountMenus() {
 }
 
 /**
- * The signed-in layout: a sticky top bar (logo, Feed / Listings / Tracker, account menu with
+ * The signed-in layout: a sticky top bar (logo, Dashboard / Feed / Listings / Tracker, account menu with
  * Settings and Log out; a compact menu on mobile) and a max-width content container.
  * `usePathname` is read inside <Suspense> so routes with dynamic params still prerender.
  */
@@ -216,7 +224,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           aria-label="Main"
           className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-4 px-4 sm:gap-6 sm:px-6"
         >
-          <Logo href={FEED_PATH} />
+          <Logo href={DASHBOARD_PATH} />
           <Suspense fallback={<DesktopLinks pathname={null} />}>
             <ActiveDesktopLinks />
           </Suspense>

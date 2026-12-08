@@ -43,8 +43,13 @@ type Stopped = "signed_out" | "check_failed" | null;
  * failures in a row stop it with a Retry button. When the run ends the feed reloads. While it
  * can't refresh, the button is disabled and the reason (with a link, or a live countdown) is
  * shown in the polite status line.
+ *
+ * `onStatus` (the dashboard's Refresh card) receives every status applied here, or null when
+ * automatic reads stopped (signed out, or too many failures).
  */
-export function RefreshButton() {
+export function RefreshButton({
+  onStatus,
+}: { onStatus?: (status: RefreshStatus | null) => void } = {}) {
   const { toast } = useToast();
   const { requestReload } = useFeedRefresh();
   const statusId = useId();
@@ -64,6 +69,10 @@ export function RefreshButton() {
   const startingRef = useRef(false);
   const stoppedRef = useRef<Stopped>(null);
   const clock = useRef<StateClock>(NO_STATE);
+  const onStatusRef = useRef(onStatus);
+  useEffect(() => {
+    onStatusRef.current = onStatus;
+  }, [onStatus]);
   // The run being followed: its end is announced (toast) and reloads the feed.
   const following = useRef<string | null>(null);
 
@@ -97,6 +106,7 @@ export function RefreshButton() {
   const stop = useCallback((why: Stopped) => {
     stoppedRef.current = why;
     setStopped(why);
+    if (why !== null) onStatusRef.current?.(null);
   }, []);
 
   /** Apply a status (from a read or the POST): follow a run in flight, announce its end. */
@@ -105,6 +115,7 @@ export function RefreshButton() {
       failures.current = 0;
       stop(null);
       setStatus(next);
+      onStatusRef.current?.(next);
       clock.current = trackState(clock.current, next, at);
       if (isInFlight(next.state)) {
         following.current = next.run_id;

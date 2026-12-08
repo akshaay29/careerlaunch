@@ -1,0 +1,126 @@
+"use client";
+
+import { ArrowRight, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+
+import { type Feed, getFeed } from "@/api";
+import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
+import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
+import { SaveListingButton } from "@/components/tracker/save-listing-button";
+import { fetchSavedState } from "@/components/tracker/saved-state";
+import { Button } from "@/components/ui/button";
+import {
+  FEED_PATH,
+  TOP_MATCHES_LIMIT,
+  topMatchesEmptyMessage,
+  topMatchesFeedHref,
+  topMatchesNotice,
+} from "@/lib/dashboard";
+import { listingPath } from "@/lib/listings";
+
+import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from "./dashboard-card";
+
+const fetchTop = () =>
+  loadFrom<Feed>(() => getFeed({ query: { limit: TOP_MATCHES_LIMIT } }));
+
+/** Which of the shown Listings are saved (so Save shows "Saved · Open"); `{}` on failure. */
+function useSaved(ids: string[] | null): Record<string, string> | null {
+  const key = ids?.join(",") ?? null;
+  const [saved, setSaved] = useState<{ key: string; byId: Record<string, string> } | null>(null);
+  useEffect(() => {
+    if (key === null) return;
+    let active = true;
+    void fetchSavedState(key ? key.split(",") : []).then((byId) => {
+      if (active) setSaved({ key, byId });
+    });
+    return () => {
+      active = false;
+    };
+  }, [key]);
+  return saved !== null && saved.key === key ? saved.byId : null;
+}
+
+/** The best 5 Listings of the feed (default sort) with score, Save and "Open feed". Reloads
+ * when Refresh now collected new Listings (the dashboard's feed-refresh token). */
+export function TopMatchesCard() {
+  const { token } = useFeedRefresh();
+  const { load, reload, reloading } = useCardLoad(fetchTop, token);
+  const items = load.kind === "ok" ? load.data.items.slice(0, TOP_MATCHES_LIMIT) : null;
+  const saved = useSaved(items ? items.map((i) => i.id) : null);
+
+  const notice = load.kind === "ok" ? topMatchesNotice(load.data) : null;
+
+  let body;
+  if (load.kind === "loading") body = <CardSkeleton label="Loading your top matches…" rows={5} />;
+  else if (load.kind !== "ok") {
+    body = <CardProblem load={load} what="your top matches" onRetry={reload} busy={reloading} />;
+  } else if (items === null || items.length === 0) {
+    body = (
+      <div className="flex flex-col items-start gap-3" data-testid="dashboard-matches-empty">
+        <p className="text-sm text-muted-foreground">{topMatchesEmptyMessage(load.data)}</p>
+        <Button asChild variant="outline" size="sm">
+          <Link href={topMatchesFeedHref(load.data)}>
+            Open feed
+            <ArrowRight aria-hidden="true" />
+          </Link>
+        </Button>
+      </div>
+    );
+  } else {
+    body = (
+      <ul className="-my-1 flex flex-col divide-y">
+        {items.map((item) => (
+          <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+            <div className="flex min-w-0 flex-col gap-1">
+              <Link
+                href={listingPath(item.id)}
+                className="font-medium break-words underline-offset-4 hover:text-primary hover:underline"
+              >
+                {item.title}
+              </Link>
+              <p className="text-sm text-muted-foreground break-words">
+                {[item.company, item.location].filter(Boolean).join(" · ")}
+              </p>
+              <div>
+                {saved === null ? (
+                  <SaveListingButton key="pending" listingId={item.id} />
+                ) : (
+                  <SaveListingButton
+                    key={saved[item.id] ?? "unsaved"}
+                    listingId={item.id}
+                    applicationId={saved[item.id] ?? null}
+                  />
+                )}
+              </div>
+            </div>
+            <MatchScoreBadge listingId={item.id} score={item.score} />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  return (
+    <DashboardCard
+      title="Top matches"
+      icon={Sparkles}
+      testId="dashboard-matches"
+      action={
+        <Button asChild variant="ghost" size="sm">
+          <Link href={FEED_PATH} data-testid="dashboard-open-feed">
+            Open feed
+            <ArrowRight aria-hidden="true" />
+          </Link>
+        </Button>
+      }
+    >
+      {notice ? (
+        <p role="status" className="text-sm text-muted-foreground" data-testid="dashboard-matches-notice">
+          {notice}
+        </p>
+      ) : null}
+      {body}
+    </DashboardCard>
+  );
+}

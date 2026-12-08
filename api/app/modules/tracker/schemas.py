@@ -12,6 +12,7 @@ from app.modules.tracker.service import (
     MAX_NOTES,
     ApplicationView,
     TrackerItem,
+    TrackerSummary,
     UpcomingDeadline,
 )
 from app.ports.source_adapter import (
@@ -195,6 +196,30 @@ class UpcomingDeadlines(BaseModel):
     """Upcoming deadlines, soonest first (then by title), at most 20."""
 
     items: list[UpcomingDeadlineOut]
+
+
+class StatusCount(BaseModel):
+    status: ApplicationStatus
+    count: int
+
+
+class ApplicationSummary(BaseModel):
+    """Your Application counts: ``counts`` has every Status in lifecycle order (Saved,
+    Applied, Interview, Offer, Rejected, Withdrawn), zeros included. ``applied_last_7_days``
+    counts Applications whose applied date is today or one of the 6 days before it (your time
+    zone), whatever their Status now."""
+
+    counts: list[StatusCount]
+    total: int
+    applied_last_7_days: int
+
+    @classmethod
+    def from_summary(cls, s: TrackerSummary) -> Self:
+        return cls(
+            counts=[StatusCount(status=st, count=n) for st, n in s.counts],  # type: ignore[arg-type]
+            total=s.total,
+            applied_last_7_days=s.applied_last_7_days,
+        )
 
 
 class SavedListing(BaseModel):
