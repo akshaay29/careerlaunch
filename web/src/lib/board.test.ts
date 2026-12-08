@@ -28,6 +28,7 @@ import {
   REFRESH_DEBOUNCE_MS,
   applyConflict,
   conflictInfo,
+  shouldSettle,
   moveOutcome,
   refreshDelay,
   withPendingMoves,
@@ -212,4 +213,11 @@ test("the reload waits for the last move, and is immediate after a failure", () 
   assert.equal(refreshDelay(2, true), null);
   assert.equal(refreshDelay(0, false), REFRESH_DEBOUNCE_MS);
   assert.equal(refreshDelay(0, true), 0);
+});
+
+test("shouldSettle: only menu moves, never under reduced motion", () => {
+  assert.equal(shouldSettle("menu", false), true);
+  assert.equal(shouldSettle("drag", false), false);
+  assert.equal(shouldSettle("menu", true), false);
+  assert.equal(shouldSettle("drag", true), false);
 });
