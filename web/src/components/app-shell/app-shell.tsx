@@ -3,6 +3,7 @@
 import { cn } from "cn";
 import {
   CircleUser,
+  Compass,
   KanbanSquare,
   LayoutDashboard,
   LayoutList,
@@ -13,8 +14,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useSignOut } from "@/components/auth/sign-out-button";
 import { Logo } from "@/components/brand/logo";
@@ -35,6 +36,7 @@ import {
   TRACKER_PATH,
 } from "@/lib/auth-paths";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
+import { TOUR_LABEL, TOUR_REPLAY_EVENT, TOUR_REPLAY_HREF } from "@/lib/tour";
 
 const NAV: ReadonlyArray<{ href: string; label: string; icon: LucideIcon }> = [
   { href: DASHBOARD_PATH, label: "Dashboard", icon: LayoutDashboard },
@@ -109,11 +111,14 @@ function MenuItems({
   pathname,
   includeNav,
   signOut,
+  onTour,
 }: {
   email: string | null;
   pathname: string | null;
   includeNav: boolean;
   signOut: ReturnType<typeof useSignOut>;
+  /** "Take the tour" was chosen (it starts once the menu has closed). */
+  onTour: () => void;
 }) {
   return (
     <>
@@ -152,6 +157,10 @@ function MenuItems({
           Settings
         </Link>
       </DropdownMenuItem>
+      <DropdownMenuItem onSelect={onTour} data-testid="take-the-tour">
+        <Compass aria-hidden="true" />
+        {TOUR_LABEL}
+      </DropdownMenuItem>
       <DropdownMenuSeparator />
       <DropdownMenuItem
         disabled={signOut.pending}
@@ -176,30 +185,70 @@ function MenuItems({
 function AccountMenus({ pathname }: { pathname: string | null }) {
   const email = useSessionEmail();
   const signOut = useSignOut();
+  const router = useRouter();
+  // "Take the tour" waits for the menu to close and hand focus back to its trigger, so the
+  // tour opens last (and returns focus there when it ends).
+  const tourRequested = useRef(false);
+  const onTour = () => {
+    tourRequested.current = true;
+  };
+  const onCloseAutoFocus = () => {
+    if (!tourRequested.current) return;
+    tourRequested.current = false;
+    window.setTimeout(() => {
+      if (window.location.pathname === DASHBOARD_PATH) {
+        window.dispatchEvent(new Event(TOUR_REPLAY_EVENT));
+      } else {
+        router.push(TOUR_REPLAY_HREF);
+      }
+    }, 0);
+  };
   return (
     <div className="ml-auto flex items-center gap-2">
       <div className="hidden md:block">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="ghost" size="sm" className="max-w-56" aria-label={email ? `Account menu, ${email}` : "Account menu"}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-w-56"
+              aria-label={email ? `Account menu, ${email}` : "Account menu"}
+              data-tour="account-menu"
+            >
               <CircleUser aria-hidden="true" />
               <span className="truncate">{email ?? "Account"}</span>
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <MenuItems email={email} pathname={pathname} includeNav={false} signOut={signOut} />
+          <DropdownMenuContent align="end" onCloseAutoFocus={onCloseAutoFocus}>
+            <MenuItems
+              email={email}
+              pathname={pathname}
+              includeNav={false}
+              signOut={signOut}
+              onTour={onTour}
+            />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>
       <div className="md:hidden">
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button variant="outline" size="icon-sm" aria-label="Open menu">
+            <Button variant="outline" size="icon-sm" aria-label="Open menu" data-tour="nav-menu">
               <Menu aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-[min(18rem,calc(100vw-2rem))]">
-            <MenuItems email={email} pathname={pathname} includeNav signOut={signOut} />
+          <DropdownMenuContent
+            align="end"
+            className="w-[min(18rem,calc(100vw-2rem))]"
+            onCloseAutoFocus={onCloseAutoFocus}
+          >
+            <MenuItems
+              email={email}
+              pathname={pathname}
+              includeNav
+              signOut={signOut}
+              onTour={onTour}
+            />
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

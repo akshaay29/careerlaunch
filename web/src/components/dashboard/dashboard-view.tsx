@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { type PreferencesOut, getPreferences } from "@/api";
 import { FeedRefreshProvider } from "@/components/feed/feed-refresh-context";
+import { DashboardTour } from "@/components/tour/dashboard-tour";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ONBOARDING_PATH } from "@/lib/auth-paths";
@@ -107,6 +108,7 @@ export function DashboardView() {
           </CardErrorBoundary>
         </div>
       )}
+      <DashboardTour ready={gate.kind === "ready"} />
     </FeedRefreshProvider>
   );
 }
