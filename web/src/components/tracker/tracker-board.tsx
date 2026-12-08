@@ -27,6 +27,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -175,6 +176,7 @@ const collisionDetection: CollisionDetection = (args) =>
   args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
 
 const HANDLE_ATTR = "data-board-handle";
+const LINK_ATTR = "data-board-link";
 
 const OPEN_OVERLAY = '[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 
@@ -185,9 +187,17 @@ function releasePointerLock() {
   if (document.body.style.pointerEvents === "none") document.body.style.pointerEvents = "";
 }
 
+/** The card's grip, or its title link when it cannot move (a final card has no grip). */
+function cardFocusTarget(id: string): HTMLElement | null {
+  const key = CSS.escape(id);
+  return (
+    document.querySelector<HTMLElement>(`[${HANDLE_ATTR}="${key}"]`) ??
+    document.querySelector<HTMLElement>(`[${LINK_ATTR}="${key}"]`)
+  );
+}
+
 function focusHandle(id: string) {
-  const handle = document.querySelector<HTMLElement>(`[${HANDLE_ATTR}="${CSS.escape(id)}"]`);
-  handle?.focus();
+  cardFocusTarget(id)?.focus();
 }
 
 // --------------------------------------------------------------------------- a card
@@ -292,6 +302,9 @@ function BoardCard({
   wasDragged: () => boolean;
 }) {
   const router = useRouter();
+  const finalId = useId();
+  // No move offered and none in flight: its Status cannot change (Offer, Rejected, …).
+  const final = item.allowed_next.length === 0 && busy === undefined;
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, isDragging } = useDraggable({
     id: item.id,
     disabled: item.allowed_next.length === 0,
@@ -329,23 +342,35 @@ function BoardCard({
       data-testid={`board-card-${item.id}`}
     >
       <div className="flex items-start gap-1.5">
-        <button
-          type="button"
-          ref={setActivatorNodeRef}
-          {...attributes}
-          aria-label={`Move ${item.title}, in ${statusLabel(item.status)}`}
-          {...{ [HANDLE_ATTR]: item.id }}
-          className={cn(
-            "-ml-1 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
-            item.allowed_next.length === 0 ? "cursor-default opacity-40" : "cursor-grab active:cursor-grabbing",
-          )}
-        >
-          <GripVertical className="size-4" aria-hidden="true" />
-        </button>
+        {final ? (
+          // Nothing to drag: a plain grip, hidden from assistive tech, keeps the cards aligned.
+          <span
+            className="-ml-1 flex size-6 shrink-0 items-center justify-center text-muted-foreground opacity-40"
+            aria-hidden="true"
+          >
+            <GripVertical className="size-4" />
+          </span>
+        ) : (
+          <button
+            type="button"
+            ref={setActivatorNodeRef}
+            {...attributes}
+            aria-label={`Move ${item.title}, in ${statusLabel(item.status)}`}
+            {...{ [HANDLE_ATTR]: item.id }}
+            className={cn(
+              "-ml-1 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
+              item.allowed_next.length === 0 ? "cursor-default opacity-40" : "cursor-grab active:cursor-grabbing",
+            )}
+          >
+            <GripVertical className="size-4" aria-hidden="true" />
+          </button>
+        )}
         <h3 className="min-w-0 flex-1 text-sm font-semibold tracking-tight break-words">
           <Link
             href={trackerPath(item.id)}
             className="underline-offset-4 hover:text-primary hover:underline"
+            aria-describedby={final ? finalId : undefined}
+            {...{ [LINK_ATTR]: item.id }}
           >
             {item.title}
           </Link>
@@ -357,6 +382,16 @@ function BoardCard({
           <span className="inline-flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground">
             <Spinner className="size-3.5" />
             {busy === "moving" ? "Moving…" : "Checking…"}
+          </span>
+        ) : final ? (
+          <span
+            className="inline-flex h-7 items-center px-2 text-xs font-medium text-muted-foreground"
+            data-testid={`board-final-${item.id}`}
+          >
+            Final
+            <span id={finalId} className="sr-only">
+              : {statusLabel(item.status)} is final, this Application&apos;s Status can&apos;t change any more.
+            </span>
           </span>
         ) : (
           <MoveMenu item={item} onMove={onMove} />
