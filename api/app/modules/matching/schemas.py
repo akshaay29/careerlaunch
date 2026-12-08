@@ -94,8 +94,10 @@ class Feed(BaseModel):
     unless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,
     how many Listings I could see here (matching the filters) score below the threshold; 0
     with the toggle on. It is counted on the first page only: a page fetched with a
-    ``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that
-    count is above 0.
+    ``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.
+    ``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:
+    the count is a lower bound ("at least"): a ``provisional`` feed scores only my newest
+    candidates on request and there were more; always false for ``ready``.
 
     With ``sort=newest`` the items are newest first instead (``posted_at``, then
     ``first_seen_at``)."""
@@ -104,5 +106,6 @@ class Feed(BaseModel):
     threshold: int = Field(ge=0, le=100)
     hidden_below_threshold: bool
     hidden_below_threshold_count: int = Field(ge=0)
+    hidden_below_threshold_capped: bool
     items: list[FeedItem]
     next_cursor: str | None

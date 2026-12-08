@@ -16,6 +16,7 @@ import { SETTINGS_CONSENT_PATH } from "./consent.ts";
 import {
   NOTHING_TO_RANK_MESSAGE,
   SETUP_NEEDED_MESSAGE,
+  belowThresholdCount,
   feedHref,
   feedNotice,
 } from "./feed.ts";
@@ -161,12 +162,20 @@ export const TOP_MATCHES_LIMIT = 5;
 
 /** What an empty Top matches card says, by the feed's state. */
 export function topMatchesEmptyMessage(
-  feed: Pick<Feed, "state" | "threshold" | "hidden_below_threshold" | "hidden_below_threshold_count">,
+  feed: Pick<
+    Feed,
+    | "state"
+    | "threshold"
+    | "hidden_below_threshold"
+    | "hidden_below_threshold_count"
+    | "hidden_below_threshold_capped"
+  >,
 ): string {
   if (feed.state === "setup_needed") return SETUP_NEEDED_MESSAGE;
   if (feed.hidden_below_threshold) {
     const n = feed.hidden_below_threshold_count;
-    const count = n > 0 ? ` ${n === 1 ? "1 Listing is" : `${n} Listings are`} below it.` : "";
+    const count =
+      n > 0 ? ` ${belowThresholdCount(n, feed.hidden_below_threshold_capped)} below it.` : "";
     return (
       `No Listing reaches your Match Score threshold of ${feed.threshold} yet.${count} ` +
       "Open your feed to show them or to lower the threshold."

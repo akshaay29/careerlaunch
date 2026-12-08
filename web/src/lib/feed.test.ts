@@ -16,6 +16,7 @@ import {
   SETUP_NEEDED_MESSAGE,
   SHOW_BELOW_LABEL,
   appendFeedPage,
+  belowThresholdCount,
   belowFromParam,
   clampThreshold,
   cleanLocation,
@@ -111,14 +112,27 @@ test("score badge", () => {
 });
 
 test("appendFeedPage appends items and keeps the first page's hidden count", () => {
-  const first = { items: [item("a", 90)], hiddenBelow: true, hiddenCount: 7, next: "c1" as string | null };
-  const page = { items: [item("a", 90), item("b", 80)], hiddenBelow: false, hiddenCount: 0, next: null };
+  const first = {
+    items: [item("a", 90)],
+    hiddenBelow: true,
+    hiddenCount: 7,
+    hiddenCapped: true,
+    next: "c1" as string | null,
+  };
+  const page = {
+    items: [item("a", 90), item("b", 80)],
+    hiddenBelow: false,
+    hiddenCount: 0,
+    hiddenCapped: false,
+    next: null,
+  };
   const merged = appendFeedPage(first, page);
   assert.deepEqual(
     merged.items.map((i) => i.id),
     ["a", "b"],
   );
   assert.equal(merged.hiddenCount, 7);
+  assert.equal(merged.hiddenCapped, true);
   assert.equal(merged.hiddenBelow, true);
   assert.equal(merged.next, null);
 });
@@ -155,6 +169,23 @@ test("the hidden notice names the count and the threshold", () => {
   assert.equal(hiddenNotice(200, 81), "200 Listings are below your threshold of 81.");
   assert.equal(hiddenNotice(2, 60), "2 Listings are below your threshold of 60.");
   assert.equal(hiddenNotice(1, 60), "1 Listing is below your threshold of 60.");
+  // A provisional count that is only a lower bound, and a count for the filters set.
+  assert.equal(hiddenNotice(60, 81, { capped: true }), "60+ Listings are below your threshold of 81.");
+  assert.equal(
+    hiddenNotice(1, 70, { filtered: true }),
+    "1 Listing matching your filters is below your threshold of 70.",
+  );
+  assert.equal(
+    hiddenNotice(60, 70, { capped: true, filtered: true }),
+    "60+ Listings matching your filters are below your threshold of 70.",
+  );
+});
+
+test("the below-threshold count reads the same on the feed and the dashboard", () => {
+  assert.equal(belowThresholdCount(500), "500 Listings are");
+  assert.equal(belowThresholdCount(1), "1 Listing is");
+  assert.equal(belowThresholdCount(1, true), "1+ Listings are");
+  assert.equal(belowThresholdCount(200, true), "200+ Listings are");
 });
 
 test("controls are read from the URL, ignoring unknown values", () => {

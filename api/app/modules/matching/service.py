@@ -495,6 +495,10 @@ class FeedPage:
     # With the toggle off: how many Listings the feed could show (matching the filters) score
     # below the threshold (0 with the toggle on, and on a cursor page: first page only).
     hidden_below_threshold_count: int = 0
+    # The count is a lower bound: the provisional feed scored only its first
+    # ``FEED_ON_REQUEST_CAP`` candidates and the candidate set reached that cap, so more
+    # Listings may be below the threshold. Always False for ``ready`` (an exact count).
+    hidden_below_threshold_capped: bool = False
     # A priority recompute was queued on the caller's session: the router commits it and
     # starts the after-response priority drain.
     queued: bool = False
@@ -651,9 +655,11 @@ async def feed(
       :func:`_needs_priority_mark`, it marks the Student stale on the ``priority`` queue
       (``feed_first_open``) and sets ``queued``.
     * ``hidden_below_threshold_count``: with the toggle off, how many visible, unexpired
-      Listings matching ``filters`` score below the threshold (stored: one count query;
-      provisional: from the scored set); 0 with the toggle on. Counted on the first page
-      only: a cursor page returns 0 (the client keeps the first page's count).
+      Listings matching ``filters`` score below the threshold (stored: one count query over
+      every stored score, never bounded by ``limit``; provisional: from the scored set); 0
+      with the toggle on. Counted on the first page only: a cursor page returns 0 (the client
+      keeps the first page's count). ``hidden_below_threshold_capped``: the provisional
+      count is a lower bound because the candidate set reached ``FEED_ON_REQUEST_CAP``.
     """
     after = decode_feed_cursor(cursor, sort) if cursor else None
     skill_profile = await profile_service.get_skill_profile(session, owner_id)
@@ -704,13 +710,14 @@ async def feed(
 
     # Provisional: no stored score yet. Score the newest candidates now; store nothing.
     profile = build_profile(skill_profile, preferences)
+    on_request_cap = get_settings().feed_on_request_cap
     candidates = await listings_service.candidate_set(
         session,
         owner_id,
         role_titles=list(preferences.role_titles) if preferences else [],
         locations=list(preferences.locations) if preferences else [],
         job_types=list(preferences.job_types) if preferences else [],
-        cap=get_settings().feed_on_request_cap,
+        cap=on_request_cap,
     )
     weights = current_weights()
     scored = {
@@ -746,5 +753,10 @@ async def feed(
         entries,
         None,
         hidden_below_threshold_count=hidden,
+        # More candidates than were scored may exist (manual Listings come on top of the cap,
+        # so reaching it can only over-report "maybe more", never under-report).
+        hidden_below_threshold_capped=(
+            not show_below_threshold and len(candidates) >= on_request_cap
+        ),
         queued=queued,
     )
