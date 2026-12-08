@@ -16,6 +16,8 @@ import { SETTINGS_CONSENT_PATH } from "./consent.ts";
 import {
   NOTHING_TO_RANK_MESSAGE,
   SETUP_NEEDED_MESSAGE,
+  feedHref,
+  feedNotice,
 } from "./feed.ts";
 import { SETTINGS_PREFERENCES_PATH } from "./preferences.ts";
 import { PROVIDER_RUNS_PURPOSE, SETTINGS_PROVIDER_KEY_PATH } from "./provider-key.ts";
@@ -171,6 +173,17 @@ export function topMatchesEmptyMessage(
     );
   }
   return NOTHING_TO_RANK_MESSAGE;
+}
+
+/** Where an empty Top matches card's "Open feed" goes: with the below-threshold toggle on
+ * when Listings are hidden below the threshold (so they show at once), else the feed. */
+export function topMatchesFeedHref(feed: Pick<Feed, "hidden_below_threshold">): string {
+  return feed.hidden_below_threshold ? feedHref(true) : FEED_PATH;
+}
+
+/** The provisional notice above Top matches (scores still being prepared), or null. */
+export function topMatchesNotice(feed: Pick<Feed, "state">): string | null {
+  return feedNotice(feed.state);
 }
 
 // --------------------------------------------------------------------------- Tracker summary
