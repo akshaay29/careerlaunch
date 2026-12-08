@@ -414,6 +414,45 @@ async def test_a_failed_start_unknown_without_an_apify_id_counts(
     assert res.status_code == 429 and runner.started == []
 
 
+async def test_the_request_session_is_released_before_the_start(
+    app,  # noqa: ANN001
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No request transaction (and so no pooled connection) is held while the service
+    talks to Apify."""
+    from app.core.db import get_session
+
+    sessions = []
+
+    async def tracked():  # noqa: ANN202
+        async with get_sessionmaker()() as session:
+            sessions.append(session)
+            yield session
+
+    seen: list[bool] = []
+    real = service.refresh_for_owner
+
+    async def spy(owner_id: uuid.UUID) -> service.RunOutcome:
+        seen.append(sessions[0].in_transaction())
+        return await real(owner_id)
+
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+    app.dependency_overrides[get_session] = tracked
+    monkeypatch.setattr(service, "refresh_for_owner", spy)
+    try:
+        res = await client.post(URL, headers=headers)
+    finally:
+        app.dependency_overrides.pop(get_session, None)
+    assert res.status_code == 202, res.text
+    assert seen == [False]
+
+
 async def test_refresh_needs_a_token(client: AsyncClient) -> None:
     assert (await client.post(URL)).status_code == 401
     assert (await client.get(URL)).status_code == 401
