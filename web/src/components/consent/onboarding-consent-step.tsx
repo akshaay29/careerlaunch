@@ -1,8 +1,9 @@
 "use client";
 
 import { cn } from "cn";
-import { ArrowLeft, ArrowRight, Check, LayoutList, PartyPopper, Sparkles } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 
 import { PreferencesEditor } from "@/components/preferences/preferences-editor";
@@ -11,8 +12,9 @@ import { ProviderKeySteps } from "@/components/provider-key/provider-key-steps";
 import { ResumeManager } from "@/components/resumes/resume-manager";
 import { SkillProfileEditor } from "@/components/skills/skill-profile-editor";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { FEED_PATH, LISTINGS_PATH, SETTINGS_PATH } from "@/lib/auth-paths";
+import { useToast } from "@/components/ui/toast";
+import { DASHBOARD_PATH } from "@/lib/auth-paths";
+import { ONBOARDING_DONE_TOAST } from "@/lib/dashboard";
 import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
 import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
 import {
@@ -26,7 +28,7 @@ import { SETTINGS_SKILLS_PATH } from "@/lib/skill-profile";
 
 import { ConsentPanel } from "./consent-panel";
 
-type Step = "consent" | "resume" | "skills" | "preferences" | "apify" | "done";
+type Step = "consent" | "resume" | "skills" | "preferences" | "apify";
 
 const STEPS: ReadonlyArray<{ step: Step; label: string }> = [
   { step: "consent", label: "Consent" },
@@ -34,13 +36,11 @@ const STEPS: ReadonlyArray<{ step: Step; label: string }> = [
   { step: "skills", label: "Skills" },
   { step: "preferences", label: "Preferences" },
   { step: "apify", label: "Apify (optional)" },
-  { step: "done", label: "Done" },
 ];
 
 const linkClass = "font-medium text-primary underline-offset-4 hover:underline";
 
-/** Consent → Resume → Skills → Preferences → Apify (optional) → Done, with the current step
- * marked. */
+/** Consent → Resume → Skills → Preferences → Apify (optional), with the current step marked. */
 function StepIndicator({ current }: { current: Step }) {
   const currentIndex = STEPS.findIndex((s) => s.step === current);
   return (
@@ -118,7 +118,8 @@ function StepHeading({
 
 /**
  * Onboarding: step 1 consent, step 2 Resume, step 3 Skill Profile, step 4 Preferences, step 5
- * the optional Apify connection ("Skip for now"), then the "You're set up" screen. Consent is
+ * the optional Apify connection ("Skip for now"); finishing it goes to the dashboard with a
+ * "You're set up" toast. Consent is
  * optional here (the gate blocks the work itself, not the UI), so "Continue" always proceeds; Preferences start pre-filled with the defaults, so
  * "Save and continue" needs no input. The step state lives here; `startAtApify` (from
  * `?step=apify`, e.g. back from the consent page) opens the Apify step.
@@ -134,59 +135,6 @@ export function OnboardingConsentStep({ startAtApify = false }: { startAtApify?:
 }
 
 function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void }) {
-
-  if (step === "done") {
-    return (
-      <div className="flex flex-col gap-6" data-testid="onboarding-done">
-        <div className="flex items-start gap-4">
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-success/15 text-success">
-            <PartyPopper className="size-5" aria-hidden="true" />
-          </span>
-          <StepHeading title={"You're set up"}>
-            Your Resume, skills and Preferences are saved.
-          </StepHeading>
-        </div>
-        <Card>
-          <CardHeader>
-            <CardTitle as="h3">Your ranked feed is ready</CardTitle>
-            <CardDescription>
-              See Listings ranked by how well they match your skills and Preferences.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            <Button asChild>
-              <Link href={FEED_PATH} data-testid="onboarding-open-feed">
-                <Sparkles aria-hidden="true" />
-                Open my feed
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <Link href={LISTINGS_PATH} data-testid="onboarding-browse-listings">
-                <LayoutList aria-hidden="true" />
-                Browse Listings
-              </Link>
-            </Button>
-          </CardContent>
-        </Card>
-        <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-          <p>
-            You can connect Apify any time in{" "}
-            <Link className={linkClass} href={SETTINGS_PROVIDER_KEY_PATH}>
-              Settings › {APIFY_CONNECTION_TITLE}
-            </Link>
-            .
-          </p>
-          <p>
-            You can change anything in{" "}
-            <Link className={linkClass} href={SETTINGS_PATH}>
-              Settings
-            </Link>
-            .
-          </p>
-        </div>
-      </div>
-    );
-  }
 
   if (step === "apify") {
     return <ApifyStep setStep={setStep} />;
@@ -296,9 +244,15 @@ function StepBody({ step, setStep }: { step: Step; setStep: (step: Step) => void
 }
 
 /** Step 5: the optional Apify connection. "Skip for now" (or "Continue" once a key is saved)
- * goes to the done screen. */
+ * finishes onboarding: the dashboard, with a toast. */
 function ApifyStep({ setStep }: { setStep: (step: Step) => void }) {
   const [hasKey, setHasKey] = useState(false);
+  const router = useRouter();
+  const { toast } = useToast();
+  function finish() {
+    toast(ONBOARDING_DONE_TOAST);
+    router.push(DASHBOARD_PATH);
+  }
   return (
     <div className="flex flex-col gap-6" data-testid="onboarding-apify">
       <StepHeading eyebrow="Step 5 · Optional" title={CONNECT_APIFY_OPTIONAL_TITLE}>
@@ -321,7 +275,7 @@ function ApifyStep({ setStep }: { setStep: (step: Step) => void }) {
           Back to Preferences
         </Button>
         {hasKey ? (
-          <Button type="button" onClick={() => setStep("done")} data-testid="onboarding-finish">
+          <Button type="button" onClick={finish} data-testid="onboarding-finish">
             Continue
             <ArrowRight aria-hidden="true" />
           </Button>
@@ -329,7 +283,7 @@ function ApifyStep({ setStep }: { setStep: (step: Step) => void }) {
           <Button
             type="button"
             variant="outline"
-            onClick={() => setStep("done")}
+            onClick={finish}
             data-testid="onboarding-skip-apify"
           >
             Skip for now

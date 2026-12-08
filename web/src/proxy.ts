@@ -3,12 +3,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
-import {
-  GUEST_ONLY_PATHS,
-  isProtectedPath,
-  LOGIN_PATH,
-  ONBOARDING_PATH,
-} from "@/lib/auth-paths";
+import { isProtectedPath, LOGIN_PATH, signedInRedirect } from "@/lib/auth-paths";
 import { hasSupabaseEnv, supabaseEnv } from "@/lib/supabase/env";
 
 export async function proxy(request: NextRequest) {
@@ -51,11 +46,12 @@ export async function proxy(request: NextRequest) {
     target.search = `?next=${encodeURIComponent(pathname + search)}`;
     return redirectTo(target);
   }
-  if (signedIn && GUEST_ONLY_PATHS.includes(pathname)) {
-    const target = request.nextUrl.clone();
-    target.pathname = ONBOARDING_PATH;
-    target.search = "";
-    return redirectTo(target);
+  // The landing page and the guest-only pages send a signed-in user on (home, or a safe
+  // `?next=` from /login and /signup).
+  const destination = signedIn ? signedInRedirect(pathname, search) : null;
+  if (destination !== null) {
+    // `destination` is a same-origin path (safeNextPath), resolved against this request.
+    return redirectTo(new URL(destination, request.nextUrl.origin));
   }
   return response;
 }

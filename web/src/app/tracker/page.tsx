@@ -8,19 +8,28 @@ import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
 import { SkeletonList } from "@/components/ui/skeleton";
 import { FEED_PATH, LISTINGS_PATH } from "@/lib/auth-paths";
+import { COLUMN_PARAM, VIEW_PARAM, parseColumn, parseView } from "@/lib/board";
 import { ADD_EXTERNAL_JOB_PATH } from "@/lib/manual-listing";
 import { parseTrackerFilters } from "@/lib/tracker";
 
 export const metadata: Metadata = { title: "My Tracker · CareerLaunch" };
 
-// The filters (search params) are read inside <Suspense> so the page shell can still be
-// prerendered. Applications are fetched in the browser with the Student's token.
+// The filters, the view (`?view=list|board`) and the board column to scroll to (`?column=`)
+// are read inside <Suspense> so the page shell can still be prerendered. Applications are
+// fetched in the browser with the Student's token.
 async function TrackerFromSearchParams({
   searchParams,
 }: {
   searchParams: PageProps<"/tracker">["searchParams"];
 }) {
-  return <TrackerView filters={parseTrackerFilters(await searchParams)} />;
+  const params = await searchParams;
+  return (
+    <TrackerView
+      filters={parseTrackerFilters(params)}
+      view={parseView(params[VIEW_PARAM])}
+      column={parseColumn(params[COLUMN_PARAM])}
+    />
+  );
 }
 
 // Protected by the proxy (signed-out visitors go to /login).

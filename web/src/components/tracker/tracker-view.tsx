@@ -1,9 +1,9 @@
 "use client";
 
-import { CalendarClock, Inbox, Search, X } from "lucide-react";
+import { CalendarClock, Columns3, Inbox, List, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   type TrackerItemOut,
@@ -23,8 +23,17 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Skeleton, SkeletonList } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import {
+  BOARD_STATUS_FILTER_NOTE,
+  type TrackerViewMode,
+  VIEW_STORAGE_KEY,
+  filtersForView,
+  resolveView,
+  trackerViewHref,
+} from "@/lib/board";
 import { ADDED_BY_YOU, formatDate } from "@/lib/listings";
 import {
+  type ApplicationStatus,
   type DateBy,
   type TrackerFilters,
   DEADLINE_DAYS,
@@ -41,12 +50,12 @@ import {
   serializeTrackerFilters,
   statusLabel,
   trackerEmptyMessage,
-  trackerHref,
   trackerPath,
   trackerQuery,
 } from "@/lib/tracker";
 
 import { StatusBadge } from "./status-badge";
+import { TrackerBoard } from "./tracker-board";
 
 function SignedOut() {
   return (
@@ -82,8 +91,9 @@ async function fetchDeadlines(): Promise<DeadlinesLoad> {
   }
 }
 
-/** "Upcoming deadlines": open Applications due in the next 30 days, soonest first. */
-function UpcomingDeadlines() {
+/** "Upcoming deadlines": open Applications due in the next 30 days, soonest first. Fetched
+ * again when `token` changes (a Status moved on the board). */
+function UpcomingDeadlines({ token = 0 }: { token?: number }) {
   const [load, setLoad] = useState<DeadlinesLoad>({ kind: "loading" });
 
   useEffect(() => {
@@ -94,7 +104,7 @@ function UpcomingDeadlines() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [token]);
 
   let body;
   if (load.kind === "loading") {
@@ -164,11 +174,11 @@ function UpcomingDeadlines() {
 
 // --------------------------------------------------------------------------- filters
 
-/** Status checkboxes, company, from/to dates and "saved / applied", kept in the URL.
- * Checkboxes and the selector apply at once; the company and dates on blur or Apply. A
+/** Status checkboxes, company, from/to dates and "saved / applied", kept in the URL (with the
+ * view). Checkboxes and the selector apply at once; the company and dates on blur or Apply. A
  * draft that cannot be applied (a range ending before it starts, an over-long company) stays
- * as typed with a message. */
-function FilterBar({ filters }: { filters: TrackerFilters }) {
+ * as typed with a message. The board has a column per Status, so it hides the checkboxes. */
+function FilterBar({ filters, view }: { filters: TrackerFilters; view: TrackerViewMode }) {
   const router = useRouter();
   const ids = useId();
   const applied = serializeTrackerFilters(filters);
@@ -194,8 +204,8 @@ function FilterBar({ filters }: { filters: TrackerFilters }) {
     const problem = filtersError(next);
     setError(problem);
     if (problem) return;
-    const href = trackerHref(normalizeFilters(next));
-    const search = serializeTrackerFilters(normalizeFilters(next));
+    const href = trackerViewHref(normalizeFilters(next), view);
+    const search = serializeTrackerFilters(filtersForView(normalizeFilters(next), view));
     if (search === requested.current) return;
     requested.current = search;
     router.replace(href);
@@ -217,7 +227,7 @@ function FilterBar({ filters }: { filters: TrackerFilters }) {
     setDraft(EMPTY_FILTERS);
     setError(null);
     requested.current = "";
-    router.replace(trackerHref(EMPTY_FILTERS));
+    router.replace(trackerViewHref(EMPTY_FILTERS, view));
   }
 
   const dirty = applied !== "" || serializeTrackerFilters(draft) !== "";
@@ -228,7 +238,7 @@ function FilterBar({ filters }: { filters: TrackerFilters }) {
       aria-label="Filter Applications"
       data-testid="tracker-filters"
     >
-      <fieldset className="flex flex-wrap gap-2">
+      <fieldset className={view === "board" ? "hidden" : "flex flex-wrap gap-2"}>
         <legend className="mb-2 text-sm font-medium">Status</legend>
         {STATUSES.map((status) => (
           <label
@@ -504,17 +514,121 @@ function ApplicationList({ filters }: { filters: TrackerFilters }) {
   );
 }
 
+// --------------------------------------------------------------------------- list | board
+
+function subscribeStorage(onChange: () => void): () => void {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+function readStoredView(): string | null {
+  try {
+    return window.localStorage.getItem(VIEW_STORAGE_KEY);
+  } catch {
+    return null; // storage blocked
+  }
+}
+
+/** The remembered view; `undefined` while rendering on the server (unknown yet). */
+function useStoredView(): string | null | undefined {
+  return useSyncExternalStore(subscribeStorage, readStoredView, () => undefined);
+}
+
+function ViewToggle({
+  view,
+  onChange,
+}: {
+  view: TrackerViewMode;
+  onChange: (view: TrackerViewMode) => void;
+}) {
+  const options: { value: TrackerViewMode; label: string; icon: typeof List }[] = [
+    { value: "list", label: "List", icon: List },
+    { value: "board", label: "Board", icon: Columns3 },
+  ];
+  return (
+    <div
+      role="group"
+      aria-label="Tracker view"
+      className="inline-flex w-fit rounded-lg border bg-card p-0.5 shadow-xs"
+      data-testid="tracker-view-toggle"
+    >
+      {options.map(({ value, label, icon: Icon }) => (
+        <Button
+          key={value}
+          type="button"
+          size="sm"
+          variant={view === value ? "secondary" : "ghost"}
+          aria-pressed={view === value}
+          onClick={() => onChange(value)}
+          data-testid={`tracker-view-${value}`}
+        >
+          <Icon aria-hidden="true" />
+          {label}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 /**
- * My Tracker: upcoming deadlines, the filter bar (state in the URL) and the filtered list.
- * Used by /tracker. All Listing text is rendered as plain text.
+ * My Tracker: upcoming deadlines, the List | Board toggle, the filter bar (state in the URL)
+ * and the filtered list or the board. The view comes from `?view=`, else the last one chosen
+ * (localStorage), else the list. Used by /tracker. All Listing text is rendered as plain text.
  */
-export function TrackerView({ filters }: { filters: TrackerFilters }) {
+export function TrackerView({
+  filters,
+  view: urlView = null,
+  column = null,
+}: {
+  filters: TrackerFilters;
+  view?: TrackerViewMode | null;
+  column?: ApplicationStatus | null;
+}) {
+  const router = useRouter();
+  const stored = useStoredView();
+  const [deadlinesToken, setDeadlinesToken] = useState(0);
+  // A Status filter dropped by switching to the board (the note says why it is gone).
+  const [droppedStatuses, setDroppedStatuses] = useState(false);
   const key = serializeTrackerFilters(filters) || "all";
+  // Unknown until the browser can read the remembered view (no flash of the wrong one).
+  const view = urlView === null && stored === undefined ? null : resolveView(urlView, stored);
+
+  function choose(next: TrackerViewMode) {
+    try {
+      window.localStorage.setItem(VIEW_STORAGE_KEY, next);
+    } catch {
+      // Storage blocked: the URL still carries the choice.
+    }
+    setDroppedStatuses(next === "board" && filters.statuses.length > 0);
+    router.replace(trackerViewHref(filters, next));
+  }
+
   return (
     <div className="flex flex-col gap-6">
-      <UpcomingDeadlines />
-      <FilterBar filters={filters} />
-      <ApplicationList key={`list-${key}`} filters={filters} />
+      <UpcomingDeadlines token={deadlinesToken} />
+      {view === null ? (
+        <SkeletonList label="Loading your Tracker…" />
+      ) : (
+        <>
+          <ViewToggle view={view} onChange={choose} />
+          <FilterBar filters={filters} view={view} />
+          {view === "board" && (droppedStatuses || filters.statuses.length > 0) ? (
+            <p className="text-sm text-muted-foreground" data-testid="board-status-note">
+              {BOARD_STATUS_FILTER_NOTE}
+            </p>
+          ) : null}
+          {view === "board" ? (
+            <TrackerBoard
+              key={`board-${key}`}
+              filters={filters}
+              focusColumn={column}
+              onMoved={() => setDeadlinesToken((t) => t + 1)}
+            />
+          ) : (
+            <ApplicationList key={`list-${key}`} filters={filters} />
+          )}
+        </>
+      )}
     </div>
   );
 }

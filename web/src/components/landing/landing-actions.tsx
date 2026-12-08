@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { FEED_PATH, LOGIN_PATH, SIGNUP_PATH } from "@/lib/auth-paths";
+import { DASHBOARD_PATH, LOGIN_PATH, SIGNUP_PATH } from "@/lib/auth-paths";
 import { CONNECT_APIFY_TITLE, apifyFeatureHref } from "@/lib/provider-key";
 import { getSupabaseBrowserClient } from "@/lib/supabase/client";
 
@@ -31,14 +31,15 @@ function useSignedIn(): boolean {
   return signedIn;
 }
 
-/** Top-nav actions: Log in / Sign up, or "Open my feed" for a signed-in visitor. */
+/** Top-nav actions: Log in / Sign up, or "Go to my dashboard" for a signed-in visitor (the
+ * proxy normally sends them there first). */
 export function LandingNavActions() {
   const signedIn = useSignedIn();
   if (signedIn) {
     return (
       <Button asChild size="sm">
-        <Link href={FEED_PATH}>
-          Open my feed
+        <Link href={DASHBOARD_PATH}>
+          Go to my dashboard
           <ArrowRight aria-hidden="true" />
         </Link>
       </Button>
@@ -63,8 +64,8 @@ export function LandingHeroActions() {
     <div className="flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
       {signedIn ? (
         <Button asChild size="lg">
-          <Link href={FEED_PATH}>
-            Open my feed
+          <Link href={DASHBOARD_PATH}>
+            Go to my dashboard
             <ArrowRight aria-hidden="true" />
           </Link>
         </Button>
