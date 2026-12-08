@@ -1417,6 +1417,58 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "tracker"
+        ],
+        "summary": "Delete Manual Listing",
+        "description": "Delete a job I added from another site (a manual Listing). Its Application, with its\nnotes and history, is deleted too. Only my own manual Listings can be deleted.",
+        "operationId": "deleteManualListing",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Listing Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {
+            "description": "Not one of my own manual Listings (a shared Listing, another Student's, or unknown)",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/provider-usage": {
@@ -2513,6 +2565,39 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/listings/manual/unused": {
+      "delete": {
+        "tags": [
+          "tracker"
+        ],
+        "summary": "Delete Unused Manual Listings",
+        "description": "Delete my manual Listings (jobs I added from another site) that no Application of\nmine holds any more. Returns how many were deleted; nothing else is touched.",
+        "operationId": "deleteUnusedManualListings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualListingsDeleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
       }
     },
     "/api/v1/applications/{application_id}/history": {
@@ -3652,6 +3737,21 @@
         ],
         "title": "ListingSkill",
         "description": "A canonical skill extracted from the Listing."
+      },
+      "ManualListingsDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "ManualListingsDeleted",
+        "description": "How many of my unused manual Listings (jobs I added that no Application holds) were\ndeleted."
       },
       "MatchScoreItem": {
         "properties": {

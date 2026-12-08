@@ -1,10 +1,11 @@
 // Always runs after the suite: restores the Preferences recorded by auth.setup.ts and deletes
 // every Application the suite created (and any leftover throwaway, matched by its company AND
-// title prefix). Logs in afresh (the suite's own session may have been logged out). Writes
+// title prefix), then any leftover manual Listing of those throwaways through
+// DELETE /api/v1/listings/{id}. Logs in afresh (the suite's own session may have been logged out). Writes
 // what it did to CLEANUP_REPORT_FILE.
 import fs from "node:fs";
 
-import { type FullConfig, chromium } from "@playwright/test";
+import { type APIRequestContext, type FullConfig, chromium } from "@playwright/test";
 
 import { accessTokenFrom, apiWithToken, uiLogin } from "./support/auth";
 import {
@@ -34,6 +35,44 @@ type Prefs = Record<(typeof PREF_FIELDS)[number], unknown> & { saved?: boolean }
 
 function pick(prefs: Prefs) {
   return Object.fromEntries(PREF_FIELDS.map((k) => [k, prefs[k]]));
+}
+
+type SearchPage = {
+  items: { id: string; title: string; company: string | null; source: string }[];
+  next_offset: number | null;
+};
+
+/** Finds the suite's leftover manual Listings by search and deletes each through
+ * `DELETE /api/v1/listings/{id}`; returns `{id: status}`. */
+async function deleteThrowawayListings(api: APIRequestContext): Promise<Record<string, number | string>> {
+  const results: Record<string, number | string> = {};
+  const found: string[] = [];
+  let offset: number | null = 0;
+  // At most 10 pages of 50 (the suite makes a handful per run).
+  for (let page = 0; page < 10 && offset !== null; page += 1) {
+    const res = await api.get("/api/v1/listings/search", {
+      params: { q: THROWAWAY_TITLE_PREFIX, limit: 50, offset },
+    });
+    if (!res.ok()) {
+      results.search = `search ${res.status()}`;
+      break;
+    }
+    const body = (await res.json()) as SearchPage;
+    for (const item of body.items) {
+      if (
+        item.source === "manual" &&
+        item.company === THROWAWAY_COMPANY &&
+        item.title.startsWith(THROWAWAY_TITLE_PREFIX)
+      ) {
+        found.push(item.id);
+      }
+    }
+    offset = body.next_offset;
+  }
+  for (const id of found) {
+    results[id] = (await api.delete(`/api/v1/listings/${id}`)).status();
+  }
+  return results;
 }
 
 export default async function globalTeardown(config: FullConfig) {
@@ -120,6 +159,12 @@ export default async function globalTeardown(config: FullConfig) {
       }
       report.createdStillPresent = stillThere;
       report.createdApplications = readCreated();
+
+      // ---- Leftover manual Listings ("Add external job" entries with no Application left).
+      // Deleting an Application deletes its manual Listing, so this normally finds nothing.
+      // Only the suite's own throwaways (manual source, company AND title prefix) are deleted,
+      // one by one; the Student's other manual Listings are never touched.
+      report.manualListingsDeleted = await deleteThrowawayListings(api);
     } finally {
       await api.dispose();
     }
