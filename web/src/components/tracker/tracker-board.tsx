@@ -31,7 +31,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 
 import {
@@ -41,6 +40,7 @@ import {
   transitionApplication,
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -150,23 +150,6 @@ function onlyMoving(
 ): Record<string, CardBusy> {
   return Object.fromEntries(
     Object.entries(busy).filter(([id, state]) => state === "moving" && pending.has(id)),
-  );
-}
-
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
-
-function subscribeReducedMotion(onChange: () => void): () => void {
-  const query = window.matchMedia(REDUCED_MOTION);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-/** Whether the Student asked for less motion (no drop animation then). */
-function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION).matches,
-    () => false,
   );
 }
 
@@ -514,7 +497,7 @@ export function TrackerBoard({
   onMoved: () => void;
 }) {
   const { toast } = useToast();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedMotion();
   const [load, setLoad] = useState<BoardLoad>({ kind: "loading" });
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pendingOffer, setPendingOffer] = useState<{ item: TrackerItemOut; to: ApplicationStatus } | null>(null);
