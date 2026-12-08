@@ -480,9 +480,11 @@ async def candidate_scoring_inputs(
     job_types: list[str],
     threshold: float,
     cap: int,
-) -> list[tuple[uuid.UUID, str, list[str], str, list[str]]]:
-    """``(id, title, skills, vocab_version, search_doc lexemes)`` of a Student's candidate
-    set (Story 3.2), in one query. Only Listings visible to ``owner_id`` and not expired.
+) -> tuple[list[tuple[uuid.UUID, str, list[str], str, list[str]]], bool]:
+    """``(rows, over_cap)``: ``(id, title, skills, vocab_version, search_doc lexemes)`` of a
+    Student's candidate set (Story 3.2), in one query, and whether more than ``cap`` pool
+    Listings passed the filters (one extra pool row is read to tell, then dropped). Only
+    Listings visible to ``owner_id`` and not expired.
 
     The ``cap`` newest (``first_seen_at``) Listings that pass every non-empty filter:
 
@@ -541,11 +543,11 @@ async def candidate_scoring_inputs(
         select(Listing.id.label("id"))
         .where(*filters)
         .order_by(Listing.first_seen_at.desc(), Listing.id.desc())
-        .limit(cap)
+        .limit(cap + 1)  # one more than the cap: tells whether the cap cut anything
         .subquery("pool")
     )
-    own = select(Listing.id.label("id")).where(*visible, manual)
-    ids = union_all(select(pool.c.id), own).subquery("cand")
+    own = select(Listing.id.label("id"), false().label("pooled")).where(*visible, manual)
+    ids = union_all(select(pool.c.id, true().label("pooled")), own).subquery("cand")
     stmt = (
         select(
             Listing.id,
@@ -553,14 +555,25 @@ async def candidate_scoring_inputs(
             Listing.skills,
             Listing.vocab_version,
             func.tsvector_to_array(Listing.search_doc),
+            ids.c.pooled,
+            Listing.first_seen_at,
         )
         .join(ids, ids.c.id == Listing.id)
         .order_by(Listing.id)
     )
-    return [
+    result = (await session.execute(stmt)).all()
+    pooled = [row for row in result if row.pooled]
+    over_cap = len(pooled) > cap
+    dropped: uuid.UUID | None = None
+    if over_cap:
+        # The extra row is the oldest pool row (the pool's own order: first seen, then id).
+        dropped = min(pooled, key=lambda row: (row.first_seen_at, row.id)).id
+    rows = [
         (row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []))
-        for row in (await session.execute(stmt)).all()
+        for row in result
+        if row.id != dropped
     ]
+    return rows, over_cap
 
 
 async def lock_existing(

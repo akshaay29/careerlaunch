@@ -622,9 +622,31 @@ async def candidate_set(
     is no filter on that field; role titles with no word in them match no pool Listing. At
     most ``cap`` of them, newest first, plus every manual Listing private to the Student.
     Sorted by Listing id."""
+    candidates, _ = await capped_candidate_set(
+        session,
+        owner_id,
+        role_titles=role_titles,
+        locations=locations,
+        job_types=job_types,
+        cap=cap,
+    )
+    return candidates
+
+
+async def capped_candidate_set(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    role_titles: Iterable[str],
+    locations: Iterable[str],
+    job_types: Iterable[str],
+    cap: int,
+) -> tuple[list[CandidateInput], bool]:
+    """:func:`candidate_set` and whether ``cap`` left pool Listings out (more than ``cap``
+    pool Listings passed the filters; the Student's manual Listings never count toward it)."""
     roles = [r for r in role_titles if r and r.strip()]
     phrases = [p for p in (" ".join(search_tokens(r)) for r in roles) if p]
-    rows = await repo.candidate_scoring_inputs(
+    rows, over_cap = await repo.candidate_scoring_inputs(
         session,
         owner_id,
         role_tsquery=role_tsquery(roles),
@@ -634,10 +656,11 @@ async def candidate_set(
         threshold=get_settings().search_trigram_threshold,
         cap=cap,
     )
-    return [
+    candidates = [
         CandidateInput(listing_id, _scoring_input(title, skills, vocab_version, lexemes))
         for listing_id, title, skills, vocab_version, lexemes in rows
     ]
+    return candidates, over_cap
 
 
 async def lock_existing(
