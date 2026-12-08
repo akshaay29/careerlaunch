@@ -10,6 +10,7 @@ import {
   STATUSES,
   serializeTrackerFilters,
   statusLabel,
+  trackerEmptyMessage,
   trackerQuery,
 } from "./tracker.ts";
 
@@ -52,12 +53,29 @@ export function parseColumn(value: ParamValue): ApplicationStatus | null {
   return STATUSES.find((s) => s === v) ?? null;
 }
 
-/** `/tracker` with the filters and the view (always named, so a shared link opens the same
- * view whatever the other browser remembers). */
+/** The filters a view uses: the board has a column per Status, so it drops the Status filter. */
+export function filtersForView(filters: TrackerFilters, view: TrackerViewMode): TrackerFilters {
+  return view === "board" && filters.statuses.length > 0 ? { ...filters, statuses: [] } : filters;
+}
+
+/** `/tracker` with the filters the view uses and the view (always named, so a shared link
+ * opens the same view whatever the other browser remembers). The board's links never carry
+ * `status`. */
 export function trackerViewHref(filters: TrackerFilters, view: TrackerViewMode): string {
-  const params = new URLSearchParams(serializeTrackerFilters(filters));
+  const params = new URLSearchParams(serializeTrackerFilters(filtersForView(filters, view)));
   params.set(VIEW_PARAM, view);
   return `${TRACKER_PATH}?${params.toString()}`;
+}
+
+/** Shown above the board when a Status filter was set (in the URL, or before switching from
+ * the list). */
+export const BOARD_STATUS_FILTER_NOTE =
+  "Status filters don't apply to the board: every Status has its own column.";
+
+/** The empty board's message: the Status filter never applies there, so only the company and
+ * date filters can make it "No Applications match these filters". */
+export function boardEmptyMessage(filters: TrackerFilters): string {
+  return trackerEmptyMessage({ ...filters, statuses: [] });
 }
 
 /** The board, scrolled to one Status's column. */

@@ -24,8 +24,10 @@ import { Select } from "@/components/ui/select";
 import { Skeleton, SkeletonList } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
+  BOARD_STATUS_FILTER_NOTE,
   type TrackerViewMode,
   VIEW_STORAGE_KEY,
+  filtersForView,
   resolveView,
   trackerViewHref,
 } from "@/lib/board";
@@ -203,7 +205,7 @@ function FilterBar({ filters, view }: { filters: TrackerFilters; view: TrackerVi
     setError(problem);
     if (problem) return;
     const href = trackerViewHref(normalizeFilters(next), view);
-    const search = serializeTrackerFilters(normalizeFilters(next));
+    const search = serializeTrackerFilters(filtersForView(normalizeFilters(next), view));
     if (search === requested.current) return;
     requested.current = search;
     router.replace(href);
@@ -585,6 +587,8 @@ export function TrackerView({
   const router = useRouter();
   const stored = useStoredView();
   const [deadlinesToken, setDeadlinesToken] = useState(0);
+  // A Status filter dropped by switching to the board (the note says why it is gone).
+  const [droppedStatuses, setDroppedStatuses] = useState(false);
   const key = serializeTrackerFilters(filters) || "all";
   // Unknown until the browser can read the remembered view (no flash of the wrong one).
   const view = urlView === null && stored === undefined ? null : resolveView(urlView, stored);
@@ -595,6 +599,7 @@ export function TrackerView({
     } catch {
       // Storage blocked: the URL still carries the choice.
     }
+    setDroppedStatuses(next === "board" && filters.statuses.length > 0);
     router.replace(trackerViewHref(filters, next));
   }
 
@@ -607,6 +612,11 @@ export function TrackerView({
         <>
           <ViewToggle view={view} onChange={choose} />
           <FilterBar filters={filters} view={view} />
+          {view === "board" && (droppedStatuses || filters.statuses.length > 0) ? (
+            <p className="text-sm text-muted-foreground" data-testid="board-status-note">
+              {BOARD_STATUS_FILTER_NOTE}
+            </p>
+          ) : null}
           {view === "board" ? (
             <TrackerBoard
               key={`board-${key}`}
