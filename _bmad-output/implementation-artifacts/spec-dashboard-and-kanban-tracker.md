@@ -89,11 +89,11 @@ context:
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] Spec.
-- [ ] API summary endpoint with tests; regenerate the client.
-- [ ] Landing/redirects/nav to the dashboard; tests updated.
-- [ ] Dashboard page and cards; helpers + tests.
-- [ ] Board view, toggle, DnD, Move to… menu; helpers + tests.
+- [x] Spec.
+- [x] API summary endpoint with tests; regenerate the client.
+- [x] Landing/redirects/nav to the dashboard; tests updated.
+- [x] Dashboard page and cards; helpers + tests.
+- [x] Board view, toggle, DnD, Move to… menu; helpers + tests.
 
 **Acceptance Criteria:**
 - Given a Student who finished onboarding, when they log in, then they land on `/dashboard` and see the five cards (the checklist only while something required is missing).
@@ -117,6 +117,9 @@ context:
 - **Keyboard sensor:** a custom coordinate getter moves the dragged card to the centre of the previous / next *enabled* column (←/→; ↑/↓ do nothing), so a keyboard drag can only ever land on an allowed column. Announcements (`boardAnnouncements`) name the card and Status ("Picked up Backend Intern, in Saved. It can move to Applied or Withdrawn…").
 - **Click vs drag:** the mouse sensor needs 5 px of movement; a click that ends a drag is swallowed so dropping never also opens the Application. The "Move to…" trigger stops mousedown/touchstart so it never starts a drag.
 - **Count links:** `/tracker?view=board&column=<status>`; the board scrolls that column into view and focuses its heading.
+- **Refresh card:** `RefreshButton` gained an optional `onStatus` callback (every status it applies, or null when its reads stop); the card renders "Last run" (`2 h ago (scheduled)` / `Never`), "Result" and "Next" from it (`refreshLines`). The dashboard wraps its cards in `FeedRefreshProvider`, so a successful refresh reloads Top matches.
+- **Card loading:** `useCardLoad` (one fetch per mount / token, only the newest answer kept, Try again). The checklist reads Skill Profile, consents and the key in parallel; one failing marks only its item "Couldn't check"; it renders nothing on a 401 (the other cards show the signed-out line).
+- **Collision detection:** pointer drags use `pointerWithin` only (a pointer over a refused column never falls through to a neighbouring allowed one); keyboard drags use `rectIntersection`. Droppables are re-measured while dragging (`MeasuringStrategy.Always`) because the columns scroll.
 - **Dependency:** `@dnd-kit/core` 6.3.1 (exact, like every dependency). `@dnd-kit/sortable` is not needed (no reordering).
 
 ## Spec Change Log
