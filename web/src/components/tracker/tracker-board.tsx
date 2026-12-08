@@ -66,6 +66,7 @@ import {
   announceEnd,
   announceOver,
   announceStart,
+  boardEmptyMessage,
   boardQuery,
   canDrop,
   columnHeadingId,
@@ -645,7 +646,7 @@ export function TrackerBoard({
       {load.items.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Inbox className="size-4" aria-hidden="true" />
-          No Applications yet. Save a Listing to start tracking it.
+          {boardEmptyMessage(filters)}
         </div>
       ) : null}
       {load.truncated ? (

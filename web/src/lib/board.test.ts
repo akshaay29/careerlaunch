@@ -23,6 +23,8 @@ import {
   resolveView,
   stepColumn,
   trackerViewHref,
+  boardEmptyMessage,
+  filtersForView,
 } from "./board.ts";
 import { type ApplicationStatus, EMPTY_FILTERS, STATUSES } from "./tracker.ts";
 
@@ -64,6 +66,24 @@ test("view links keep the filters and always name the view", () => {
     "/tracker?status=applied&company=Acme&view=list",
   );
   assert.equal(boardColumnHref("applied"), "/tracker?view=board&column=applied");
+});
+
+test("board links drop the Status filter; the list keeps it", () => {
+  const filters = { ...EMPTY_FILTERS, statuses: ["applied", "offer"] as ApplicationStatus[], company: "Acme" };
+  assert.equal(trackerViewHref(filters, "board"), "/tracker?company=Acme&view=board");
+  assert.deepEqual(filtersForView(filters, "board").statuses, []);
+  assert.equal(filtersForView(filters, "list"), filters);
+});
+
+test("the empty board ignores the Status filter in its message", () => {
+  assert.equal(
+    boardEmptyMessage({ ...EMPTY_FILTERS, statuses: ["offer"] }),
+    "No Applications yet. Save a Listing to start tracking it.",
+  );
+  assert.notEqual(
+    boardEmptyMessage({ ...EMPTY_FILTERS, company: "Acme" }),
+    "No Applications yet. Save a Listing to start tracking it.",
+  );
 });
 
 test("the board asks for every Status, 50 at a time, with the other filters", () => {
