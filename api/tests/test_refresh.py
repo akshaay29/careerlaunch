@@ -90,7 +90,8 @@ async def test_refresh_starts_a_run_on_my_key(
     assert call.token == TOKEN and call.actor == PRIMARY and call.max_charge_usd == 0.25
     # Bengaluru plus the worldwide-remote search.
     assert len(call.run_input["urls"]) == 2
-    assert any("f_WT=2" in u for u in call.run_input["urls"])
+    assert "keywords=Backend+Engineering+Intern+remote" in call.run_input["urls"][1]
+    assert "geoId=92000000" in call.run_input["urls"][1]
 
     (row,) = runs_db.runs(owner)
     assert str(row["id"]) == body["run_id"]
