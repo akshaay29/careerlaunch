@@ -91,6 +91,8 @@ REGISTRY: dict[tuple[str, str], Entry] = {
         "application", json={"status": "applied"}
     ),
     ("DELETE", "/api/v1/applications/{application_id}"): Entry("application"),
+    # A's private manual Listing: deleting it as B is a 404 and changes nothing.
+    ("DELETE", "/api/v1/listings/{listing_id}"): Entry("listing"),
     ("GET", "/api/v1/applications/{application_id}/history"): Entry("application"),
 }
 
@@ -128,6 +130,10 @@ WRITE_ROUTES: dict[tuple[str, str], str] = {
         "body listing_id: A's private Listing is a 404 to B (body-id test)"
     ),
     ("POST", "/api/v1/applications/manual"): _OWN,
+    ("DELETE", "/api/v1/listings/manual/unused"): (
+        "deletes only the caller's own unused manual Listings (owner from the token); "
+        "checked in test_b_cleaning_up_manual_listings_never_touches_as"
+    ),
 }
 
 # Every route that requires the admin role.
@@ -647,3 +653,25 @@ async def test_admin_routes_are_403_to_a_student(
     resp = await client.request(method, url, headers=headers)
     assert resp.status_code == 403, f"{method} {path}: {resp.status_code} {resp.text}"
     assert resp.headers["content-type"].startswith(PROBLEM)
+
+
+async def test_b_cleaning_up_manual_listings_never_touches_as(
+    client: AsyncClient, world: World, mdb: MaintenanceDb  # noqa: F811
+) -> None:
+    """A has a tracked manual Listing and an unused one; B's cleanup deletes neither."""
+    orphan = mdb.add(
+        "isolation-a-orphan",
+        source="manual",
+        url="https://jobs.example.com/isolation-a-orphan",
+        visibility_owner_id=world.a[0],
+    )
+    resp = await client.delete(f"{API_V1}/listings/manual/unused", headers=world.b[1])
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"deleted": 0}
+    assert mdb.exists(orphan)
+    await _a_still_has_everything(client, world)
+    # The positive control: A's own cleanup deletes A's unused one (and keeps the tracked one).
+    mine = await client.delete(f"{API_V1}/listings/manual/unused", headers=world.a[1])
+    assert mine.json() == {"deleted": 1}
+    assert not mdb.exists(orphan)
+    await _a_still_has_everything(client, world)

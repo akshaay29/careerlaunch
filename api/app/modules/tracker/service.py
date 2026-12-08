@@ -29,6 +29,7 @@ from app.modules.tracker import repo
 from app.modules.tracker.models import Application, ApplicationStatusHistory
 
 NOT_FOUND_DETAIL = "No such Application."
+LISTING_NOT_FOUND_DETAIL = "No such Listing."
 MAX_NOTES = 4000
 # The earliest applied date accepted (a guard against typos such as year 0026).
 MIN_APPLIED_ON = date(2000, 1, 1)
@@ -345,6 +346,40 @@ async def delete_application(
         # The Student's own manual Listing exists only for this Application (Story 4.3): it
         # goes too, with its scores. A pool Listing is never deleted here.
         await listings_service.delete_manual_listing(session, owner_id, listing_id)
+
+
+async def delete_manual_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> None:
+    """Delete the Student's own manual Listing (a job they added from another site). A manual
+    Listing and its Application are one job: when the Student has an Application for it, that
+    Application is deleted through :func:`delete_application` (history, ``ApplicationClosed``,
+    unpin), which deletes the Listing too; otherwise only the Listing goes (its scores
+    cascade). Anything that is not the caller's own manual Listing (a pool Listing, another
+    Student's, an unknown id) is a :class:`NotFoundError` that tells nothing. Never commits.
+
+    Lock order matches :func:`delete_application` (the Application, then the Listing). An
+    Application created for this Listing between the lookup and the delete keeps its
+    snapshot with ``listing_id`` NULL (the foreign key's SET NULL), as after a purge."""
+    if not await listings_service.is_own_manual_listing(session, owner_id, listing_id):
+        raise NotFoundError(LISTING_NOT_FOUND_DETAIL)
+    application = await repo.get_by_listing(session, owner_id, listing_id)
+    if application is not None:
+        await delete_application(session, owner_id, application.id)
+        return
+    if not await listings_service.delete_manual_listing(session, owner_id, listing_id):
+        raise NotFoundError(LISTING_NOT_FOUND_DETAIL)  # deleted meanwhile
+
+
+async def delete_unused_manual_listings(session: AsyncSession, owner_id: uuid.UUID) -> int:
+    """Delete the Student's own manual Listings that no Application of theirs holds (a
+    cleanup: deleting an Application already deletes its manual Listing); returns how many.
+    The candidates are the unpinned ones (``listings`` never reads this module's table),
+    checked against the Student's Applications too. Never commits."""
+    candidates = await listings_service.unpinned_manual_listing_ids(session, owner_id)
+    tracked = await repo.ids_for_listings(session, owner_id, candidates)
+    unused = [listing_id for listing_id in candidates if listing_id not in tracked]
+    return await listings_service.delete_manual_listings(session, owner_id, unused)
 
 
 async def _unpin_existing(session: AsyncSession, listing_ids: list[uuid.UUID]) -> None:
