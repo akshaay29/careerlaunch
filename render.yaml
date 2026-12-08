@@ -70,7 +70,7 @@ services:
       # Collection (Story 2.3): allowlisted actors (first one runs), cadence, per-run caps and
       # the platform kill switch.
       - key: APIFY_ACTOR_ALLOWLIST
-        value: curious_coder/linkedin-jobs-scraper,harvestapi/linkedin-job-search
+        value: curious_coder/linkedin-jobs-scraper
       - key: COLLECT_INTERVAL_HOURS
         value: "24"
       - key: COLLECT_LOCAL_HOUR

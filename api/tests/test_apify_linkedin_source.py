@@ -23,7 +23,9 @@ from tests.provider_run_fixtures import (
 def test_satisfies_the_port_and_covers_the_default_allowlist() -> None:
     assert isinstance(ApifyLinkedInSource(), ProviderSource)
     assert ApifyLinkedInSource().source == "linkedin"
-    assert Settings().apify_actors == (PRIMARY, FALLBACK)
+    # harvestapi needs full-account approval on Apify, so it is mapped but not allowlisted.
+    assert Settings().apify_actors == (PRIMARY,)
+    assert FALLBACK in ls.SUPPORTED_ACTORS
     assert set(Settings().apify_actors) <= set(ls.SUPPORTED_ACTORS)
 
 
@@ -455,40 +457,38 @@ def test_harvestapi_input_never_sets_the_cookie() -> None:
     _no_credentials(run_input)
     assert "cookie" not in run_input
     assert run_input == {
-        "jobTitles": ["Backend Intern", "Data Analyst"],
-        "locations": ["Bengaluru", "Remote"],
-        "maxItems": 25,
+        "searchQueries": ["Backend Intern", "Data Analyst"],
+        "locations": ["Bengaluru"],
+        "maxItems": 50,
         "employmentType": ["internship", "full-time"],
         "postedLimit": "week",
-        "sortBy": "date",
     }
     minimal = ls.run_input(FALLBACK, SourceQuery(role_titles=("SDE",), limit=10))
     assert minimal == {
-        "jobTitles": ["SDE"],
-        "locations": ["India", "Remote"],
-        "maxItems": 5,
+        "searchQueries": ["SDE"],
+        "locations": ["India"],
+        "maxItems": 10,
         "postedLimit": "week",
-        "sortBy": "date",
     }
 
 
 def test_harvestapi_input_respects_max_searches() -> None:
-    """harvestapi searches every title in every location, so "Remote" is searched only when
-    the plan gives every title its remote search."""
-    query = _query(4, 4)  # 4 titles x (1 location + remote) = 8
+    """harvestapi searches every title in every located place and never worldwide-remote
+    (unsupported by the actor), so ``remote_dropped`` is every title."""
+    query = _query(4, 4)  # the plan: 4 titles x (1 location + remote)
     run_input = ls.run_input(FALLBACK, query)
-    assert run_input["jobTitles"] == ["t0", "t1", "t2", "t3"]
-    assert run_input["locations"] == ["l0", "Remote"]
-    assert run_input["maxItems"] == 13  # ceil(100 / 8)
+    assert run_input["searchQueries"] == ["t0", "t1", "t2", "t3"]
+    assert run_input["locations"] == ["l0"]
+    assert run_input["maxItems"] == 25  # ceil(100 / 4)
     assert ls.search_counts(FALLBACK, query) == {
-        "searches": 8,
+        "searches": 4,
         "titles_dropped": 0,
         "locations_dropped": 3,
-        "remote_dropped": 0,
+        "remote_dropped": 4,
     }
-    six = _query(6, 0)  # the remote search fits only 4 of 6 titles: none for harvestapi
+    six = _query(6, 0)
     run_input = ls.run_input(FALLBACK, six)
-    assert run_input["jobTitles"] == [f"t{i}" for i in range(6)]
+    assert run_input["searchQueries"] == [f"t{i}" for i in range(6)]
     assert run_input["locations"] == ["India"]
     assert ls.search_counts(FALLBACK, six)["remote_dropped"] == 6
     assert ls.search_counts(PRIMARY, six)["remote_dropped"] == 2
@@ -496,9 +496,9 @@ def test_harvestapi_input_respects_max_searches() -> None:
         role_titles=("a", "b"), locations=tuple(f"l{i}" for i in range(12)), limit=10
     )
     capped = ls.run_input(FALLBACK, many_locations)
-    assert capped["jobTitles"] == ["a", "b"]
-    assert capped["locations"] == ["l0", "l1", "l2", "l3", "Remote"]
-    assert len(capped["jobTitles"]) * len(capped["locations"]) == ls.MAX_SEARCHES
+    assert capped["searchQueries"] == ["a", "b"]
+    assert capped["locations"] == ["l0", "l1", "l2", "l3"]
+    assert len(capped["searchQueries"]) * len(capped["locations"]) <= ls.MAX_SEARCHES
 
 
 @pytest.mark.parametrize(
@@ -526,7 +526,7 @@ def test_credential_guard_accepts_real_inputs() -> None:
 
 def test_run_input_refuses_a_mapping_that_adds_a_credential(monkeypatch: pytest.MonkeyPatch) -> None:
     def leaky(query: SourceQuery) -> dict:
-        return {"jobTitles": ["x"], "proxy": {"cookie": "c"}}
+        return {"searchQueries": ["x"], "proxy": {"cookie": "c"}}
 
     monkeypatch.setitem(ls._ACTORS, FALLBACK, (leaky, ls._harvestapi_item))
     with pytest.raises(ValueError):

@@ -17,10 +17,11 @@ Actors (checked against the Apify Store pages and their input schemas, 2026-11-1
   ``employmentType`` ("Internship", "Full-time", ...), ``postedAt`` ("YYYY-MM-DD"),
   ``expireAt`` (when available), ``descriptionText``, ``inputUrl`` (the search URL that
   produced the item). No workplace field.
-* ``harvestapi/linkedin-job-search`` (fallback). Input: ``jobTitles``, ``locations``,
-  ``maxItems`` (per title and location pair), ``employmentType`` (enum ``full-time``,
-  ``internship``, ...), ``postedLimit`` (``week``), ``sortBy`` (``date``). Its optional
-  ``cookie`` input is NEVER set, nor its run-wide ``workplaceType`` filter. Items: ``id``,
+* ``harvestapi/linkedin-job-search`` (fallback; input schema re-checked 2026-12-09).
+  Input: ``searchQueries`` (the role titles), ``locations``, ``maxItems`` (per query and
+  location pair), ``employmentType`` (enum ``full-time``, ``internship``, ...),
+  ``postedLimit`` (``week``). Its optional ``cookie`` input is NEVER set, nor its run-wide
+  ``workplaceType`` filter. Items: ``id``,
   ``linkedinUrl``, ``title``, ``company.name``, ``location.linkedinText``, ``employmentType``
   ("full_time", ...), ``workplaceType`` ("on_site", "remote", ...), ``workRemoteAllowed``,
   ``postedDate`` (ISO), ``expireAt`` (ISO), ``descriptionText``. No item says which search
@@ -41,9 +42,11 @@ ordinary onsite jobs); the best shape was the keywords ``"<title> remote"`` in `
   and none says "not remote" / "no remote"; the others are counted as rejected. A kept item
   whose title and location do not say remote gets " (Remote)" added to its location, so the
   feed's Remote filter finds it.
-* harvestapi: location ``Remote``. Its items cannot be traced to a search, so an item whose
-  own location text is remote-like ("Remote", "Worldwide", ...) gets the same keep-only-remote
-  filter (its ``workplaceType`` "remote" or ``workRemoteAllowed`` also count as remote), and
+* harvestapi: NO remote search. Its schema says LinkedIn's job search cannot search
+  worldwide (``92000000`` is unsupported) and its ``workplaceType`` filter would apply to
+  the whole run, so the fallback searches the located places only (``remote_dropped`` is
+  every title). Its items cannot be traced to a search, so an item whose own location
+  text is remote-like ("Remote", "Worldwide", ...) gets the same keep-only-remote filter (its ``workplaceType`` "remote" or ``workRemoteAllowed`` also count as remote), and
   any item that is remote by ``workplaceType`` / ``workRemoteAllowed`` gets " (Remote)" on its
   location when it does not say so. Items located elsewhere are kept as they are.
 
@@ -86,9 +89,8 @@ JOB_URL = "https://www.linkedin.com/jobs/view/{}/"
 # Searched when the Preferences name no location (any work mode: onsite, hybrid, remote).
 DEFAULT_LOCATION = "India"
 # The worldwide-remote search: curious_coder searches "<title> remote" in LinkedIn's
-# "Worldwide" geo (``f_WT=2`` is ignored by the guest search, so it is not sent);
-# harvestapi's ``workplaceType`` filters the WHOLE run (not one search), so it searches the
-# location "Remote" instead.
+# "Worldwide" geo (``f_WT=2`` is ignored by the guest search, so it is not sent).
+# harvestapi cannot search worldwide, so the fallback has no remote search.
 WORLDWIDE = "Worldwide"
 WORLDWIDE_GEO_ID = "92000000"
 REMOTE_KEYWORD = "remote"
@@ -253,10 +255,8 @@ def _curious_coder_input(query: SourceQuery) -> dict[str, Any]:
 
 
 def _harvest_places(plan: SearchPlan) -> list[str]:
-    """harvestapi searches every title in every location (no per-pair searches), so its
-    remote location is searched only when the plan has the remote search for every title."""
-    remote = plan.titles and plan.remote_titles == len(plan.titles)
-    return [*plan.locations, *([HARVEST_REMOTE_LOCATION] if remote else [])]
+    """harvestapi's places: the located ones only (it cannot search worldwide-remote)."""
+    return list(plan.locations)
 
 
 def _harvestapi_input(query: SourceQuery) -> dict[str, Any]:
@@ -264,11 +264,10 @@ def _harvestapi_input(query: SourceQuery) -> dict[str, Any]:
     titles = list(plan.titles)
     places = _harvest_places(plan)
     run_input: dict[str, Any] = {
-        "jobTitles": titles,
+        "searchQueries": titles,
         "locations": places,
         "maxItems": _per_search(query.limit, len(titles) * len(places)),
         "postedLimit": "week",
-        "sortBy": "date",
     }
     employment = [_HARVEST_TYPES[t] for t in query.job_types if t in _HARVEST_TYPES]
     if employment:
