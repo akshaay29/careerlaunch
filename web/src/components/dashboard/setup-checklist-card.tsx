@@ -154,8 +154,9 @@ export function SetupChecklistCard({ preferences }: { preferences: PreferencesOu
       icon={ListChecks}
       testId="dashboard-setup"
       className="md:col-span-2"
+      tour="setup"
     >
-      <div className="flex flex-col gap-1.5">
+      <div className="flex animate-fade flex-col gap-1.5">
         <p className="text-sm text-muted-foreground" id="dashboard-setup-progress">
           {progress.done} of {progress.total} required steps done
         </p>
@@ -168,7 +169,7 @@ export function SetupChecklistCard({ preferences }: { preferences: PreferencesOu
           aria-valuenow={progress.percent}
         />
       </div>
-      <ul className="-my-1 flex flex-col divide-y">
+      <ul className="-my-1 flex animate-fade flex-col divide-y">
         {items.map((item) => (
           <Item key={item.key} item={item} />
         ))}

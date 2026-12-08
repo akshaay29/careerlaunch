@@ -2,7 +2,7 @@
 
 import { ArrowRight, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 import { type Feed, getFeed } from "@/api";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
@@ -18,6 +18,7 @@ import {
   topMatchesNotice,
 } from "@/lib/dashboard";
 import { listingPath } from "@/lib/listings";
+import { enterDelayStyle, staggerDelay } from "@/lib/motion";
 
 import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from "./dashboard-card";
 
@@ -57,7 +58,7 @@ export function TopMatchesCard() {
     body = <CardProblem load={load} what="your top matches" onRetry={reload} busy={reloading} />;
   } else if (items === null || items.length === 0) {
     body = (
-      <div className="flex flex-col items-start gap-3" data-testid="dashboard-matches-empty">
+      <div className="flex animate-fade flex-col items-start gap-3" data-testid="dashboard-matches-empty">
         <p className="text-sm text-muted-foreground">{topMatchesEmptyMessage(load.data)}</p>
         <Button asChild variant="outline" size="sm">
           <Link href={topMatchesFeedHref(load.data)}>
@@ -70,8 +71,12 @@ export function TopMatchesCard() {
   } else {
     body = (
       <ul className="-my-1 flex flex-col divide-y">
-        {items.map((item) => (
-          <li key={item.id} className="flex items-start justify-between gap-3 py-3">
+        {items.map((item, index) => (
+          <li
+            key={item.id}
+            className="flex animate-enter items-start justify-between gap-3 py-3"
+            style={enterDelayStyle(staggerDelay(index)) as CSSProperties}
+          >
             <div className="flex min-w-0 flex-col gap-1">
               <Link
                 href={listingPath(item.id)}
@@ -108,7 +113,7 @@ export function TopMatchesCard() {
       testId="dashboard-matches"
       action={
         <Button asChild variant="ghost" size="sm">
-          <Link href={FEED_PATH} data-testid="dashboard-open-feed">
+          <Link href={FEED_PATH} data-testid="dashboard-open-feed" data-tour="top-matches">
             Open feed
             <ArrowRight aria-hidden="true" />
           </Link>
