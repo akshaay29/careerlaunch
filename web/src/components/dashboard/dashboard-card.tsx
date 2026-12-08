@@ -92,6 +92,7 @@ export function DashboardCard({
   children,
   className,
   testId,
+  tour,
 }: {
   title: string;
   icon: LucideIcon;
@@ -99,6 +100,8 @@ export function DashboardCard({
   children: ReactNode;
   className?: string;
   testId: string;
+  /** The first-run tour's anchor name (`data-tour`). */
+  tour?: string;
 }) {
   const headingId = `${testId}-heading`;
   return (
@@ -107,6 +110,7 @@ export function DashboardCard({
       aria-labelledby={headingId}
       className={cn("card-lift [--lift:-1px] hover:shadow-md has-focus-visible:shadow-md", className)}
       data-testid={testId}
+      data-tour={tour}
     >
       <CardHeader>
         <CardTitle id={headingId} className="flex items-center gap-2">

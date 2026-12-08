@@ -76,7 +76,7 @@ export function DashboardView() {
           ))}
         </div>
       ) : (
-        <div className="grid items-start gap-4 md:grid-cols-2" data-testid="dashboard">
+        <div className="grid animate-fade items-start gap-4 md:grid-cols-2" data-testid="dashboard">
           <CardErrorBoundary
             title="Finish setting up"
             icon={ListChecks}
