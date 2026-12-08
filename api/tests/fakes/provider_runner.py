@@ -43,7 +43,7 @@ class FakeProviderRunner:
     validated: list[str] = field(default_factory=list)
 
     started: list[StartCall] = field(default_factory=list)
-    start_error: ProviderError | None = None
+    start_error: Exception | None = None
     states: deque[RunState] = field(default_factory=deque)
     get_error: ProviderError | None = None
     gets: list[tuple[str, str]] = field(default_factory=list)

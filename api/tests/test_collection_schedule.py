@@ -159,7 +159,8 @@ async def test_collect_starts_a_scoped_run(
         "job_types": ["internship", "full_time"],
     }
     (call,) = runner.started
-    assert len(call.run_input["urls"]) == 2
+    # 2 titles x (Pune + worldwide remote).
+    assert len(call.run_input["urls"]) == 4
     assert len(runs_db.outbox(tasks.POLL_PROVIDER_RUN)) == 1
     # The tick and a key save on the same day: one Apify start.
     await tasks.collect(owner_id=owner)

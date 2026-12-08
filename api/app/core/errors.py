@@ -31,11 +31,19 @@ class DomainError(Exception):
     slug: ClassVar[str] = "domain-error"
     title: ClassVar[str] = "Domain error"
 
-    def __init__(self, detail: str | None = None, *, extra: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        detail: str | None = None,
+        *,
+        extra: dict[str, Any] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(detail or self.title)
         self.detail = detail or self.title
         # Extra problem members (RFC 9457 extensions), e.g. ``{"purpose": "provider_runs"}``.
         self.extra: dict[str, Any] = dict(extra or {})
+        # Extra response headers, e.g. ``Retry-After``.
+        self.headers: dict[str, str] = dict(headers or {})
 
 
 class NotFoundError(DomainError):
@@ -141,6 +149,43 @@ class InvalidTransitionError(DomainError):
         self.current = current
         self.requested = requested
         self.allowed = list(allowed)
+
+
+class RefreshRefusedError(DomainError):
+    """A "Refresh now" collection may not start (409). ``reason`` is a stable machine code
+    (``in_progress`` with the ``run_id`` in flight, or a provider-run refusal such as
+    ``no_key``); nothing was written."""
+
+    status = 409
+    slug = "refresh-refused"
+    title = "Refresh refused"
+
+    def __init__(self, reason: str, detail: str, *, run_id: str | None = None) -> None:
+        extra: dict[str, Any] = {"reason": reason}
+        if run_id is not None:
+            extra["run_id"] = run_id
+        super().__init__(detail, extra=extra)
+        self.reason = reason
+
+
+class RefreshCooldownError(DomainError):
+    """A "Refresh now" within the cooldown after the last run (429, ``Retry-After``)."""
+
+    status = 429
+    slug = "refresh-cooldown"
+    title = "Refresh cooling down"
+
+    def __init__(self, retry_after: int, next_allowed_at: str) -> None:
+        super().__init__(
+            "You refreshed recently. Try again later.",
+            extra={
+                "reason": "cooldown",
+                "retry_after": retry_after,
+                "next_allowed_at": next_allowed_at,
+            },
+            headers={"Retry-After": str(retry_after)},
+        )
+        self.retry_after = retry_after
 
 
 class AuthUnavailableError(DomainError):
@@ -302,6 +347,7 @@ async def _domain_exception(request: Request, exc: Exception) -> JSONResponse:
         title=exc.title,
         detail=exc.detail,
         extra=extra or None,
+        headers=exc.headers or None,
     )
 
 

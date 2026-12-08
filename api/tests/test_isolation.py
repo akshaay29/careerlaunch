@@ -116,6 +116,9 @@ WRITE_ROUTES: dict[tuple[str, str], str] = {
     ("PUT", "/api/v1/provider-key"): _OWN,
     ("DELETE", "/api/v1/provider-key"): _OWN,
     ("PUT", "/api/v1/spend-caps"): _OWN,
+    ("POST", "/api/v1/listings/refresh"): (
+        "starts a collection on the caller's own key and Preferences; owner from the token"
+    ),
     ("POST", "/api/v1/resumes"): _OWN,
     ("POST", "/api/v1/documents"): _OWN,
     ("PATCH", "/api/v1/skill-profile"): _OWN,
@@ -148,6 +151,8 @@ LIST_OWN: dict[str, str] = {
     "/api/v1/applications": "application",
     "/api/v1/listings/search": "listing",
     "/api/v1/applications/by-listings": "application",
+    # A's run is A's latest, so B not seeing it on the same route is meaningful.
+    "/api/v1/listings/refresh": "provider run",
 }
 
 
@@ -415,6 +420,18 @@ async def world(
         "VALUES (%s, %s, %s, %s::jsonb, 1, 1, 'v1', now())",
         (owner, listing_id, A_SCORE, json.dumps(A_BREAKDOWN)),
     )
+    # A collection run of A's ("Refresh now"), so B's GET /listings/refresh has A's run id
+    # (and its counts) to leak.
+    provider_run_id = uuid.uuid7()
+    db.execute(
+        "INSERT INTO app.provider_runs (id, owner_id, purpose, run_key, actor, status, "
+        "apify_run_id, params, max_items, max_charge_usd, estimated_cost_usd, cost_usd, "
+        "items, ingested, started_at, finished_at) VALUES (%s, %s, 'jobs', %s, "
+        "'curious_coder/linkedin-jobs-scraper', 'succeeded', 'isorun0001', "
+        "'{\"role_titles\": [\"Isolation Probe Intern\"]}'::jsonb, 100, 0.25, 0.10, "
+        "0.05, 17, 13, now(), now())",
+        (provider_run_id, owner, f"refresh:{owner}:{provider_run_id}"),
+    )
     return World(
         a=a,
         b=b,
@@ -423,6 +440,7 @@ async def world(
             "document": str(document_id),
             "application": application_id,
             "listing": listing_id,
+            "provider run": str(provider_run_id),
         },
     )
 

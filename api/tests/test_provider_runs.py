@@ -4,6 +4,7 @@ seed script, on the FakeProviderRunner. One test (or more) per row of the I/O ma
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pydantic import SecretStr
@@ -15,6 +16,7 @@ from app.ports.provider_runner import (
     ProviderKeyInvalid,
     ProviderRejected,
     ProviderResponseTooLarge,
+    ProviderStartUnknown,
     ProviderUnavailable,
 )
 from app.ports.provider_runner import RunState
@@ -71,9 +73,16 @@ async def test_collect_starts_a_run(
     (call,) = runner.started
     assert call.token == TOKEN and call.actor == PRIMARY
     assert call.max_items == 100 and call.max_charge_usd == 0.25
-    assert call.run_input["limitPerSource"] == 100
-    (url,) = call.run_input["urls"]
-    assert "keywords=Backend+Engineering+Intern" in url and "f_JT=I" in url
+    # The Preferences location plus the worldwide-remote search, the budget split evenly.
+    assert call.run_input["limitPerSource"] == 50
+    located, remote = call.run_input["urls"]
+    assert "keywords=Backend+Engineering+Intern" in located and "f_JT=I" in located
+    assert "location=Bengaluru" in located and "f_WT" not in located
+    remote_query = parse_qs(urlsplit(remote).query)
+    assert remote_query["keywords"] == ["Backend Engineering Intern remote"]
+    assert remote_query["location"] == ["Worldwide"]
+    assert remote_query["geoId"] == ["92000000"]
+    assert "f_WT" not in remote_query
     assert "cookie" not in repr(call.run_input).lower()
 
     row = runs_db.run(outcome.run_id)
@@ -91,7 +100,14 @@ async def test_collect_starts_a_run(
     assert key == f"listings.poll_provider_run:provider_run:{outcome.run_id}"
     assert args == {"provider_run_id": str(outcome.run_id)}
     assert run_at - row["started_at"] >= timedelta(seconds=55)
-    assert runs_db.ops("listings.provider_run_started") == [(owner, outcome.run_id, {})]
+    # What the run searches (and what the budget left out) is in the started event.
+    assert runs_db.ops("listings.provider_run_started") == [
+        (
+            owner,
+            outcome.run_id,
+            {"searches": 2, "titles_dropped": 0, "locations_dropped": 0, "remote_dropped": 0},
+        )
+    ]
 
 
 @pytest.mark.parametrize(
@@ -252,6 +268,9 @@ async def test_crash_after_start_is_never_restarted(
         (ProviderKeyInvalid("x"), "key_invalid"),
         (ProviderRejected("x"), "rejected"),
         (ProviderUnavailable("x"), "unavailable"),
+        (ProviderStartUnknown("x"), "start_unknown"),
+        (ProviderResponseTooLarge("x"), "start_unknown"),
+        (RuntimeError("x"), "start_unknown"),
     ],
 )
 async def test_start_error_fails_the_run_without_retry(
@@ -527,6 +546,12 @@ async def test_seed_run_fills_the_pool(
         get_settings.cache_clear()
     (call,) = runner.started
     assert call.token == SEED_TOKEN and call.max_items == 20
+    # The seed run searches the location and worldwide remote too.
+    searches = [parse_qs(urlsplit(u).query) for u in call.run_input["urls"]]
+    assert [(q["keywords"][0], q["location"][0], q.get("geoId")) for q in searches] == [
+        ("SDE Intern", "Pune", None),
+        ("SDE Intern remote", "Worldwide", ["92000000"]),
+    ]
     (row,) = runs_db.runs()
     assert row["owner_id"] is None and row["run_key"].startswith("seed:")
     assert row["status"] == "succeeded" and (row["ingested"], row["rejected"]) == (4, 1)
@@ -572,6 +597,9 @@ class _BadInputSource:
     def run_input(self, actor: str, query: object) -> dict:
         raise ValueError("cannot drive this actor")
 
+    def search_counts(self, actor: str, query: object) -> dict[str, int]:
+        return {}
+
     def drafts_from_items(self, actor: str, items: list) -> tuple[list, int]:
         return [], 0
 
@@ -604,19 +632,39 @@ async def test_start_failures_before_apify(
     assert runner.started == []
 
 
-async def test_unexpected_start_error_fails_with_start_error(
+async def test_unexpected_error_during_the_start_call_is_start_unknown(
     accounts: AccountFactory,
     runs_db: RunsDb,
     runner: FakeProviderRunner,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Nobody knows whether the run started: counted toward the cooldown and at its cap."""
     owner = await make_student(accounts, runs_db)
-    runner.start_error = RuntimeError(f"boom {TOKEN}")  # type: ignore[assignment]
+    runner.start_error = RuntimeError(f"boom {TOKEN}")
     with caplog.at_level("DEBUG"):
         outcome = await _start(owner)
-    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_error")
-    assert runs_db.run(outcome.run_id)["error_kind"] == "start_error"
+    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_unknown")
+    assert runs_db.run(outcome.run_id)["error_kind"] == "start_unknown"
     assert TOKEN not in caplog.text
+
+
+async def test_unexpected_error_before_the_start_call_is_start_error(
+    accounts: AccountFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ports import source_adapter as source_adapter_port
+
+    class _Broken(_BadInputSource):
+        def run_input(self, actor: str, query: object) -> dict:
+            raise RuntimeError("bug")
+
+    owner = await make_student(accounts, runs_db)
+    source_adapter_port.install_provider_source(_Broken())
+    outcome = await _start(owner)
+    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_error")
+    assert runner.started == []
 
 
 async def test_whitespace_role_titles_are_refused(
@@ -851,6 +899,60 @@ async def test_reaper_fails_stuck_runs(
     # Idempotent.
     await tasks.reap_stale_runs()
     assert len(runs_db.ops("listings.provider_run_failed")) == 2
+
+
+async def test_reaper_fails_a_stalled_ingest(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """A running row with a dataset id (being ingested), started over 30 min ago, with no
+    poll job queued or running for it: the ingest died. It is failed now, not hours later."""
+    owner = await make_student(accounts, runs_db)
+    stalled = await _running(owner, runner)
+    other = await make_student(accounts, runs_db)
+    polled = await _running(other, runner)  # its first poll is still queued
+    third = await make_student(accounts, runs_db)
+    fresh = await _running(third, runner)  # ingesting for 10 minutes only
+    fourth = await make_student(accounts, runs_db)
+    quiet = await _running(fourth, runner)  # no dataset id: the timeout rule applies
+    for run_id, age in ((stalled, 31), (polled, 31), (fresh, 10), (quiet, 120)):
+        runs_db.execute(
+            "UPDATE app.provider_runs SET started_at = now() - make_interval(mins => %s), "
+            "dataset_id = CASE WHEN id = %s THEN NULL ELSE 'ds1' END WHERE id = %s",
+            (age, quiet, run_id),
+        )
+    runs_db.execute(
+        "DELETE FROM app.job_outbox WHERE key LIKE %s OR key LIKE %s OR key LIKE %s",
+        (f"%{stalled}%", f"%{fresh}%", f"%{quiet}%"),
+    )
+
+    assert await service.reap_stale_runs() == 1
+    row = runs_db.run(stalled)
+    assert row["status"] == "failed" and row["error_kind"] == "poll_exhausted"
+    for live in (polled, fresh, quiet):
+        assert runs_db.run(live)["status"] == "running"
+    assert runner.aborted == [(TOKEN, row["apify_run_id"])]
+
+
+async def test_an_exhausted_poll_fails_the_run_now(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """The poll job's last retry failed: the run is aborted and failed as poll_exhausted
+    (it keeps its Apify run id, so it still counts for the cooldown and spend)."""
+    owner = await make_student(accounts, runs_db)
+    run_id = await _running(owner, runner)
+    await tasks._poll_exhausted(provider_run_id=run_id)
+    row = runs_db.run(run_id)
+    assert row["status"] == "failed" and row["error_kind"] == "poll_exhausted"
+    assert row["apify_run_id"] == "run1"
+    assert runner.aborted == [(TOKEN, "run1")]
+    assert runs_db.ops("listings.provider_run_failed") == [
+        (owner, run_id, {"poll_exhausted": 1})
+    ]
+    # A row no longer running is left alone.
+    outcome = await service.fail_exhausted_poll(run_id)
+    assert outcome.status == "failed" and len(runner.aborted) == 1
+    with pytest.raises(service.RefreshCooldownError):
+        await service.refresh_for_owner(owner)
 
 
 def test_reaper_is_scheduled_hourly_by_the_migration() -> None:

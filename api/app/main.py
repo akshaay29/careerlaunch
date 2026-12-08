@@ -223,7 +223,8 @@ def create_app(
         allow_credentials=False,  # bearer tokens only; the api uses no cookies (AD-14)
         allow_methods=["*"],
         allow_headers=["Authorization", "Content-Type", REQUEST_ID_HEADER],
-        expose_headers=[REQUEST_ID_HEADER],
+        # Retry-After: the web reads a refused "Refresh now" (429) cooldown from it.
+        expose_headers=[REQUEST_ID_HEADER, "Retry-After"],
     )
     app.add_middleware(RequestIdMiddleware)
 
