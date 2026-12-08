@@ -25,6 +25,7 @@ import {
   validateManualJob,
   DELETE_MANUAL_LISTING_FAILED,
   deleteManualListingText,
+  manualListingDeletedToast,
 } from "./manual-listing.ts";
 
 function form(overrides: Partial<ManualJobForm> = {}): ManualJobForm {
@@ -186,4 +187,17 @@ test("deleting a job you added says what goes with it", () => {
   assert.doesNotMatch(alone, /Tracker/);
   assert.match(alone, /cannot be undone/);
   assert.match(DELETE_MANUAL_LISTING_FAILED, /Try again/);
+});
+
+test("deleting a job whose tracked state is unknown uses the cautious text", () => {
+  const unknown = deleteManualListingText(null);
+  assert.match(unknown, /If it is in your Tracker/);
+  assert.match(unknown, /notes and history/);
+  assert.match(unknown, /cannot be undone/);
+});
+
+test("the toast after deleting a job names the Application only when it was tracked", () => {
+  assert.equal(manualListingDeletedToast(true), "Job and its Application deleted.");
+  assert.equal(manualListingDeletedToast(false), "Job deleted.");
+  assert.equal(manualListingDeletedToast(null), "Job deleted.");
 });

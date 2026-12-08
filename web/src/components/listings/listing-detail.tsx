@@ -73,8 +73,12 @@ async function fetchSaved(id: string): Promise<string | null | undefined> {
   }
 }
 
-/** Saved state: still being looked up, or the Application id (null when not saved). */
-type Saved = { kind: "loading" } | { kind: "done"; applicationId: string | null };
+/** Saved state: still being looked up, the Application id (null when not saved), or
+ * unknown (the lookup failed: Save still works, and a delete is worded for a tracked job). */
+type Saved =
+  | { kind: "loading" }
+  | { kind: "done"; applicationId: string | null }
+  | { kind: "unknown" };
 
 /**
  * Loads the Listing, then, only when it loaded, its Match Score and my saved state by the
@@ -99,7 +103,8 @@ async function loadListing(
     if (request.current === mine && found) setMatch(found);
   });
   void fetchSaved(next.listing.id).then((saved) => {
-    if (request.current === mine) setSaved({ kind: "done", applicationId: saved ?? null });
+    if (request.current !== mine) return;
+    setSaved(saved === undefined ? { kind: "unknown" } : { kind: "done", applicationId: saved });
   });
 }
 
@@ -226,17 +231,22 @@ export function ListingDetail({ id }: { id: string }) {
         </section>
       ) : null}
       <div className="flex flex-wrap items-start gap-2 border-t pt-5">
-        {saved.kind === "done" ? (
+        {saved.kind !== "loading" ? (
           <SaveListingButton
-            key={saved.applicationId ?? "unsaved"}
+            key={saved.kind === "done" ? (saved.applicationId ?? "unsaved") : "unknown"}
             listingId={listing.id}
-            applicationId={saved.applicationId}
+            applicationId={saved.kind === "done" ? saved.applicationId : null}
+            onChange={(applicationId) => setSaved({ kind: "done", applicationId })}
           />
         ) : null}
         <ApplyLink listing={listing} />
-        {listing.source === MANUAL_SOURCE && saved.kind === "done" ? (
-          // A job the Student added (only they can open it): it can be deleted.
-          <DeleteManualListing listingId={listing.id} tracked={saved.applicationId !== null} />
+        {listing.source === MANUAL_SOURCE && saved.kind !== "loading" ? (
+          // A job the Student added (only they can open it): it can be deleted. Tracked or
+          // not decides the wording; unknown (null) gets the cautious one.
+          <DeleteManualListing
+            listingId={listing.id}
+            tracked={saved.kind === "done" ? saved.applicationId !== null : null}
+          />
         ) : null}
       </div>
       <ListingAttribution listing={listing} />

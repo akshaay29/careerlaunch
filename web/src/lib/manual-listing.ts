@@ -264,11 +264,18 @@ export function problemFieldErrors(problem: unknown, fallback: string): ManualJo
 // --------------------------------------------------------------------------- deleting one
 
 /** The confirmation for deleting a job the Student added (its manual Listing). When it is in
- * the Tracker (`tracked`), its Application, notes and history go with it. */
-export function deleteManualListingText(tracked: boolean): string {
+ * the Tracker (`tracked`), its Application, notes and history go with it. When that is not
+ * known (`null`: the lookup failed), the cautious text: it may be tracked. */
+export function deleteManualListingText(tracked: boolean | null): string {
+  if (tracked === false) return "This job you added will be deleted. This cannot be undone.";
   return tracked
     ? "This job and its Application in your Tracker, with its notes and history, will be deleted. This cannot be undone."
-    : "This job you added will be deleted. This cannot be undone.";
+    : "This job will be deleted. If it is in your Tracker, its Application, with its notes and history, will be deleted too. This cannot be undone.";
 }
 
 export const DELETE_MANUAL_LISTING_FAILED = "Could not delete this job. Try again.";
+
+/** The toast after deleting a job the Student added. */
+export function manualListingDeletedToast(tracked: boolean | null): string {
+  return tracked ? "Job and its Application deleted." : "Job deleted.";
+}
