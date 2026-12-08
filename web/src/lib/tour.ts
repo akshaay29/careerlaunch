@@ -59,55 +59,94 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
+/** A step with the selector that matched when it was last resolved (it keeps its whole
+ * `anchors` list, so a breakpoint change can pick another candidate). */
 export type ResolvedStep = TourStep & { anchor: string };
+
+type IsAvailable = (selector: string) => boolean;
+
+/** The first candidate with a visible element right now, or null (a throwing check is "no"). */
+export function firstAvailableAnchor(
+  anchors: readonly string[],
+  isAvailable: IsAvailable,
+): string | null {
+  const found = anchors.find((selector) => {
+    try {
+      return isAvailable(selector);
+    } catch {
+      return false;
+    }
+  });
+  return found ?? null;
+}
 
 /** The steps that have an anchor right now, each with the selector that matched. A step whose
  * anchors are all missing (or hidden) is skipped. */
-export function resolveTourSteps(
-  steps: readonly TourStep[],
-  isAvailable: (selector: string) => boolean,
-): ResolvedStep[] {
+export function resolveTourSteps(steps: readonly TourStep[], isAvailable: IsAvailable): ResolvedStep[] {
   const out: ResolvedStep[] = [];
   for (const step of steps) {
-    const anchor = step.anchors.find((selector) => {
-      try {
-        return isAvailable(selector);
-      } catch {
-        return false;
-      }
-    });
-    if (anchor !== undefined) out.push({ ...step, anchor });
+    const anchor = firstAvailableAnchor(step.anchors, isAvailable);
+    if (anchor !== null) out.push({ ...step, anchor });
   }
   return out;
 }
 
 /**
- * The step to show when moving from `from` by `direction` (+1 Next, -1 Back, 0 "this one"):
- * the first step that way whose anchor is still there. null when none is left (Next: the tour
- * is over; Back: stay where you are).
+ * The step to show when moving from `from` by `direction` (+1 Next, -1 Back, 0 "this one"),
+ * with its anchor re-resolved from its candidates (the layout may have changed since the tour
+ * started): the first step that way with a visible candidate. null when none is left (Next:
+ * the tour is over; Back: stay where you are).
  */
 export function nextAvailableIndex(
-  steps: readonly { anchor: string }[],
+  steps: readonly { anchors: readonly string[] }[],
   from: number,
   direction: 1 | -1 | 0,
-  isAvailable: (selector: string) => boolean,
-): number | null {
+  isAvailable: IsAvailable,
+): { index: number; anchor: string } | null {
   const step = direction === 0 ? 1 : direction;
   for (let i = from + direction; i >= 0 && i < steps.length; i += step) {
-    let ok = false;
-    try {
-      ok = isAvailable(steps[i].anchor);
-    } catch {
-      ok = false;
-    }
-    if (ok) return i;
+    const anchor = firstAvailableAnchor(steps[i].anchors, isAvailable);
+    if (anchor !== null) return { index: i, anchor };
   }
   return null;
+}
+
+/**
+ * After a resize (e.g. a breakpoint swapped the desktop nav for the menu button): the current
+ * step with its anchor re-resolved, else the nearest later step, else the nearest earlier one.
+ * null when no step has an anchor any more (the popover then stays put as a bottom sheet).
+ */
+export function reresolveCurrent(
+  steps: readonly { anchors: readonly string[] }[],
+  index: number,
+  isAvailable: IsAvailable,
+): { index: number; anchor: string } | null {
+  return (
+    nextAvailableIndex(steps, index, 0, isAvailable) ??
+    nextAvailableIndex(steps, index, -1, isAvailable)
+  );
+}
+
+/** `steps` with step `index` pointing at `anchor` (the same array when nothing changed). */
+export function withStepAnchor<S extends { anchor: string }>(
+  steps: readonly S[],
+  index: number,
+  anchor: string,
+): readonly S[] {
+  if (steps[index]?.anchor === anchor) return steps;
+  return steps.map((s, i) => (i === index ? { ...s, anchor } : s));
 }
 
 /** "Step 2 of 5" (index is 0-based). */
 export function stepCountText(index: number, total: number): string {
   return `Step ${index + 1} of ${total}`;
+}
+
+/** What the step's live region announces: the count, and on the last step that Done ends it
+ * (the main button's label changes from Next to Done there). */
+export function stepAnnouncement(index: number, total: number): string {
+  const count = stepCountText(index, total);
+  return index === total - 1 ? `${count}. Last step: Done closes the tour.` : count;
 }
 
 // ------------------------------------------------------------------------------ storage
@@ -171,6 +210,25 @@ export function writeTourRecord(
   }
 }
 
+/** What should open the tour once the dashboard has settled: a replay that was asked for
+ * (`?tour=1` or "Take the tour"), the first-run auto-start, or nothing. The auto-start needs
+ * Preferences that were actually read (`canAutoStart`) and a browser with no record. */
+export function tourRequest(input: {
+  replay: boolean;
+  canAutoStart: boolean;
+  memory: TourMemory;
+}): "replay" | "auto" | null {
+  if (input.replay) return "replay";
+  if (input.canAutoStart && shouldAutoStart(input.memory)) return "auto";
+  return null;
+}
+
+/** Whether a request starts once the cards have settled: a replay always; the auto-start
+ * only when no card shows a problem (an error or "session ended"). */
+export function startsAfterSettle(request: "replay" | "auto", cardProblem: boolean): boolean {
+  return request === "replay" || !cardProblem;
+}
+
 /** Whether a URL query asks for a replay (`?tour=…`, any value). */
 export function wantsReplay(search: string): boolean {
   try {
@@ -195,4 +253,21 @@ export function tourPlacement(
   if (rect.bottom <= 0 || rect.right <= 0) return "sheet";
   if (rect.top >= viewport.height || rect.left >= viewport.width) return "sheet";
   return "anchored";
+}
+
+/**
+ * The one placement computation for a step: whether it is anchored or a bottom sheet, and the
+ * box the popover is positioned against (the element's own box, or a point at the bottom
+ * centre of the viewport for a sheet). The virtual anchor and the popover's width both use it,
+ * so they never disagree.
+ */
+export function tourAnchorBox(
+  rect: Box | null,
+  viewport: { width: number; height: number },
+): { placement: "anchored" | "sheet"; x: number; y: number; width: number; height: number } {
+  const placement = tourPlacement(rect, viewport);
+  if (placement === "anchored" && rect !== null) {
+    return { placement, x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+  }
+  return { placement: "sheet", x: viewport.width / 2, y: viewport.height - 8, width: 0, height: 0 };
 }

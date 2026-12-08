@@ -179,7 +179,8 @@ export class CardErrorBoundary extends Component<BoundaryProps, { failed: boolea
   }
 }
 
-/** A card's failure: signed out (Log in again) or an error with Try again. */
+/** A card's failure: signed out (Log in again) or an error with Try again. `data-card-problem`
+ * tells the first-run tour not to start by itself over it. */
 export function CardProblem({
   load,
   what,
@@ -193,7 +194,7 @@ export function CardProblem({
 }) {
   if (load.kind === "signed-out") {
     return (
-      <Alert variant="warning">
+      <Alert variant="warning" data-card-problem="signed-out">
         <AlertDescription className="text-foreground">
           Your session has ended. <LogInAgainLink />
         </AlertDescription>
@@ -201,7 +202,7 @@ export function CardProblem({
     );
   }
   return (
-    <Alert variant="destructive">
+    <Alert variant="destructive" data-card-problem="error">
       <AlertDescription className="flex flex-col items-start gap-2">
         <p role="alert" className="text-destructive">
           Could not load {what} ({load.message}).
