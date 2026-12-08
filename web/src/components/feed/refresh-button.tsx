@@ -7,6 +7,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { type RefreshStatus, getRefreshStatus, refreshListings } from "@/api";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
+import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
@@ -59,8 +60,14 @@ export function RefreshButton({
   const [stopped, setStopped] = useState<Stopped>(null);
   // How the run followed here ended ("Done — 23 Listings collected."), until the next start.
   const [finished, setFinished] = useState<{ text: string; ok: boolean } | null>(null);
-  // A followed run just succeeded: the button's ring pulses once.
+  // A followed run just succeeded: the button's ring pulses once (never under reduced motion).
+  const reduced = useReducedMotion();
+  const reducedRef = useRef(reduced);
+  useEffect(() => {
+    reducedRef.current = reduced;
+  }, [reduced]);
   const [pulse, setPulse] = useState(false);
+  if (reduced && pulse) setPulse(false);
   // Read when rendering the countdown; set from timers and responses, never during render.
   const [now, setNow] = useState(0);
 
@@ -128,7 +135,7 @@ export function RefreshButton({
       if (following.current !== null && following.current === next.run_id) {
         if (next.state === "succeeded") {
           setFinished({ text: doneMessage(next.added), ok: true });
-          setPulse(true);
+          if (!reducedRef.current) setPulse(true);
           toast(doneMessage(next.added));
           requestReload();
         } else if (next.state === "failed") {
