@@ -109,6 +109,8 @@ const OUTCOMES: Record<string, string> = {
   run_cap: "Skipped: estimate above your per-run cap",
   monthly_cap: "Skipped: would pass your monthly cap",
   platform_cap: "Skipped: the platform's monthly limit is reached",
+  in_progress: "Skipped: another collection was running",
+  cooldown: "Skipped: collected less than 6 hours earlier",
 };
 
 const FAILURES: Record<string, string> = {

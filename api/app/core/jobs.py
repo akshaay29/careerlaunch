@@ -187,12 +187,18 @@ def task(
     *,
     queue: str = DEFAULT_QUEUE,
     retry: RetryPolicy | None = DEFAULT_RETRY,
+    on_final_failure: Callable[..., Awaitable[Any]] | None = None,
 ) -> Callable[[Callable[..., Awaitable[Any]]], JobTask]:
     """Register an async task. Each run records ``job.succeeded`` or ``job.failed`` in
-    ``ops_events`` in its own transaction. ``retry=None`` disables retries."""
+    ``ops_events`` in its own transaction. ``retry=None`` disables retries.
+
+    ``on_final_failure`` (called with the job's ids) runs when an attempt raises and no
+    retry is left, so a task can give up cleanly (e.g. mark its row failed). Its own error is
+    logged, never raised. A job failed by :func:`retry_stalled` does not call it."""
     _check_task_name(name)
     _check_queue(queue)
     strategy = retry.to_strategy() if retry is not None else None
+    max_runs = retry.max_attempts if retry is not None else 1
 
     def decorator(func: Callable[..., Awaitable[Any]]) -> JobTask:
         if not inspect.iscoroutinefunction(func):
@@ -207,6 +213,11 @@ def task(
                     await _record_job_event("job.failed", name, context, ids)
                 except Exception:
                     logger.exception("job_event_record_failed", extra={"task": name})
+                if on_final_failure is not None and context.job.attempts + 1 >= max_runs:
+                    try:
+                        await on_final_failure(**ids)
+                    except Exception:
+                        logger.exception("job_final_failure_hook_failed", extra={"task": name})
                 raise
             try:
                 await _record_job_event("job.succeeded", name, context, ids)
@@ -291,6 +302,24 @@ _JOB_PENDING = text(
         )
     """
 )
+
+
+_JOB_ACTIVE = text(
+    """
+    SELECT EXISTS (SELECT 1 FROM job_outbox WHERE key LIKE :prefix ESCAPE '!')
+        OR EXISTS (
+            SELECT 1 FROM procrastinate_jobs
+            WHERE queueing_lock LIKE :prefix ESCAPE '!' AND status IN ('todo', 'doing')
+        )
+    """
+)
+
+
+async def job_active(session: AsyncSession, key_prefix: str) -> bool:
+    """Whether a job whose key starts with ``key_prefix`` is waiting (outbox or ``todo``) or
+    running (``doing``), e.g. any attempt-scoped poll of one entity."""
+    escaped = key_prefix.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    return bool((await session.execute(_JOB_ACTIVE, {"prefix": f"{escaped}%"})).scalar())
 
 
 async def job_pending(session: AsyncSession, key: str) -> bool:

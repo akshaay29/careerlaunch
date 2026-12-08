@@ -23,6 +23,7 @@ import {
   savePreferences,
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
 import { ListingCard } from "@/components/listings/listing-card";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
@@ -574,6 +575,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     const mine = generation.current;
     fetchFeed(controlsFromSearch(search)).then((next) => showFirst(next, search, mine));
   }, [search, showFirst]);
+
+  // "Refresh now" collected new Listings: reload the first page (what is shown stays meanwhile).
+  const { token: reloadToken } = useFeedRefresh();
+  useEffect(() => {
+    if (reloadToken === 0) return;
+    void fetchFirst(latestSearch.current);
+  }, [reloadToken, fetchFirst]);
 
   function navigate(next: FeedControls) {
     router.replace(feedHref(next), { scroll: false });

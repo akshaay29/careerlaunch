@@ -18,6 +18,7 @@ from app.core.jobs import (
     drain_priority_after_response,
     enqueue,
     flush_outbox,
+    job_active,
     retry_stalled,
     scheduler_tick,
     task,
@@ -60,6 +61,22 @@ async def flaky(*, item_id: uuid.UUID) -> None:
 
 @task("tests.always_fails", retry=RetryPolicy(max_attempts=2, exponential_wait=0))
 async def always_fails(*, item_id: uuid.UUID) -> None:
+    raise RuntimeError("permanent")
+
+
+FINAL_FAILURES: list[uuid.UUID] = []
+
+
+async def _record_final_failure(*, item_id: uuid.UUID) -> None:
+    FINAL_FAILURES.append(item_id)
+
+
+@task(
+    "tests.fails_with_hook",
+    retry=RetryPolicy(max_attempts=2, exponential_wait=0),
+    on_final_failure=_record_final_failure,
+)
+async def fails_with_hook(*, item_id: uuid.UUID) -> None:
     raise RuntimeError("permanent")
 
 
@@ -367,6 +384,34 @@ async def test_retries_stop_at_max_attempts() -> None:
     await drain()
     assert await _scalar("SELECT status::text FROM procrastinate_jobs") == "failed"
     assert await _scalar("SELECT count(*) FROM ops_events WHERE kind = 'job.failed'") == 2
+
+
+async def test_job_active_matches_a_key_prefix() -> None:
+    item = uuid.uuid4()
+    key = _key("tests.record_run", item, "3")
+    async with get_sessionmaker()() as session:
+        assert not await job_active(session, f"tests.record_run:item:{item}")
+    await _enqueue_and_commit(record_run, key, item_id=item)
+    async with get_sessionmaker()() as session:
+        assert await job_active(session, f"tests.record_run:item:{item}")  # in the outbox
+    await flush_outbox()
+    async with get_sessionmaker()() as session:
+        assert await job_active(session, f"tests.record_run:item:{item}")  # todo
+        assert not await job_active(session, f"tests.record_run:item:{uuid.uuid4()}")
+    await drain()
+    async with get_sessionmaker()() as session:
+        assert not await job_active(session, f"tests.record_run:item:{item}")  # done
+
+
+async def test_final_failure_hook_runs_once_after_the_last_retry() -> None:
+    FINAL_FAILURES.clear()
+    item = uuid.uuid4()
+    await _enqueue_and_commit(fails_with_hook, _key("tests.fails_with_hook", item), item_id=item)
+    await drain()  # the retry has no wait: usually both attempts run in this drain
+    await drain()
+    assert FINAL_FAILURES == [item]  # only the last attempt calls the hook
+    assert await _scalar("SELECT count(*) FROM ops_events WHERE kind = 'job.failed'") == 2
+    assert await _scalar("SELECT status::text FROM procrastinate_jobs") == "failed"
 
 
 def test_default_retry_policy_is_exponential_five_attempts() -> None:

@@ -130,6 +130,124 @@ def test_unknown_actor_is_a_value_error() -> None:
         ls.run_input("someone/else", SourceQuery(role_titles=("x",)))
 
 
+# --------------------------------------------------------------------------- remote filter
+
+REMOTE_URL = (
+    "https://www.linkedin.com/jobs/search/?keywords=Backend+Intern+remote&location=Worldwide"
+    "&geoId=92000000&f_TPR=r604800"
+)
+LOCATED_URL = (
+    "https://www.linkedin.com/jobs/search/?keywords=Backend+Intern&location=India&f_TPR=r604800"
+)
+
+
+def test_remote_search_urls_are_recognised() -> None:
+    assert ls.is_remote_search_url(REMOTE_URL)
+    built = ls.run_input(PRIMARY, SourceQuery(role_titles=("Remote Engineer",)))["urls"]
+    assert [ls.is_remote_search_url(u) for u in built] == [False, True]
+    assert not ls.is_remote_search_url(LOCATED_URL)
+    # A title ending in "remote" searched in a real place is a located search.
+    assert not ls.is_remote_search_url(
+        "https://www.linkedin.com/jobs/search/?keywords=Backend+remote&location=India"
+    )
+    for odd in (None, 3, "", "not a url", "https://x.test/?geoId=92000000"):
+        assert not ls.is_remote_search_url(odd)
+
+
+def test_remote_search_keeps_only_items_that_say_remote() -> None:
+    items = [
+        # Says remote in the location: kept as it is.
+        curious_item(1, inputUrl=REMOTE_URL, location="Remote", descriptionText="Python."),
+        # Says it only in the description: kept, its location marked (Remote).
+        curious_item(2, inputUrl=REMOTE_URL, location="London, UK",
+                     descriptionText="This role is fully REMOTE across Europe."),
+        # Work from home / WFH in the title or description.
+        curious_item(3, inputUrl=REMOTE_URL, title="SDE (Work-From-Home)", location="Pune"),
+        curious_item(4, inputUrl=REMOTE_URL, location="Pune", descriptionText="WFH Fridays"),
+        # Never says remote: an onsite job the guest search returned anyway.
+        curious_item(5, inputUrl=REMOTE_URL, location="Austin, TX", descriptionText="Onsite."),
+        # "Remotely" is not the word remote.
+        curious_item(6, inputUrl=REMOTE_URL, location="Austin, TX",
+                     descriptionText="Managed remotely."),
+        # Says it is NOT remote.
+        curious_item(7, inputUrl=REMOTE_URL, location="Remote friendly office",
+                     descriptionText="This is not remote."),
+        curious_item(8, inputUrl=REMOTE_URL, location="NYC",
+                     descriptionText="Remote? No remote work, sorry."),
+        # From a located search: never filtered.
+        curious_item(9, inputUrl=LOCATED_URL, location="Bengaluru", descriptionText="Onsite."),
+        # No inputUrl at all: kept as it is.
+        curious_item(10, location="Bengaluru", descriptionText="Onsite."),
+    ]
+    mapped = ls.map_items(PRIMARY, items)
+    ids = [int(d.source_job_id) - 3692563200 for d in mapped.drafts]
+    assert ids == [1, 2, 3, 4, 9, 10]
+    assert (mapped.unmappable, mapped.not_remote) == (0, 4)
+    locations = {int(d.source_job_id) - 3692563200: d.location_raw for d in mapped.drafts}
+    assert locations == {
+        1: "Remote",
+        2: "London, UK (Remote)",
+        3: "Pune",  # the title says it
+        4: "Pune (Remote)",
+        9: "Bengaluru",
+        10: "Bengaluru",
+    }
+    # The port's single rejected count includes the not-remote items.
+    drafts, rejected = ls.drafts_from_items(PRIMARY, [*items, "not an object"])
+    assert len(drafts) == 6 and rejected == 5
+
+
+def test_a_dropped_remote_copy_never_hides_the_located_copy() -> None:
+    items = [
+        curious_item(1, inputUrl=REMOTE_URL, descriptionText="Onsite only."),
+        curious_item(1, inputUrl=LOCATED_URL, descriptionText="Onsite only."),
+    ]
+    drafts, rejected = ls.drafts_from_items(PRIMARY, items)
+    assert [d.location_raw for d in drafts] == ["Bengaluru, Karnataka, India"]
+    assert rejected == 1
+
+
+def test_the_remote_label_respects_the_location_cap() -> None:
+    long_place = "x" * 400
+    (d,), _ = ls.drafts_from_items(
+        PRIMARY,
+        [curious_item(1, inputUrl=REMOTE_URL, location=long_place, descriptionText="remote")],
+    )
+    assert d.location_raw.endswith(" (Remote)")
+    assert len(d.location_raw) == ls.MAX_LOCATION_CHARS
+    (empty,), _ = ls.drafts_from_items(
+        PRIMARY, [curious_item(2, inputUrl=REMOTE_URL, location="", descriptionText="remote")]
+    )
+    assert empty.location_raw == "Remote"
+
+
+def test_harvestapi_remote_located_items_are_filtered() -> None:
+    def item(n: int, place: str, workplace: str = "on_site", **extra: object) -> dict:
+        return harvest_item(
+            n, location={"linkedinText": place}, workplaceType=workplace, **extra
+        )
+
+    items = [
+        item(1, "Remote", "remote"),  # remote by workplace type: kept
+        item(2, "Remote", descriptionText="Fully remote team."),  # says so: kept
+        item(3, "Worldwide", descriptionText="Office in Paris."),  # neither: dropped
+        item(4, "Remote", descriptionText="Hybrid, not remote."),  # says not: dropped
+        item(5, "Remote", workRemoteAllowed=True, descriptionText="Office."),  # flag: kept
+        item(6, "Pune, India", descriptionText="Office."),  # a located search: kept
+        item(7, "Berlin", "remote"),  # remote elsewhere: kept and labelled
+    ]
+    mapped = ls.map_items(FALLBACK, items)
+    places = {int(d.source_job_id) - 4227647589: d.location_raw for d in mapped.drafts}
+    assert places == {
+        1: "Remote",
+        2: "Remote",
+        5: "Remote",
+        6: "Pune, India",
+        7: "Berlin (Remote)",
+    }
+    assert mapped.not_remote == 2 and mapped.unmappable == 0
+
+
 # --------------------------------------------------------------------------- input
 
 
@@ -147,6 +265,10 @@ def _no_credentials(value: object) -> None:
         assert word not in text
 
 
+def _q(url: str) -> dict[str, list[str]]:
+    return parse_qs(urlsplit(url).query)
+
+
 def test_curious_coder_input() -> None:
     run_input = ls.run_input(PRIMARY, QUERY)
     _no_credentials(run_input)
@@ -158,32 +280,174 @@ def test_curious_coder_input() -> None:
         "autoConvertToAiSearch",
     }
     assert run_input["scrapeCompany"] is False and run_input["splitByLocation"] is False
+    # "Remote" in the Preferences is covered by the worldwide-remote search: 2 titles x
+    # (Bengaluru + remote), the budget split evenly.
     assert len(run_input["urls"]) == 4 and run_input["limitPerSource"] == 25
     parts = urlsplit(run_input["urls"][0])
     assert f"{parts.scheme}://{parts.netloc}{parts.path}" == "https://www.linkedin.com/jobs/search/"
-    q = parse_qs(parts.query)
-    assert q == {
+    assert _q(run_input["urls"][0]) == {
         "keywords": ["Backend Intern"],
         "location": ["Bengaluru"],
         "f_TPR": ["r604800"],
         "f_JT": ["I,F"],
     }
+    # The remote search: "<title> remote" worldwide, no f_WT (LinkedIn ignores it).
+    assert _q(run_input["urls"][1]) == {
+        "keywords": ["Backend Intern remote"],
+        "location": ["Worldwide"],
+        "geoId": ["92000000"],
+        "f_TPR": ["r604800"],
+        "f_JT": ["I,F"],
+    }
+    assert run_input["autoConvertToAiSearch"] is False  # f_JT stays a URL filter
+    assert [_q(u)["keywords"][0] for u in run_input["urls"]] == [
+        "Backend Intern",
+        "Backend Intern remote",
+        "Data Analyst",
+        "Data Analyst remote",
+    ]
 
 
 def test_curious_coder_input_without_locations_or_types() -> None:
+    """No Preferences location: India (any work mode) plus worldwide remote."""
     run_input = ls.run_input(PRIMARY, SourceQuery(role_titles=("SDE",), limit=50))
-    (url,) = run_input["urls"]
-    assert parse_qs(urlsplit(url).query) == {"keywords": ["SDE"], "f_TPR": ["r604800"]}
-    assert run_input["limitPerSource"] == 50
+    india, remote = run_input["urls"]
+    assert _q(india) == {"keywords": ["SDE"], "location": ["India"], "f_TPR": ["r604800"]}
+    assert _q(remote) == {
+        "keywords": ["SDE remote"],
+        "location": ["Worldwide"],
+        "geoId": ["92000000"],
+        "f_TPR": ["r604800"],
+    }
+    assert run_input["limitPerSource"] == 25  # half the budget each
 
 
-def test_searches_are_capped() -> None:
+def test_only_the_remote_search_is_worldwide_remote() -> None:
+    query = SourceQuery(role_titles=("a", "b"), locations=("Pune", "Delhi"), limit=60)
+    urls = ls.run_input(PRIMARY, query)["urls"]
+    assert len(urls) == 6
+    assert not any("f_WT" in _q(u) for u in urls)
+    remote = [u for u in urls if ls.is_remote_search_url(u)]
+    assert [_q(u)["keywords"][0] for u in remote] == ["a remote", "b remote"]
+    assert all(_q(u)["location"] == ["Worldwide"] for u in remote)
+    assert {_q(u)["location"][0] for u in urls if u not in remote} == {"Pune", "Delhi"}
+
+
+def test_remote_like_and_duplicate_locations_are_folded() -> None:
     query = SourceQuery(
-        role_titles=tuple(f"t{i}" for i in range(5)),
-        locations=tuple(f"l{i}" for i in range(5)),
+        role_titles=("a",),
+        locations=("Remote", "pune", "Pune", " Work  from home ", "ANYWHERE", "WFH"),
+    )
+    plan = ls.plan_searches(query)
+    assert plan.titles == ("a",) and plan.locations == ("pune",)
+    only_remote = SourceQuery(role_titles=("a",), locations=("Remote", "Worldwide"))
+    assert ls.plan_searches(only_remote).locations == ("India",)
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Remote, India", "India"),
+        ("India (Remote)", "India"),
+        ("Remote - India", "India"),
+        ("WFH Bangalore", "Bangalore"),
+        ("Pune / Remote", "Pune"),
+        ("work-from-home, Hyderabad", "Hyderabad"),
+        ("Anywhere in India", "India"),
+        ("remote", None),
+        ("  (Remote)  ", None),
+        ("Work From Home", None),
+        ("Bengaluru, Karnataka, India", "Bengaluru, Karnataka, India"),
+        ("Remotely", "Remotely"),  # a whole word only
+        ("   ", None),
+    ],
+)
+def test_remote_words_are_stripped_from_locations(raw: str, expected: str | None) -> None:
+    assert ls.clean_location(raw) == expected
+
+
+def test_remote_ish_locations_search_their_remainder_once() -> None:
+    query = SourceQuery(
+        role_titles=("a",), locations=("Remote, India", "India (Remote)", "Remote")
+    )
+    plan = ls.plan_searches(query)
+    assert plan.locations == ("India",)
+    assert plan.searches == (("a", "India"), ("a", None))
+
+
+def _query(titles: int, locations: int) -> SourceQuery:
+    return SourceQuery(
+        role_titles=tuple(f"t{i}" for i in range(titles)),
+        locations=tuple(f"l{i}" for i in range(locations)),
         limit=100,
     )
-    assert len(ls.run_input(PRIMARY, query)["urls"]) == ls.MAX_SEARCHES
+
+
+# (titles, Preferences locations) -> (locations kept, titles with the remote search)
+_BUDGET = {
+    (1, 0): (1, 1),  # India
+    (1, 1): (1, 1),
+    (1, 3): (3, 1),
+    (1, 9): (9, 1),
+    (5, 0): (1, 5),
+    (5, 1): (1, 5),
+    (5, 3): (1, 5),
+    (5, 9): (1, 5),
+    (9, 0): (1, 1),
+    (9, 1): (1, 1),
+    (9, 3): (1, 1),
+    (9, 9): (1, 1),
+    (10, 0): (1, 0),
+    (10, 1): (1, 0),
+    (10, 3): (1, 0),
+    (10, 9): (1, 0),
+}
+
+
+@pytest.mark.parametrize(("titles", "locations"), sorted(_BUDGET))
+def test_every_title_is_searched_within_the_budget(titles: int, locations: int) -> None:
+    """Locations shrink first (down to one); then the remote search goes on as many titles
+    as still fit, the first ones first. Every title is always searched in a location."""
+    kept, remote = _BUDGET[(titles, locations)]
+    plan = ls.plan_searches(_query(titles, locations))
+    assert plan.titles == tuple(f"t{i}" for i in range(titles))
+    assert len(plan.locations) == kept
+    assert plan.locations == (("India",) if locations == 0 else tuple(f"l{i}" for i in range(kept)))
+    assert len(plan.searches) == titles * kept + remote <= ls.MAX_SEARCHES
+    assert [t for t, place in plan.searches if place is None] == [f"t{i}" for i in range(remote)]
+    for title in plan.titles:
+        assert {place for t, place in plan.searches if t == title} >= set(plan.locations)
+    assert plan.counts() == {
+        "searches": titles * kept + remote,
+        "titles_dropped": 0,
+        "locations_dropped": max(0, locations - kept),
+        "remote_dropped": titles - remote,
+    }
+    urls = ls.run_input(PRIMARY, _query(titles, locations))["urls"]
+    assert len(urls) == len(plan.searches)
+    assert ls.search_counts(PRIMARY, _query(titles, locations)) == plan.counts()
+
+
+def test_the_remote_search_exists_whenever_titles_are_under_the_cap() -> None:
+    for titles in range(1, ls.MAX_SEARCHES):
+        for locations in (0, 1, 3, 9, 20):
+            assert ls.plan_searches(_query(titles, locations)).remote_titles >= 1
+
+
+def test_titles_past_the_cap_are_dropped_and_counted() -> None:
+    plan = ls.plan_searches(_query(12, 2))
+    assert len(plan.titles) == ls.MAX_SEARCHES and plan.titles[-1] == "t9"
+    assert plan.counts() == {
+        "searches": 10,
+        "titles_dropped": 2,
+        "locations_dropped": 1,
+        "remote_dropped": 10,
+    }
+
+
+def test_duplicate_titles_are_searched_once() -> None:
+    plan = ls.plan_searches(SourceQuery(role_titles=("SDE", "sde", " SDE ")))
+    assert plan.titles == ("SDE",)
 
 
 def test_harvestapi_input_never_sets_the_cookie() -> None:
@@ -199,32 +463,42 @@ def test_harvestapi_input_never_sets_the_cookie() -> None:
         "sortBy": "date",
     }
     minimal = ls.run_input(FALLBACK, SourceQuery(role_titles=("SDE",), limit=10))
-    assert minimal == {"jobTitles": ["SDE"], "maxItems": 10, "postedLimit": "week", "sortBy": "date"}
+    assert minimal == {
+        "jobTitles": ["SDE"],
+        "locations": ["India", "Remote"],
+        "maxItems": 5,
+        "postedLimit": "week",
+        "sortBy": "date",
+    }
 
 
 def test_harvestapi_input_respects_max_searches() -> None:
-    query = SourceQuery(
-        role_titles=tuple(f"t{i}" for i in range(6)),
-        locations=("l0", "l1", "l2", "l3"),
-        limit=100,
-    )
+    """harvestapi searches every title in every location, so "Remote" is searched only when
+    the plan gives every title its remote search."""
+    query = _query(4, 4)  # 4 titles x (1 location + remote) = 8
     run_input = ls.run_input(FALLBACK, query)
-    assert run_input["jobTitles"] == ["t0", "t1"] and run_input["locations"] == [
-        "l0",
-        "l1",
-        "l2",
-        "l3",
-    ]
-    assert len(run_input["jobTitles"]) * len(run_input["locations"]) <= ls.MAX_SEARCHES
+    assert run_input["jobTitles"] == ["t0", "t1", "t2", "t3"]
+    assert run_input["locations"] == ["l0", "Remote"]
     assert run_input["maxItems"] == 13  # ceil(100 / 8)
-    # Same choice as the primary actor's searches.
-    urls = ls.run_input(PRIMARY, query)["urls"]
-    assert len(urls) == 8
+    assert ls.search_counts(FALLBACK, query) == {
+        "searches": 8,
+        "titles_dropped": 0,
+        "locations_dropped": 3,
+        "remote_dropped": 0,
+    }
+    six = _query(6, 0)  # the remote search fits only 4 of 6 titles: none for harvestapi
+    run_input = ls.run_input(FALLBACK, six)
+    assert run_input["jobTitles"] == [f"t{i}" for i in range(6)]
+    assert run_input["locations"] == ["India"]
+    assert ls.search_counts(FALLBACK, six)["remote_dropped"] == 6
+    assert ls.search_counts(PRIMARY, six)["remote_dropped"] == 2
     many_locations = SourceQuery(
         role_titles=("a", "b"), locations=tuple(f"l{i}" for i in range(12)), limit=10
     )
     capped = ls.run_input(FALLBACK, many_locations)
-    assert capped["jobTitles"] == ["a"] and len(capped["locations"]) == ls.MAX_SEARCHES
+    assert capped["jobTitles"] == ["a", "b"]
+    assert capped["locations"] == ["l0", "l1", "l2", "l3", "Remote"]
+    assert len(capped["jobTitles"]) * len(capped["locations"]) == ls.MAX_SEARCHES
 
 
 @pytest.mark.parametrize(
