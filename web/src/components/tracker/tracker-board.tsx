@@ -144,6 +144,15 @@ const collisionDetection: CollisionDetection = (args) =>
 
 const HANDLE_ATTR = "data-board-handle";
 
+const OPEN_OVERLAY = '[role="menu"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+
+/** After the Offer dialog closes: if no menu or dialog is open, make sure the page takes
+ * pointer events again (a modal layer that closed under another can leave `none` behind). */
+function releasePointerLock() {
+  if (document.querySelector(OPEN_OVERLAY)) return;
+  if (document.body.style.pointerEvents === "none") document.body.style.pointerEvents = "";
+}
+
 function focusHandle(id: string) {
   const handle = document.querySelector<HTMLElement>(`[${HANDLE_ATTR}="${CSS.escape(id)}"]`);
   handle?.focus();
@@ -184,6 +193,9 @@ function MoveMenu({
   if (item.allowed_next.length === 0) return null;
   return (
     <DropdownMenu
+      // Not modal: a modal menu locks the page's pointer events, and the Offer dialog opening
+      // from it could inherit that lock and leave the page unclickable after Cancel.
+      modal={false}
       onOpenChange={(open) => {
         if (open) chosen.current = false;
       }}
@@ -534,9 +546,11 @@ export function TrackerBoard({
     if (!canDrop(item, to)) return;
     if (needsConfirmation(to)) {
       offerCard.current = item.id;
-      setPendingOffer({ item, to });
-    }
-    else void move(item, to);
+      // Opened once the menu (if it was the menu) has closed, so the two layers never overlap.
+      window.setTimeout(() => {
+        if (mounted.current) setPendingOffer({ item, to });
+      }, 0);
+    } else void move(item, to);
   }
 
   const find = useCallback(
@@ -712,6 +726,7 @@ export function TrackerBoard({
               focusHandle(offerCard.current);
               offerCard.current = null;
             }
+            window.requestAnimationFrame(releasePointerLock);
           }}
         >
           <AlertDialogHeader>
