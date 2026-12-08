@@ -4,6 +4,7 @@ seed script, on the FakeProviderRunner. One test (or more) per row of the I/O ma
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from pydantic import SecretStr
@@ -77,7 +78,11 @@ async def test_collect_starts_a_run(
     located, remote = call.run_input["urls"]
     assert "keywords=Backend+Engineering+Intern" in located and "f_JT=I" in located
     assert "location=Bengaluru" in located and "f_WT" not in located
-    assert "location=Worldwide" in remote and "f_WT=2" in remote
+    remote_query = parse_qs(urlsplit(remote).query)
+    assert remote_query["keywords"] == ["Backend Engineering Intern remote"]
+    assert remote_query["location"] == ["Worldwide"]
+    assert remote_query["geoId"] == ["92000000"]
+    assert "f_WT" not in remote_query
     assert "cookie" not in repr(call.run_input).lower()
 
     row = runs_db.run(outcome.run_id)
@@ -541,6 +546,12 @@ async def test_seed_run_fills_the_pool(
         get_settings.cache_clear()
     (call,) = runner.started
     assert call.token == SEED_TOKEN and call.max_items == 20
+    # The seed run searches the location and worldwide remote too.
+    searches = [parse_qs(urlsplit(u).query) for u in call.run_input["urls"]]
+    assert [(q["keywords"][0], q["location"][0], q.get("geoId")) for q in searches] == [
+        ("SDE Intern", "Pune", None),
+        ("SDE Intern remote", "Worldwide", ["92000000"]),
+    ]
     (row,) = runs_db.runs()
     assert row["owner_id"] is None and row["run_key"].startswith("seed:")
     assert row["status"] == "succeeded" and (row["ingested"], row["rejected"]) == (4, 1)
