@@ -75,6 +75,7 @@ import {
   shouldSettle,
   refreshDelay,
   withPendingMoves,
+  BOARD_SCROLLER_CLASS,
   BOARD_TRUNCATED_MESSAGE,
   acceptingColumns,
   announceCancel,
@@ -797,7 +798,7 @@ export function TrackerBoard({
 
   if (load.kind === "loading") {
     return (
-      <div role="status" className="flex gap-3 overflow-hidden" data-testid="board-loading">
+      <div role="status" className="relative flex gap-3 overflow-hidden" data-testid="board-loading">
         <p className="sr-only">Loading your board…</p>
         {STATUSES.slice(0, 4).map((s) => (
           <div key={s} className="flex w-[min(17.5rem,80vw)] shrink-0 flex-col gap-3 rounded-xl border bg-muted/40 p-3" aria-hidden="true">
@@ -837,7 +838,7 @@ export function TrackerBoard({
   const columns = groupByStatus(load.items);
   const active = activeId ? (load.items.find((i) => i.id === activeId) ?? null) : null;
   return (
-    <div ref={boardRef} className="flex flex-col gap-3" data-testid="tracker-board">
+    <div ref={boardRef} className="flex min-w-0 flex-col gap-3" data-testid="tracker-board">
       {load.items.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Inbox className="size-4" aria-hidden="true" />
@@ -876,7 +877,7 @@ export function TrackerBoard({
         }}
       >
         <div
-          className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none"
+          className={BOARD_SCROLLER_CLASS}
           role="group"
           aria-label="Applications by Status"
         >

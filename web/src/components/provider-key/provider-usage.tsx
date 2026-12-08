@@ -238,7 +238,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
           {usage.runs.length === 0 ? (
             <EmptyState icon={History} description="No collection runs yet." className="py-6" />
           ) : (
-            <div className="overflow-x-auto rounded-lg border">
+            <div className="relative overflow-x-auto rounded-lg border">
               <table className="w-full text-left text-sm" data-testid="provider-usage-runs">
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
                   <tr>

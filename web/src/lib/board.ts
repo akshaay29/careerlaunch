@@ -88,6 +88,19 @@ export function columnHeadingId(status: ApplicationStatus): string {
   return `board-column-${status}`;
 }
 
+// --------------------------------------------------------------------------- layout
+
+/**
+ * The column strip: the only thing on the board that scrolls sideways, with snap on phones.
+ * `relative` is load-bearing: it makes the strip the containing block of the absolutely
+ * positioned `sr-only` text inside the columns (each column's "Applications" count label).
+ * Without it their containing block is outside the strip, its overflow does not clip them, and
+ * they stretch the whole document to the strip's full width (1731 px on a 412 px phone).
+ * `min-w-0` lets a flex parent shrink it below its columns' width.
+ */
+export const BOARD_SCROLLER_CLASS =
+  "relative -mx-4 flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
+
 // --------------------------------------------------------------------------- loading
 
 /** Pages of the API's maximum, at most 10 of them (500 Applications) on the board. */
