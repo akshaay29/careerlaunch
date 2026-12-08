@@ -23,7 +23,7 @@ function Progress({
     >
       <div
         className={cn(
-          "h-full w-full animate-progress-in rounded-full bg-primary transition-[translate] duration-(--duration-slow) ease-standard",
+          "h-full w-full animate-progress-in rounded-full bg-primary motion-safe:transition-[translate] motion-safe:duration-(--duration-slow) motion-safe:ease-standard",
           indicatorClassName
         )}
         style={{ translate: `${pct - 100}% 0` }}
