@@ -80,12 +80,18 @@ function DesktopLinks({ pathname }: { pathname: string | null }) {
               href={href}
               aria-current={active ? "page" : undefined}
               className={cn(
-                "flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40",
+                "group relative flex h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium text-muted-foreground outline-none transition-colors duration-(--duration-fast) hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40",
                 active && "bg-accent text-accent-foreground hover:bg-accent hover:text-accent-foreground",
               )}
+              data-tour={href === TRACKER_PATH ? "nav-tracker" : undefined}
             >
               <Icon className="size-4" aria-hidden="true" />
               {label}
+              {/* The active indicator: a bar on the header's bottom border that grows in. */}
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-3 -bottom-3 h-0.5 scale-x-0 rounded-full bg-primary opacity-0 transition-[scale,opacity] duration-(--duration-base) ease-standard group-aria-[current=page]:scale-x-100 group-aria-[current=page]:opacity-100"
+              />
             </Link>
           </li>
         );

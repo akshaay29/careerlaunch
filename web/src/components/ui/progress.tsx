@@ -1,7 +1,8 @@
 import * as React from "react"
 import { cn } from "cn"
 
-/** A simple bar; `value` and `max` are numbers (value is clamped to 0..max). */
+/** A simple bar; `value` and `max` are numbers (value is clamped to 0..max). The indicator is
+ * moved with a transform (never its width): it fills from 0 on mount and glides on change. */
 function Progress({
   value,
   max = 100,
@@ -21,8 +22,11 @@ function Progress({
       {...props}
     >
       <div
-        className={cn("h-full rounded-full bg-primary transition-[width]", indicatorClassName)}
-        style={{ width: `${pct}%` }}
+        className={cn(
+          "h-full w-full animate-progress-in rounded-full bg-primary transition-[translate] duration-(--duration-slow) ease-standard",
+          indicatorClassName
+        )}
+        style={{ translate: `${pct - 100}% 0` }}
       />
     </div>
   )

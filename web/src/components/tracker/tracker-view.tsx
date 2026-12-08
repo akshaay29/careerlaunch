@@ -361,7 +361,7 @@ function ApplicationRow({ item }: { item: TrackerItemOut }) {
   const deadline = formatDate(item.deadline);
   return (
     <article
-      className="flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs transition-[box-shadow,border-color] hover:border-primary/30 hover:shadow-sm sm:p-5"
+      className="card-lift flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs hover:border-primary/30 hover:shadow-md has-focus-visible:border-primary/30 has-focus-visible:shadow-md sm:p-5"
       data-testid={`application-${item.id}`}
     >
       <div className="flex min-w-0 flex-col gap-1.5">
