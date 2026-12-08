@@ -53,7 +53,7 @@ from app.core.errors import (
     RefreshRefusedError,
 )
 from app.core.events import ListingsIngested, ProviderKeyChanged
-from app.core.jobs import enqueue, upsert_owner_schedule
+from app.core.jobs import enqueue, job_active, upsert_owner_schedule
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
@@ -682,7 +682,12 @@ STARTING_CRASHED_AFTER = timedelta(minutes=10)
 # longer ago than RUN_TIMEOUT + RUNNING_GRACE (their poll gave up).
 REAP_STARTING_AFTER = timedelta(minutes=15)
 REAP_RUNNING_GRACE = timedelta(hours=1)
+# A ``running`` row with a dataset id (being ingested), started longer ago than this and with
+# no poll job queued or running for it: its ingest died (``provider_runs`` has no
+# ``updated_at`` column, and no column may be added, so the poll job's absence is the signal).
+REAP_INGESTING_AFTER = timedelta(minutes=30)
 REAP_BATCH = 200
+POLL_EXHAUSTED = "poll_exhausted"
 
 _ACTIVE = ("starting", "running")
 
@@ -1434,11 +1439,28 @@ async def poll_provider_run(
     return RunOutcome(run_id, "succeeded")
 
 
+async def fail_exhausted_poll(run_id: uuid.UUID) -> RunOutcome:
+    """The poll job's last retry failed (``POLL_RETRY`` used up): nobody will poll the run
+    again, so it is aborted (best effort) and failed as ``poll_exhausted`` now instead of
+    staying ``running`` (blocking "Refresh now") until the reaper. It keeps its Apify run
+    id, so it still counts toward the cooldown and at its cap in the month's spend. A row no
+    longer ``running`` is left alone."""
+    async with get_sessionmaker()() as session:
+        run = await repo.get_run(session, run_id)
+        if run is None or run.status != "running":
+            return _outcome(run_id, run)
+        owner_id, apify_run_id = run.owner_id, run.apify_run_id
+    await _abort(await _owner_token(owner_id), apify_run_id)
+    return await _fail_run(run_id, owner_id, POLL_EXHAUSTED, only=("running",))
+
+
 async def reap_stale_runs() -> int:
     """The hourly ``listings.reap_stale_runs`` job: runs nobody will finish are failed so
     they never stay stuck. ``starting`` rows older than :data:`REAP_STARTING_AFTER` become
     ``failed``/``start_unknown``; ``running`` rows started more than ``RUN_TIMEOUT +
-    REAP_RUNNING_GRACE`` ago (their poll gave up) are aborted (best effort) and become
+    REAP_RUNNING_GRACE`` ago (their poll gave up), or being ingested (a dataset id stored),
+    started more than :data:`REAP_INGESTING_AFTER` ago and with no poll job queued or
+    running for them (the ingest died), are aborted (best effort) and become
     ``failed``/``poll_exhausted``. Returns the number of rows failed."""
     now = utcnow()
     async with get_sessionmaker()() as session:
@@ -1448,14 +1470,20 @@ async def reap_stale_runs() -> int:
         running = await repo.stale_runs(
             session, "running", now - RUN_TIMEOUT - REAP_RUNNING_GRACE, REAP_BATCH
         )
+        ingesting = [
+            row
+            for row in await repo.ingesting_runs(session, now - REAP_INGESTING_AFTER, REAP_BATCH)
+            if not await job_active(session, f"{POLL_PROVIDER_RUN}:{RUN_ENTITY}:{row[0]}")
+        ]
     reaped = 0
     for run_id, owner_id, _ in starting:
         outcome = await _fail_run(run_id, owner_id, "start_unknown", only=("starting",))
         reaped += outcome.error_kind == "start_unknown"
-    for run_id, owner_id, apify_run_id in running:
+    stuck = {row[0]: row for row in [*running, *ingesting]}
+    for run_id, owner_id, apify_run_id in stuck.values():
         await _abort(await _owner_token(owner_id), apify_run_id)
-        outcome = await _fail_run(run_id, owner_id, "poll_exhausted", only=("running",))
-        reaped += outcome.error_kind == "poll_exhausted"
+        outcome = await _fail_run(run_id, owner_id, POLL_EXHAUSTED, only=("running",))
+        reaped += outcome.error_kind == POLL_EXHAUSTED
     return reaped
 
 

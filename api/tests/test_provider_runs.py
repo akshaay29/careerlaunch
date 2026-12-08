@@ -901,6 +901,60 @@ async def test_reaper_fails_stuck_runs(
     assert len(runs_db.ops("listings.provider_run_failed")) == 2
 
 
+async def test_reaper_fails_a_stalled_ingest(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """A running row with a dataset id (being ingested), started over 30 min ago, with no
+    poll job queued or running for it: the ingest died. It is failed now, not hours later."""
+    owner = await make_student(accounts, runs_db)
+    stalled = await _running(owner, runner)
+    other = await make_student(accounts, runs_db)
+    polled = await _running(other, runner)  # its first poll is still queued
+    third = await make_student(accounts, runs_db)
+    fresh = await _running(third, runner)  # ingesting for 10 minutes only
+    fourth = await make_student(accounts, runs_db)
+    quiet = await _running(fourth, runner)  # no dataset id: the timeout rule applies
+    for run_id, age in ((stalled, 31), (polled, 31), (fresh, 10), (quiet, 120)):
+        runs_db.execute(
+            "UPDATE app.provider_runs SET started_at = now() - make_interval(mins => %s), "
+            "dataset_id = CASE WHEN id = %s THEN NULL ELSE 'ds1' END WHERE id = %s",
+            (age, quiet, run_id),
+        )
+    runs_db.execute(
+        "DELETE FROM app.job_outbox WHERE key LIKE %s OR key LIKE %s OR key LIKE %s",
+        (f"%{stalled}%", f"%{fresh}%", f"%{quiet}%"),
+    )
+
+    assert await service.reap_stale_runs() == 1
+    row = runs_db.run(stalled)
+    assert row["status"] == "failed" and row["error_kind"] == "poll_exhausted"
+    for live in (polled, fresh, quiet):
+        assert runs_db.run(live)["status"] == "running"
+    assert runner.aborted == [(TOKEN, row["apify_run_id"])]
+
+
+async def test_an_exhausted_poll_fails_the_run_now(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """The poll job's last retry failed: the run is aborted and failed as poll_exhausted
+    (it keeps its Apify run id, so it still counts for the cooldown and spend)."""
+    owner = await make_student(accounts, runs_db)
+    run_id = await _running(owner, runner)
+    await tasks._poll_exhausted(provider_run_id=run_id)
+    row = runs_db.run(run_id)
+    assert row["status"] == "failed" and row["error_kind"] == "poll_exhausted"
+    assert row["apify_run_id"] == "run1"
+    assert runner.aborted == [(TOKEN, "run1")]
+    assert runs_db.ops("listings.provider_run_failed") == [
+        (owner, run_id, {"poll_exhausted": 1})
+    ]
+    # A row no longer running is left alone.
+    outcome = await service.fail_exhausted_poll(run_id)
+    assert outcome.status == "failed" and len(runner.aborted) == 1
+    with pytest.raises(service.RefreshCooldownError):
+        await service.refresh_for_owner(owner)
+
+
 def test_reaper_is_scheduled_hourly_by_the_migration() -> None:
     import importlib
 
