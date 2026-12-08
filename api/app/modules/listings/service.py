@@ -1840,16 +1840,33 @@ async def refresh_for_owner(owner_id: uuid.UUID) -> RunOutcome:
 RefreshState = str  # none | queued | running | ingesting | succeeded | failed | refused
 
 
-def refresh_state(run: ProviderRun | None) -> RefreshState:
-    """A run as the refresh status shows it: ``starting`` is ``queued``; ``running`` with a
+def _crashed_start(run: ProviderRun, now: datetime) -> bool:
+    """A ``starting`` row older than :data:`STARTING_CRASHED_AFTER`: its start crashed (the
+    reaper or the next call with its key fails it as ``start_unknown``)."""
+    return run.status == "starting" and now - run.created_at >= STARTING_CRASHED_AFTER
+
+
+def refresh_state(run: ProviderRun | None, now: datetime | None = None) -> RefreshState:
+    """A run as the refresh status shows it: ``starting`` is ``queued`` (``failed`` once
+    older than :data:`STARTING_CRASHED_AFTER`: not in flight any more); ``running`` with a
     dataset id is ``ingesting`` (see :func:`poll_provider_run`)."""
     if run is None:
         return "none"
     if run.status == "starting":
-        return "queued"
+        return "failed" if _crashed_start(run, now or utcnow()) else "queued"
     if run.status == "running":
         return "ingesting" if run.dataset_id is not None else "running"
     return run.status
+
+
+def refresh_reason(run: ProviderRun | None, now: datetime | None = None) -> str | None:
+    """The status ``reason``: the row's ``error_kind``, or ``start_unknown`` for a crashed
+    start not yet failed by the reaper."""
+    if run is None:
+        return None
+    if _crashed_start(run, now or utcnow()):
+        return "start_unknown"
+    return run.error_kind
 
 
 @dataclass(frozen=True)

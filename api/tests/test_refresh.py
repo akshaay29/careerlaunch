@@ -313,6 +313,107 @@ async def test_each_refusal_is_a_409_with_its_reason_and_writes_nothing(
     assert status.json()["blocking_reason"] == case
 
 
+async def test_platform_cap_refusal_on_post_and_status(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The POST checks the platform cap under the platform lock; the status reads it
+    without the lock (lock_platform=False) and still explains it."""
+    other = accounts.create()
+    spent = insert_run(runs_db, other, "succeeded", cost="0.90")
+    _age(runs_db, spent, 7)
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+    monkeypatch.setenv("PLATFORM_MONTHLY_CAP_USD", "1.00")
+    get_settings.cache_clear()
+    try:
+        res = await client.post(URL, headers=headers)
+        status = await client.get(URL, headers=headers)
+    finally:
+        monkeypatch.delenv("PLATFORM_MONTHLY_CAP_USD")
+        get_settings.cache_clear()
+    assert res.status_code == 409 and res.json()["reason"] == "platform_cap"
+    assert runner.started == [] and runs_db.runs(owner) == []
+    assert status.json()["can_refresh"] is False
+    assert status.json()["blocking_reason"] == "platform_cap"
+
+
+async def test_a_refusal_wins_over_the_cooldown(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    """Gate order: in_progress, then the refusals, then the cooldown. With both a monthly cap
+    refusal and a cooldown, the refusal is the reason (it is what the Student can act on);
+    next_allowed_at is still given."""
+    owner = await make_student(accounts, runs_db)
+    runs_db.execute(
+        "INSERT INTO app.spend_caps (owner_id, per_run_usd, monthly_usd) VALUES (%s, 0.25, 0.30)",
+        (owner,),
+    )
+    recent = insert_run(runs_db, owner, "succeeded", cost="0.10")
+    _age(runs_db, recent, 2)
+    headers = _headers(accounts, tokens, owner)
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 409 and res.json()["reason"] == "monthly_cap"
+    body = (await client.get(URL, headers=headers)).json()
+    assert body["blocking_reason"] == "monthly_cap"
+    assert body["next_allowed_at"] is not None
+
+
+async def test_a_crashed_start_is_failed_not_in_flight_but_counts_for_the_cooldown(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    """A starting row older than 10 min crashed mid-start: the status shows it failed
+    (start_unknown), it no longer blocks as in_progress, but it may have reached Apify, so
+    the cooldown applies."""
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+    crashed = insert_run(runs_db, owner, "starting")
+    runs_db.execute(
+        "UPDATE app.provider_runs SET created_at = now() - interval '11 minutes' WHERE id = %s",
+        (crashed,),
+    )
+    body = (await client.get(URL, headers=headers)).json()
+    assert body["state"] == "failed" and body["reason"] == "start_unknown"
+    assert body["run_id"] == str(crashed)
+    assert body["blocking_reason"] == "cooldown"
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 429 and res.json()["reason"] == "cooldown"
+    # A younger one is still in flight.
+    runs_db.execute(
+        "UPDATE app.provider_runs SET created_at = now() - interval '5 minutes' WHERE id = %s",
+        (crashed,),
+    )
+    body = (await client.get(URL, headers=headers)).json()
+    assert body["state"] == "queued" and body["blocking_reason"] == "in_progress"
+
+
+async def test_a_failed_start_unknown_without_an_apify_id_counts(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    run_id = insert_run(runs_db, owner, "failed", error_kind="start_unknown")
+    runs_db.execute("UPDATE app.provider_runs SET apify_run_id = NULL WHERE id = %s", (run_id,))
+    _age(runs_db, run_id, 3)
+    res = await client.post(URL, headers=_headers(accounts, tokens, owner))
+    assert res.status_code == 429 and runner.started == []
+
+
 async def test_refresh_needs_a_token(client: AsyncClient) -> None:
     assert (await client.post(URL)).status_code == 401
     assert (await client.get(URL)).status_code == 401
