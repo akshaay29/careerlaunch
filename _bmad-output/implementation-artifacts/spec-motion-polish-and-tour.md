@@ -2,7 +2,7 @@
 title: 'Release 4: motion, polish and a first-run tour'
 type: 'feature'
 created: '2026-12-08'
-status: 'in-progress'
+status: 'done'
 baseline_commit: 'f4bb783'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -86,13 +86,13 @@ context:
 
 **Execution:**
 - [x] Spec.
-- [ ] Motion tokens, utilities, reduced-motion block, `lib/motion.ts` + tests, shared hook.
-- [ ] Shell / button / card / empty-state polish and route entry.
-- [ ] Toasts.
-- [ ] Feed stagger; dashboard fades, progress and counts; Refresh now bar and pulse.
-- [ ] Board settle and column highlight.
-- [ ] Landing hero and feature reveal.
-- [ ] Tour helpers + tests; tour UI and replay.
+- [x] Motion tokens, utilities, reduced-motion block, `lib/motion.ts` + tests, shared hook.
+- [x] Shell / button / card / empty-state polish and route entry.
+- [x] Toasts.
+- [x] Feed stagger; dashboard fades, progress and counts; Refresh now bar and pulse.
+- [x] Board settle and column highlight.
+- [x] Landing hero and feature reveal.
+- [x] Tour helpers + tests; tour UI and replay.
 
 **Acceptance Criteria:**
 - Given a Student who has never seen the tour, when they open `/dashboard`, then after the cards load a popover "Step 1 of N" appears next to the first available anchor, and Next / Back / Skip / Esc work from the keyboard with focus kept in the popover and returned afterwards.
@@ -117,9 +117,9 @@ context:
 - **Landing reveal:** `RevealList` observes its `ul` once: on the first callback a list already in view stays static (no flash), one below the fold is hidden (`data-reveal="waiting"`, opacity only) until it intersects, then its children stagger in (`--enter-delay` set per item on the server) and the observer disconnects.
 - **Tour details:**
   - Rendered by `DashboardView` (`<DashboardTour ready>`); waits for `[data-card-loading]` skeletons to clear inside the dashboard, polling every 200 ms for up to 5 s, then starts with whatever is there.
-  - Radix Popover with a virtual anchor (`Popover.Anchor virtualRef`), `modal={false}` (a modal popover would lock scrolling and add scrollbar padding, a layout shift), with its own Tab trap; `onFocusOutside` is prevented (focus moving out never closes it), a pointer down outside skips.
+  - Radix Popover with a virtual anchor (`Popover.Anchor virtualRef`; its rect is re-read by Popper on scroll / resize, and falls back to the bottom-centre point whenever the element is off screen), `modal={false}` (a modal popover would lock scrolling and add scrollbar padding, a layout shift), with its own Tab trap; `onFocusOutside` is prevented (focus moving out never closes it), a pointer down outside skips.
   - Each step re-checks its anchor when shown; a vanished anchor moves on in the direction of travel (`nextAvailableIndex`), and none left finishes the tour.
-  - Bottom-sheet mode: after scrolling (instant, or ~350 ms for smooth), `tourPlacement(rect, viewport)` says `sheet` when the anchor has no box or is outside the viewport; the virtual anchor then becomes a point at the bottom centre and the popover opens above it at nearly full width.
+  - The anchor is scrolled into view only when it is not fully visible. Bottom-sheet mode: after scrolling (instant, or ~350 ms for smooth), `tourPlacement(rect, viewport)` says `sheet` when the anchor has no box or is outside the viewport; the virtual anchor then becomes a point at the bottom centre and the popover opens above it at nearly full width.
   - Replay from the account menu waits for the menu's close auto-focus (so the menu returning focus to its trigger never fights the tour's focus), then dispatches `careerlaunch:tour` on `/dashboard` or navigates to `/dashboard?tour=1`. The dashboard reads and strips `?tour` with `history.replaceState`.
   - Every Student without a record sees it once, including existing users (the intent is a first-run guide for new Students; an existing user seeing it once is acceptable and it is skippable).
 - **Polish:** page headers already share `PageHeader` and `main`'s 32 px gap; nothing to change there. Empty states fade / rise in. Feed and Tracker list cards share the lift and focus treatment.
