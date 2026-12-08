@@ -416,10 +416,12 @@ Supabase dashboard → Authentication:
   `listings.reap_stale_runs`: `starting` rows older than 15 minutes become
   `failed`/`start_unknown`, and `running` rows started more than 4 hours ago become
   `failed`/`poll_exhausted` after a best-effort abort.
-- **Actors:** `curious_coder/linkedin-jobs-scraper` (primary, from about USD 1 per 1,000
-  results) and `harvestapi/linkedin-job-search` (fallback; its optional `cookie` input is
-  never set). Reorder `APIFY_ACTOR_ALLOWLIST` to switch. No cookie, login or session input is
-  ever sent.
+- **Actors:** `curious_coder/linkedin-jobs-scraper` (the only allowlisted actor, from about
+  USD 1 per 1,000 results). `harvestapi/linkedin-job-search` is still mapped (input
+  `searchQueries`/`locations`; no worldwide-remote search, which it does not support) but is
+  NOT allowlisted: since December 2026 Apify requires approving "full access to your
+  account" before it runs, which Students should never be asked to grant. Only add it to
+  `APIFY_ACTOR_ALLOWLIST` if that changes. No cookie, login or session input is ever sent.
 - **Costs:** every run is billed to the Student's own Apify account, capped at
   `COLLECT_MAX_CHARGE_USD` and `COLLECT_MAX_ITEMS` per run; at the defaults a daily run costs
   at most USD 0.25 (typically about USD 0.10 for 100 results), well inside Apify's USD 5 of
