@@ -91,15 +91,12 @@ export function columnHeadingId(status: ApplicationStatus): string {
 // --------------------------------------------------------------------------- layout
 
 /**
- * The column strip: the only thing on the board that scrolls sideways, with snap on phones.
- * `relative` is load-bearing: it makes the strip the containing block of the absolutely
- * positioned `sr-only` text inside the columns (each column's "Applications" count label).
- * Without it their containing block is outside the strip, its overflow does not clip them, and
- * they stretch the whole document to the strip's full width (1731 px on a 412 px phone).
- * `min-w-0` lets a flex parent shrink it below its columns' width.
+ * The column strip's layout: the only thing on the board that scrolls sideways, with snap on
+ * phones. It is rendered by `<ScrollStrip>`, which owns the scrolling and the load-bearing
+ * `relative` (see `scrollStripClass`); these classes must not undo it (no `static`).
  */
 export const BOARD_SCROLLER_CLASS =
-  "relative -mx-4 flex min-w-0 snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
+  "-mx-4 flex snap-x snap-mandatory gap-3 px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
 
 // --------------------------------------------------------------------------- loading
 

@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
+import { ScrollStrip } from "@/components/ui/scroll-strip";
 import { SkeletonList } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
 import {
@@ -238,7 +239,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
           {usage.runs.length === 0 ? (
             <EmptyState icon={History} description="No collection runs yet." className="py-6" />
           ) : (
-            <div className="relative overflow-x-auto rounded-lg border">
+            <ScrollStrip className="rounded-lg border">
               <table className="w-full text-left text-sm" data-testid="provider-usage-runs">
                 <thead className="bg-muted/50 text-xs text-muted-foreground">
                   <tr>
@@ -265,7 +266,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollStrip>
           )}
         </div>
       </CardContent>

@@ -223,13 +223,10 @@ test("shouldSettle: only menu moves, never under reduced motion", () => {
   assert.equal(shouldSettle("drag", true), false);
 });
 
-test("the board's column strip scrolls inside itself and clips its sr-only text", () => {
+test("the board's column strip only adds layout to the ScrollStrip it is rendered by", () => {
   const classes = BOARD_SCROLLER_CLASS.split(/\s+/);
-  // Containing block for absolutely positioned (sr-only) descendants, so overflow clips them
-  // and the document stays as wide as the screen.
-  assert.ok(classes.includes("relative"));
-  assert.ok(classes.includes("overflow-x-auto"));
-  assert.ok(classes.includes("min-w-0"));
   assert.ok(classes.includes("snap-x"));
+  // Never undo the strip's load-bearing `relative`, never size it to its content.
+  assert.ok(!classes.some((c) => /^(\w+:)?(static|fixed|absolute|sticky)$/.test(c)));
   assert.ok(!classes.some((c) => c.startsWith("w-max") || c.startsWith("min-w-[")));
 });
