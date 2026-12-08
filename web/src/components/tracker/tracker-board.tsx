@@ -196,6 +196,22 @@ function cardFocusTarget(id: string): HTMLElement | null {
   );
 }
 
+/**
+ * Whether focus may go back to a moved card: only when the Student is still "here" (focus on
+ * the page body, on what asked for the move, or inside the board) and no menu or dialog is
+ * open. Otherwise a late answer would yank focus away from wherever they went.
+ */
+function mayRestoreFocus(board: HTMLElement | null, from: Element | null): boolean {
+  if (document.querySelector(OPEN_OVERLAY)) return false;
+  const active = document.activeElement;
+  return (
+    active === null ||
+    active === document.body ||
+    (from !== null && active === from) ||
+    (board !== null && board.contains(active))
+  );
+}
+
 function focusHandle(id: string) {
   cardFocusTarget(id)?.focus();
 }
@@ -519,7 +535,11 @@ export function TrackerBoard({
   // A move settled badly while others were in flight: reload at once when the last settles.
   const urgentRefresh = useRef(false);
   const refreshTimer = useRef<number | null>(null);
-  const focusAfterRender = useRef<string | null>(null);
+  // Focus the moved card once rendered in its new column: one request per counter value.
+  const [focusRequest, setFocusRequest] = useState<{ id: string; n: number } | null>(null);
+  // What had focus when the move was asked for (the grip, a menu item, the dialog's button).
+  const focusFrom = useRef<Element | null>(null);
+  const boardRef = useRef<HTMLDivElement>(null);
   const dragEndedAt = useRef(0);
   const scrolledTo = useRef<string | null>(null);
   // The card the Offer dialog is about (focus returns to it when the dialog closes).
@@ -546,13 +566,16 @@ export function TrackerBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Focus the moved card once it is rendered in its new column.
+  // Focus the moved card once it is rendered in its new column, unless the Student has moved
+  // on (focus elsewhere, or a menu or dialog open): then the request is dropped.
   useLayoutEffect(() => {
-    if (focusAfterRender.current !== null) {
-      focusHandle(focusAfterRender.current);
-      focusAfterRender.current = null;
-    }
-  });
+    if (focusRequest === null) return;
+    if (mayRestoreFocus(boardRef.current, focusFrom.current)) focusHandle(focusRequest.id);
+  }, [focusRequest]);
+
+  function requestFocus(id: string) {
+    setFocusRequest((prev) => ({ id, n: (prev?.n ?? 0) + 1 }));
+  }
 
   // `?column=` from the dashboard: scroll to that column and focus its heading, once.
   useEffect(() => {
@@ -626,7 +649,8 @@ export function TrackerBoard({
   async function move(item: TrackerItemOut, to: ApplicationStatus) {
     pending.current.set(item.id, to);
     setBusy((prev) => ({ ...prev, [item.id]: "moving" }));
-    focusAfterRender.current = item.id;
+    focusFrom.current = document.activeElement;
+    requestFocus(item.id);
     setItems((list) => moveItem(list, item.id, to));
     const undo = () =>
       setItems((list) =>
@@ -654,7 +678,7 @@ export function TrackerBoard({
       // Refused: frozen ("Checking…") until the reload says where it really is.
       return outcome === "conflict" ? { ...rest, [item.id]: "checking" } : rest;
     });
-    focusAfterRender.current = item.id;
+    requestFocus(item.id);
     switch (outcome) {
       case "moved":
         if (data) setItems((list) => replaceItem(list, data as Partial<TrackerItemOut> & { id: string }));
@@ -757,7 +781,10 @@ export function TrackerBoard({
     const item = find(event.active.id);
     const to = event.over ? (String(event.over.id) as ApplicationStatus) : null;
     if (item && to !== null && canDrop(item, to)) requestMove(item, to);
-    else if (item) focusAfterRender.current = item.id;
+    else if (item) {
+      focusFrom.current = document.activeElement;
+      requestFocus(item.id);
+    }
   }
 
   /** True for the click that ends a pointer drag (so dropping never also opens the card). */
@@ -805,7 +832,7 @@ export function TrackerBoard({
   const columns = groupByStatus(load.items);
   const active = activeId ? (load.items.find((i) => i.id === activeId) ?? null) : null;
   return (
-    <div className="flex flex-col gap-3" data-testid="tracker-board">
+    <div ref={boardRef} className="flex flex-col gap-3" data-testid="tracker-board">
       {load.items.length === 0 ? (
         <div className="flex items-center gap-2 text-sm text-muted-foreground">
           <Inbox className="size-4" aria-hidden="true" />
