@@ -27,7 +27,8 @@ function useGreeting(): string {
   );
 }
 
-/** Preferences, read once: `undefined` while loading, null when the read failed. */
+/** Preferences, read once: null when the read failed (the setup checklist reads them again
+ * on its Try again). */
 type Gate = { kind: "checking" } | { kind: "ready"; preferences: PreferencesOut | null };
 
 /**
