@@ -110,6 +110,10 @@ async def refresh_listings(actor: CurrentActor, session: Session) -> RefreshStat
     """Refresh now: start a collection on my own Apify key, within my spend caps, scoped to
     my Preferences (at most once every 6 hours, one run at a time). Answers with the status;
     poll ``GET /listings/refresh`` for progress."""
+    # Release the request session's connection (the actor lookup's read-only transaction)
+    # before the service's own short transactions and its Apify call; the status read below
+    # begins a new one.
+    await session.rollback()
     await service.refresh_for_owner(actor.id)
     return await _refresh_status(session, actor.id)
 
