@@ -996,8 +996,8 @@ export type ProviderUsageStatus = {
  * ``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is
  * searching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or
  * ``refused``. ``trigger`` is ``manual`` ("Refresh now") or ``scheduled`` (the daily run).
- * ``found`` is the number of items Apify returned, ``added`` the Listings stored that I can
- * see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
+ * ``found`` is the number of items Apify returned, ``added`` the Listings ingested (added
+ * or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
  * ``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,
  * ``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,
  * ``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;
