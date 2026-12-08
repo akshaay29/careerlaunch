@@ -1,0 +1,189 @@
+// Area 5: the ranked feed.
+import { apiFor } from "./support/auth";
+import { expect, test } from "./support/fixtures";
+import { toast } from "./support/ui";
+
+const PREF_FIELDS = [
+  "role_titles",
+  "locations",
+  "job_types",
+  "batch_year",
+  "cgpa",
+  "degree",
+  "degree_other",
+  "work_authorisation",
+  "threshold",
+  "alert_frequency",
+  "timezone",
+];
+
+async function feedReady(page: import("@playwright/test").Page) {
+  await expect(page.getByTestId("feed").or(page.getByTestId("feed-setup-needed"))).toBeVisible({
+    timeout: 45_000,
+  });
+  test.skip(
+    (await page.getByTestId("feed-setup-needed").count()) > 0,
+    "Feed asks to finish setup (no ranked feed for this account).",
+  );
+  // The filter bar is interactive only once hydrated.
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="feed-type-internship"]');
+    return el !== null && Object.keys(el).some((k) => k.startsWith("__reactProps"));
+  });
+}
+
+test.describe("feed", () => {
+  test("below-threshold notice, Show them, score badges and Why this score", async ({ page }) => {
+    await page.goto("/feed");
+    await feedReady(page);
+    const notice = page.getByTestId("feed-hidden-notice");
+    if ((await notice.count()) === 0) {
+      test.info().annotations.push({ type: "note", description: "No Listings below the threshold: notice not shown." });
+      await page.goto("/feed?below=1");
+    } else {
+      await expect(notice).toContainText(/\d+ Listings? (is|are) below your threshold of \d+\./);
+      await page.getByTestId("feed-show-hidden").click();
+      await expect(page).toHaveURL(/[?&]below=1/);
+      await expect(notice).toBeHidden();
+      await expect(page.getByTestId("feed-below-toggle")).toHaveAttribute("aria-checked", "true");
+    }
+    const cards = page.locator('[data-testid^="listing-"]').filter({ has: page.getByTestId("match-score") });
+    await expect(cards.first()).toBeVisible();
+    const first = cards.first();
+    await expect(first.getByTestId("match-score")).toContainText(/\d+ \/ 100/);
+    await first.getByTestId("why-score").click();
+    const dialog = page.getByRole("dialog", { name: "Why this score" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("score-breakdown")).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toBeHidden();
+
+    // Toggling it off again brings the notice back.
+    await page.getByTestId("feed-below-toggle").click();
+    await expect(page).not.toHaveURL(/below=1/);
+  });
+
+  test("threshold slider saves, persists after reload, and is restored", async ({ page, context }) => {
+    await page.goto("/feed");
+    await feedReady(page);
+    const api = await apiFor(context);
+    const before = await (await api.get("/api/v1/preferences")).json();
+    try {
+      const shown = page.getByTestId("feed-threshold");
+      const start = Number(await shown.innerText());
+      expect(start).toBe(before.threshold);
+      const thumb = page.getByRole("slider");
+      await thumb.focus();
+      await page.keyboard.press(start >= 50 ? "ArrowLeft" : "ArrowRight");
+      await expect(shown).not.toHaveText(String(start));
+      const changed = Number(await shown.innerText());
+      const saved = toast(page, `Threshold set to ${changed}.`);
+      await expect(saved).toBeVisible({ timeout: 20_000 });
+      // The toast can be dismissed.
+      await saved.getByRole("button", { name: "Dismiss" }).click();
+      await expect(saved).toBeHidden();
+
+      await page.reload();
+      await feedReady(page);
+      await expect(page.getByTestId("feed-threshold")).toHaveText(String(changed));
+      const now = await (await api.get("/api/v1/preferences")).json();
+      expect(now.threshold).toBe(changed);
+    } finally {
+      const body = Object.fromEntries(PREF_FIELDS.map((k) => [k, before[k]]));
+      const res = await api.put("/api/v1/preferences", { data: body });
+      const after = await (await api.get("/api/v1/preferences")).json();
+      test.info().annotations.push({
+        type: "restore",
+        description: `threshold ${before.threshold} -> restored to ${after.threshold} (PUT ${res.status()})`,
+      });
+      await api.dispose();
+      expect(after.threshold).toBe(before.threshold);
+    }
+  });
+
+  test("filters and sort live in the URL and survive a reload; Clear filters", async ({ page }) => {
+    await page.goto("/feed?below=1");
+    await feedReady(page);
+    const internship = page.getByTestId("feed-type-internship");
+    await internship.click();
+    await expect(internship).toHaveAttribute("aria-pressed", "true");
+    await expect(page).toHaveURL(/type=internship/);
+
+    await page.getByTestId("feed-remote").click();
+    await expect(page).toHaveURL(/remote=1/);
+    await expect(page.getByTestId("feed-remote")).toHaveAttribute("aria-checked", "true");
+
+    await page.getByTestId("feed-location").fill("Bengaluru");
+    // Debounced: the URL follows after the typing stops.
+    await expect(page).toHaveURL(/loc=Bengaluru/, { timeout: 5_000 });
+
+    await page.getByTestId("feed-sort").selectOption("newest");
+    await expect(page).toHaveURL(/sort=newest/);
+
+    await page.reload();
+    await feedReady(page);
+    await expect(page.getByTestId("feed-type-internship")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("feed-remote")).toHaveAttribute("aria-checked", "true");
+    await expect(page.getByTestId("feed-location")).toHaveValue("Bengaluru");
+    await expect(page.getByTestId("feed-sort")).toHaveValue("newest");
+    // Results (or the filtered empty state) render for these filters.
+    await expect(
+      page.locator('[data-testid^="listing-"]').first().or(page.getByTestId("feed-empty")),
+    ).toBeVisible();
+
+    await page.getByTestId("feed-clear-filters").click();
+    await expect(page).not.toHaveURL(/type=|remote=|loc=|sort=/);
+    await expect(page.getByTestId("feed-type-internship")).toHaveAttribute("aria-pressed", "false");
+    await expect(page.getByTestId("feed-location")).toHaveValue("");
+    await expect(page.getByTestId("feed-clear-filters")).toHaveCount(0);
+  });
+
+  test("Load more appends the next page", async ({ page }) => {
+    await page.goto("/feed?below=1");
+    await feedReady(page);
+    const cards = page.locator('[data-testid^="listing-"]').filter({ has: page.getByTestId("match-score") });
+    await expect(cards.first()).toBeVisible();
+    const more = page.getByRole("button", { name: "Load more" });
+    test.skip((await more.count()) === 0, "Only one page of Listings: no Load more.");
+    const before = await cards.count();
+    await more.click();
+    await expect.poll(() => cards.count(), { timeout: 30_000 }).toBeGreaterThan(before);
+  });
+
+  test("Apify banner links to Connect Apify and can be dismissed", async ({ page }) => {
+    await page.goto("/feed");
+    await feedReady(page);
+    const banner = page.getByTestId("feed-apify-banner");
+    // Shown only without a key (and not yet dismissed in this tab).
+    await page.waitForTimeout(1500);
+    test.skip((await banner.count()) === 0, "Apify key present: no banner.");
+    await expect(page.getByTestId("feed-apify-connect")).toHaveAttribute("href", "/settings/provider-key");
+    await banner.getByRole("button", { name: "Dismiss" }).click();
+    await expect(banner).toBeHidden();
+    await page.reload();
+    await feedReady(page);
+    await page.waitForTimeout(1500);
+    await expect(banner).toHaveCount(0);
+  });
+
+  test("Refresh now is present with its state (never clicked)", async ({ page }) => {
+    await page.goto("/feed");
+    await feedReady(page);
+    const button = page.getByTestId("feed-refresh-now");
+    await expect(button).toBeVisible();
+    const status = page.getByTestId("feed-refresh-status");
+    await expect.poll(async () => (await button.isDisabled()) || (await status.innerText()) !== "", {
+      timeout: 15_000,
+    }).toBeTruthy();
+    if (await button.isDisabled()) {
+      await expect(status).not.toBeEmpty();
+      const reason = await status.innerText();
+      const action = page.getByTestId("feed-refresh-action");
+      const href = (await action.count()) ? await action.getAttribute("href") : null;
+      test.info().annotations.push({ type: "note", description: `Refresh now disabled: "${reason}" (link: ${href ?? "none"})` });
+      if (href) expect(href).toMatch(/^\/(settings|feed)/);
+    } else {
+      test.info().annotations.push({ type: "note", description: "Refresh now is ENABLED: not clicked (would start an Apify run)." });
+    }
+  });
+});
