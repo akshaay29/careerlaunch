@@ -31,7 +31,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  useSyncExternalStore,
 } from "react";
 
 import {
@@ -41,6 +40,7 @@ import {
   transitionApplication,
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
+import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
   AlertDialog,
@@ -71,6 +71,8 @@ import {
   applyConflict,
   conflictInfo,
   moveOutcome,
+  type MoveVia,
+  shouldSettle,
   refreshDelay,
   withPendingMoves,
   BOARD_TRUNCATED_MESSAGE,
@@ -150,23 +152,6 @@ function onlyMoving(
 ): Record<string, CardBusy> {
   return Object.fromEntries(
     Object.entries(busy).filter(([id, state]) => state === "moving" && pending.has(id)),
-  );
-}
-
-const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
-
-function subscribeReducedMotion(onChange: () => void): () => void {
-  const query = window.matchMedia(REDUCED_MOTION);
-  query.addEventListener("change", onChange);
-  return () => query.removeEventListener("change", onChange);
-}
-
-/** Whether the Student asked for less motion (no drop animation then). */
-function usePrefersReducedMotion(): boolean {
-  return useSyncExternalStore(
-    subscribeReducedMotion,
-    () => window.matchMedia(REDUCED_MOTION).matches,
-    () => false,
   );
 }
 
@@ -352,7 +337,7 @@ function BoardCard({
       }}
       onClick={onClick}
       className={cn(
-        "flex cursor-pointer touch-manipulation flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs motion-safe:transition-[box-shadow,border-color,opacity] hover:border-primary/30 hover:shadow-sm",
+        "card-lift flex cursor-pointer touch-manipulation flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs [--lift:-1px] hover:border-primary/30 hover:shadow-md has-focus-visible:border-primary/30 has-focus-visible:shadow-md",
         isDragging && "opacity-40",
       )}
       data-testid={`board-card-${item.id}`}
@@ -434,6 +419,8 @@ function Column({
   items,
   active,
   busy,
+  settling,
+  onSettled,
   onMove,
   wasDragged,
 }: {
@@ -441,6 +428,9 @@ function Column({
   items: TrackerItemOut[];
   active: TrackerItemOut | null;
   busy: Record<string, CardBusy>;
+  /** The card that just moved: it settles into place in its new column. */
+  settling: string | null;
+  onSettled: () => void;
   onMove: (item: TrackerItemOut, to: ApplicationStatus) => void;
   wasDragged: () => boolean;
 }) {
@@ -453,10 +443,10 @@ function Column({
       ref={setNodeRef}
       aria-labelledby={headingId}
       className={cn(
-        "flex w-[min(17.5rem,80vw)] shrink-0 snap-start flex-col gap-3 rounded-xl border bg-muted/40 p-3 motion-safe:transition-[opacity,background-color,border-color]",
+        "flex w-[min(17.5rem,80vw)] shrink-0 snap-start flex-col gap-3 rounded-xl border bg-muted/40 p-3 transition-[opacity,background-color,border-color,box-shadow] duration-(--duration-base) ease-standard",
         active !== null && !accepting && "opacity-45",
         target && "border-dashed border-primary/50",
-        target && isOver && "border-solid border-primary bg-accent",
+        target && isOver && "border-solid border-primary bg-accent ring-3 ring-primary/15",
       )}
       aria-disabled={active !== null && !accepting ? true : undefined}
       data-testid={`board-column-${status}`}
@@ -482,7 +472,13 @@ function Column({
       ) : (
         <ul className="flex flex-col gap-2">
           {items.map((item) => (
-            <li key={item.id}>
+            <li
+              key={item.id}
+              className={cn(settling === item.id && "animate-settle")}
+              onAnimationEnd={(event) => {
+                if (event.target === event.currentTarget && settling === item.id) onSettled();
+              }}
+            >
               <BoardCard item={item} busy={busy[item.id]} onMove={onMove} wasDragged={wasDragged} />
             </li>
           ))}
@@ -514,13 +510,21 @@ export function TrackerBoard({
   onMoved: () => void;
 }) {
   const { toast } = useToast();
-  const reducedMotion = usePrefersReducedMotion();
+  const reducedMotion = useReducedMotion();
   const [load, setLoad] = useState<BoardLoad>({ kind: "loading" });
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [pendingOffer, setPendingOffer] = useState<{ item: TrackerItemOut; to: ApplicationStatus } | null>(null);
+  const [pendingOffer, setPendingOffer] = useState<{
+    item: TrackerItemOut;
+    to: ApplicationStatus;
+    via: MoveVia;
+  } | null>(null);
   const [retrying, setRetrying] = useState(false);
   // Cards with a move in flight ("moving") or frozen by a 409 until the reload ("checking").
   const [busy, setBusy] = useState<Record<string, CardBusy>>({});
+  // The card that just moved with Move to…: it settles into its new column. A drag never
+  // settles (DragOverlay's drop animation already lands it), nor anything under reduced motion.
+  const [settling, setSettling] = useState<string | null>(null);
+  if (reducedMotion && settling !== null) setSettling(null);
   // The last reload failed: what is shown may be out of date.
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -646,11 +650,12 @@ export function TrackerBoard({
     setLoad((prev) => (prev.kind === "ok" ? { ...prev, items: update(prev.items) } : prev));
   }
 
-  async function move(item: TrackerItemOut, to: ApplicationStatus) {
+  async function move(item: TrackerItemOut, to: ApplicationStatus, via: MoveVia) {
     pending.current.set(item.id, to);
     setBusy((prev) => ({ ...prev, [item.id]: "moving" }));
     focusFrom.current = document.activeElement;
     requestFocus(item.id);
+    if (shouldSettle(via, reducedMotion)) setSettling(item.id);
     setItems((list) => moveItem(list, item.id, to));
     const undo = () =>
       setItems((list) =>
@@ -707,15 +712,15 @@ export function TrackerBoard({
   }
 
   /** A drop or a menu choice: Offer is final, so it asks first. */
-  function requestMove(item: TrackerItemOut, to: ApplicationStatus) {
+  function requestMove(item: TrackerItemOut, to: ApplicationStatus, via: MoveVia = "menu") {
     if (!canDrop(item, to)) return;
     if (needsConfirmation(to)) {
       offerCard.current = item.id;
       // Opened once the menu (if it was the menu) has closed, so the two layers never overlap.
       window.setTimeout(() => {
-        if (mounted.current) setPendingOffer({ item, to });
+        if (mounted.current) setPendingOffer({ item, to, via });
       }, 0);
-    } else void move(item, to);
+    } else void move(item, to, via);
   }
 
   const find = useCallback(
@@ -780,7 +785,7 @@ export function TrackerBoard({
     dragEndedAt.current = Date.now();
     const item = find(event.active.id);
     const to = event.over ? (String(event.over.id) as ApplicationStatus) : null;
-    if (item && to !== null && canDrop(item, to)) requestMove(item, to);
+    if (item && to !== null && canDrop(item, to)) requestMove(item, to, "drag");
     else if (item) {
       focusFrom.current = document.activeElement;
       requestFocus(item.id);
@@ -882,6 +887,8 @@ export function TrackerBoard({
               items={columns[status]}
               active={active}
               busy={busy}
+              settling={settling}
+              onSettled={() => setSettling(null)}
               onMove={requestMove}
               wasDragged={wasDragged}
             />
@@ -917,7 +924,7 @@ export function TrackerBoard({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (pendingOffer) void move(pendingOffer.item, pendingOffer.to);
+                if (pendingOffer) void move(pendingOffer.item, pendingOffer.to, pendingOffer.via);
               }}
             >
               Mark as Offer

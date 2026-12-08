@@ -1,5 +1,6 @@
 "use client";
 
+import { cn } from "cn";
 import { type LucideIcon, RefreshCw } from "lucide-react";
 import {
   Component,
@@ -91,6 +92,7 @@ export function DashboardCard({
   children,
   className,
   testId,
+  tour,
 }: {
   title: string;
   icon: LucideIcon;
@@ -98,10 +100,18 @@ export function DashboardCard({
   children: ReactNode;
   className?: string;
   testId: string;
+  /** The first-run tour's anchor name (`data-tour`). */
+  tour?: string;
 }) {
   const headingId = `${testId}-heading`;
   return (
-    <Card role="region" aria-labelledby={headingId} className={className} data-testid={testId}>
+    <Card
+      role="region"
+      aria-labelledby={headingId}
+      className={cn("card-lift [--lift:-1px] hover:shadow-md has-focus-visible:shadow-md", className)}
+      data-testid={testId}
+      data-tour={tour}
+    >
       <CardHeader>
         <CardTitle id={headingId} className="flex items-center gap-2">
           <Icon className="size-4 text-accent-foreground" aria-hidden="true" />
@@ -117,7 +127,7 @@ export function DashboardCard({
 /** The loading placeholder of a card (`label` stays readable for screen readers). */
 export function CardSkeleton({ label, rows = 3 }: { label: string; rows?: number }) {
   return (
-    <div role="status" className="flex flex-col gap-2.5">
+    <div role="status" className="flex flex-col gap-2.5" data-card-loading="">
       <p className="sr-only">{label}</p>
       {Array.from({ length: rows }, (_, i) => (
         <Skeleton key={i} className={i % 2 === 0 ? "h-4 w-3/4" : "h-4 w-1/2"} />
@@ -169,7 +179,8 @@ export class CardErrorBoundary extends Component<BoundaryProps, { failed: boolea
   }
 }
 
-/** A card's failure: signed out (Log in again) or an error with Try again. */
+/** A card's failure: signed out (Log in again) or an error with Try again. `data-card-problem`
+ * tells the first-run tour not to start by itself over it. */
 export function CardProblem({
   load,
   what,
@@ -183,7 +194,7 @@ export function CardProblem({
 }) {
   if (load.kind === "signed-out") {
     return (
-      <Alert variant="warning">
+      <Alert variant="warning" data-card-problem="signed-out">
         <AlertDescription className="text-foreground">
           Your session has ended. <LogInAgainLink />
         </AlertDescription>
@@ -191,7 +202,7 @@ export function CardProblem({
     );
   }
   return (
-    <Alert variant="destructive">
+    <Alert variant="destructive" data-card-problem="error">
       <AlertDescription className="flex flex-col items-start gap-2">
         <p role="alert" className="text-destructive">
           Could not load {what} ({load.message}).

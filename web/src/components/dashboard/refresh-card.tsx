@@ -39,13 +39,13 @@ export function RefreshCard() {
         Collect new LinkedIn Listings for your Preferences on your own Apify account.
       </p>
       {status === undefined ? (
-        <div role="status" className="flex flex-col gap-2">
+        <div role="status" className="flex flex-col gap-2" data-card-loading="">
           <p className="sr-only">Checking the last collection…</p>
           <Skeleton className="h-4 w-2/3" />
           <Skeleton className="h-4 w-1/2" />
         </div>
       ) : lines ? (
-        <dl className="grid grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm" data-testid="dashboard-refresh-lines">
+        <dl className="grid animate-fade grid-cols-[max-content_1fr] gap-x-3 gap-y-1 text-sm" data-testid="dashboard-refresh-lines">
           <dt className="text-muted-foreground">Last run</dt>
           <dd>{lines.lastRun}</dd>
           {lines.result ? (

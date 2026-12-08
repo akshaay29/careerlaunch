@@ -24,13 +24,13 @@ export function DeadlinesCard() {
     body = <CardProblem load={load} what="upcoming deadlines" onRetry={reload} busy={reloading} />;
   } else if (load.data.items.length === 0) {
     body = (
-      <p className="text-sm text-muted-foreground" data-testid="dashboard-deadlines-empty">
+      <p className="animate-fade text-sm text-muted-foreground" data-testid="dashboard-deadlines-empty">
         {NO_DEADLINES_MESSAGE}
       </p>
     );
   } else {
     body = (
-      <ul className="-my-1 flex flex-col divide-y">
+      <ul className="-my-1 flex animate-fade flex-col divide-y">
         {load.data.items.slice(0, DASHBOARD_DEADLINES).map((item) => (
           <li
             key={item.id}

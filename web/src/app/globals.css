@@ -50,6 +50,108 @@
   --radius-2xl: calc(var(--radius) * 1.8);
   --radius-3xl: calc(var(--radius) * 2.2);
   --radius-4xl: calc(var(--radius) * 2.6);
+
+  /* Motion (Release 4): one easing curve and a few named animations. Durations are the
+   * --duration-* tokens in :root; lib/motion.ts mirrors them. */
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --animate-enter: cl-enter var(--duration-slow) var(--ease-standard) var(--enter-delay, 0ms) backwards;
+  --animate-rise: cl-rise var(--duration-slow) var(--ease-standard) var(--enter-delay, 0ms) backwards;
+  --animate-fade: cl-fade var(--duration-base) var(--ease-standard) backwards;
+  --animate-settle: cl-settle var(--duration-slow) var(--ease-standard);
+  --animate-progress-in: cl-progress-in 600ms var(--ease-standard) backwards;
+  --animate-indeterminate: cl-indeterminate 1.4s var(--ease-standard) infinite;
+  --animate-success-pulse: cl-success-pulse 900ms var(--ease-standard);
+  --animate-pop: cl-pop var(--duration-slow) var(--ease-standard) backwards;
+}
+
+@keyframes cl-enter {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
+
+/* Movement only (no opacity): for text that may be the page's largest paint. */
+@keyframes cl-rise {
+  from {
+    translate: 0 6px;
+  }
+}
+
+@keyframes cl-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes cl-settle {
+  0% {
+    scale: 0.96;
+  }
+  60% {
+    scale: 1.01;
+  }
+  100% {
+    scale: 1;
+  }
+}
+
+@keyframes cl-progress-in {
+  from {
+    translate: -100% 0;
+  }
+}
+
+@keyframes cl-indeterminate {
+  from {
+    translate: -100% 0;
+  }
+  to {
+    translate: 250% 0;
+  }
+}
+
+@keyframes cl-success-pulse {
+  from {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--success) 45%, transparent);
+  }
+  to {
+    box-shadow: 0 0 0 10px color-mix(in oklch, var(--success) 0%, transparent);
+  }
+}
+
+@keyframes cl-pop {
+  from {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+
+@keyframes cl-breathe {
+  50% {
+    opacity: 0.4;
+  }
+}
+
+/*
+ * A card that answers the pointer: it lifts (translate only, never layout) on hover and when a
+ * control inside has keyboard focus. `--lift` sets the distance (-2px; big cards use -1px).
+ * Pair it with `hover:shadow-md` / `has-focus-visible:shadow-md` for the shadow.
+ */
+@utility card-lift {
+  transition-property: translate, box-shadow, border-color, background-color, opacity;
+  transition-duration: var(--duration-base);
+  transition-timing-function: var(--ease-standard);
+  @media (prefers-reduced-motion: no-preference) {
+    &:has(:focus-visible) {
+      translate: 0 var(--lift, -2px);
+    }
+    @media (hover: hover) {
+      &:hover {
+        translate: 0 var(--lift, -2px);
+      }
+    }
+  }
 }
 
 /*
@@ -85,6 +187,9 @@
   --chart-4: oklch(0.5 0.17 255);
   --chart-5: oklch(0.55 0.22 27);
   --radius: 0.625rem;
+  --duration-fast: 150ms;
+  --duration-base: 200ms;
+  --duration-slow: 300ms;
   --sidebar: oklch(0.985 0.002 286);
   --sidebar-foreground: oklch(0.17 0.006 286);
   --sidebar-primary: oklch(0.55 0.2 275);
@@ -150,5 +255,73 @@
   }
   ::selection {
     @apply bg-primary/20;
+  }
+}
+
+/* Landing feature cards: hidden (opacity only) until their list scrolls into view, then they
+ * stagger in once (see RevealList). Without JavaScript the attribute never appears. */
+[data-reveal="waiting"] > * {
+  opacity: 0;
+}
+[data-reveal="shown"] > * {
+  animation: var(--animate-enter);
+}
+
+/* The tour's current anchor (an outline only: its own corners are left alone). */
+[data-tour-active] {
+  outline: 2px solid var(--ring);
+  outline-offset: 4px;
+}
+
+/*
+ * Reduced motion: every enter/exit becomes a plain fade (tw-animate-css's translate, scale,
+ * rotate and blur are neutralised), our own movement is swapped for a fade or dropped, and the
+ * indeterminate bar breathes instead of sliding. Unlayered, so it wins over utilities.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    --tw-enter-translate-x: 0 !important;
+    --tw-enter-translate-y: 0 !important;
+    --tw-enter-scale: 1 !important;
+    --tw-enter-rotate: 0 !important;
+    --tw-enter-blur: 0 !important;
+    --tw-exit-translate-x: 0 !important;
+    --tw-exit-translate-y: 0 !important;
+    --tw-exit-scale: 1 !important;
+    --tw-exit-rotate: 0 !important;
+    --tw-exit-blur: 0 !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-enter,
+  .animate-pop,
+  [data-reveal="shown"] > * {
+    animation-name: cl-fade !important;
+  }
+  .animate-rise,
+  .animate-settle,
+  .animate-success-pulse,
+  .animate-progress-in {
+    animation: none !important;
+  }
+  .animate-indeterminate {
+    translate: 75% 0;
+    animation-name: cl-breathe !important;
+  }
+}
+
+/* Print: everything in its final place, no tour highlight, no tour popover. */
+@media print {
+  [data-reveal] > * {
+    opacity: 1 !important;
+    animation: none !important;
+    translate: none !important;
+  }
+  [data-tour-active] {
+    outline: none !important;
+  }
+  [data-tour-popover] {
+    display: none !important;
   }
 }

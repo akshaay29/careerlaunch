@@ -6,6 +6,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 
 import { type PreferencesOut, getPreferences } from "@/api";
 import { FeedRefreshProvider } from "@/components/feed/feed-refresh-context";
+import { DashboardTour } from "@/components/tour/dashboard-tour";
 import { PageHeader } from "@/components/ui/page-header";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ONBOARDING_PATH } from "@/lib/auth-paths";
@@ -76,7 +77,7 @@ export function DashboardView() {
           ))}
         </div>
       ) : (
-        <div className="grid items-start gap-4 md:grid-cols-2" data-testid="dashboard">
+        <div className="grid animate-fade items-start gap-4 md:grid-cols-2" data-testid="dashboard">
           <CardErrorBoundary
             title="Finish setting up"
             icon={ListChecks}
@@ -107,6 +108,12 @@ export function DashboardView() {
           </CardErrorBoundary>
         </div>
       )}
+      {/* The tour starts by itself only when Preferences were actually read (it also waits out
+          a card showing an error or "session ended": see CardProblem's data-card-problem). */}
+      <DashboardTour
+        ready={gate.kind === "ready"}
+        canAutoStart={gate.kind === "ready" && gate.preferences !== null}
+      />
     </FeedRefreshProvider>
   );
 }
