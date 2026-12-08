@@ -13,7 +13,9 @@ import { Badge } from "@/components/ui/badge";
 import { NOT_AFFILIATED_NOTICE } from "@/lib/listings";
 import { enterDelayStyle, staggerDelay } from "@/lib/motion";
 
-/** The hero's pieces rise in one after the other on load (fade only under reduced motion). */
+/** The hero's pieces rise in one after the other on load. The heading and lead (the LCP
+ * candidates) only move, never fade, so they paint at once; the badge and the buttons also fade
+ * in. Under reduced motion the text does not animate at all and the rest only fades. */
 function heroDelay(index: number): CSSProperties {
   return enterDelayStyle(staggerDelay(index, 70)) as CSSProperties;
 }
@@ -91,13 +93,13 @@ export default function Home() {
               Internships and early-career jobs
             </Badge>
             <h1
-              className="max-w-3xl animate-enter text-4xl font-semibold tracking-tight text-balance sm:text-6xl"
+              className="max-w-3xl animate-rise text-4xl font-semibold tracking-tight text-balance sm:text-6xl"
               style={heroDelay(1)}
             >
               Land your first role, faster.
             </h1>
             <p
-              className="max-w-2xl animate-enter text-base text-pretty text-muted-foreground sm:text-lg"
+              className="max-w-2xl animate-rise text-base text-pretty text-muted-foreground sm:text-lg"
               style={heroDelay(2)}
             >
               CareerLaunch ranks internships and jobs by how well they match your skills, explains
