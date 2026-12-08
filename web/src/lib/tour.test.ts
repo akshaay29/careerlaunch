@@ -1,5 +1,6 @@
 // Run with `npm test` (node --test with TypeScript type stripping).
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -7,14 +8,21 @@ import {
   TOUR_STEPS,
   TOUR_STORAGE_KEY,
   type StorageLike,
+  firstAvailableAnchor,
   nextAvailableIndex,
   parseTourRecord,
   readTourMemory,
+  reresolveCurrent,
   resolveTourSteps,
   shouldAutoStart,
+  startsAfterSettle,
+  stepAnnouncement,
   stepCountText,
+  tourAnchorBox,
   tourPlacement,
+  tourRequest,
   wantsReplay,
+  withStepAnchor,
   writeTourRecord,
 } from "./tour.ts";
 
@@ -86,20 +94,92 @@ test("resolveTourSteps gives nothing when no anchor exists, and survives a throw
 });
 
 test("nextAvailableIndex moves past anchors that vanished, in the direction of travel", () => {
-  const steps = [{ anchor: "a" }, { anchor: "b" }, { anchor: "c" }, { anchor: "d" }];
+  const steps = [{ anchors: ["a"] }, { anchors: ["b"] }, { anchors: ["c"] }, { anchors: ["d"] }];
   const present = available(["a", "c", "d"]);
-  assert.equal(nextAvailableIndex(steps, 0, 1, present), 2);
-  assert.equal(nextAvailableIndex(steps, 2, -1, present), 0);
+  assert.deepEqual(nextAvailableIndex(steps, 0, 1, present), { index: 2, anchor: "c" });
+  assert.deepEqual(nextAvailableIndex(steps, 2, -1, present), { index: 0, anchor: "a" });
   assert.equal(nextAvailableIndex(steps, 3, 1, present), null); // past the end: tour over
   assert.equal(nextAvailableIndex(steps, 0, -1, present), null); // before the start
-  assert.equal(nextAvailableIndex(steps, 1, 0, present), 2); // the current one vanished
-  assert.equal(nextAvailableIndex(steps, 2, 0, present), 2); // still there
+  assert.deepEqual(nextAvailableIndex(steps, 1, 0, present), { index: 2, anchor: "c" }); // vanished
+  assert.deepEqual(nextAvailableIndex(steps, 2, 0, present), { index: 2, anchor: "c" }); // still there
   assert.equal(nextAvailableIndex(steps, 0, 1, () => false), null);
+});
+
+test("nextAvailableIndex re-resolves each step's candidates (a breakpoint change mid-tour)", () => {
+  const steps = resolveTourSteps(TOUR_STEPS, available(TOUR_STEPS.flatMap((s) => s.anchors)));
+  // Started on a desktop (Tracker nav link), now a phone: only the menu button is left.
+  const phone = available(['[data-tour="nav-menu"]']);
+  assert.deepEqual(nextAvailableIndex(steps, 2, 1, phone), { index: 3, anchor: '[data-tour="nav-menu"]' });
+  // And back to a desktop: the better candidate wins again.
+  const desktop = available(['[data-tour="nav-tracker"]', '[data-tour="account-menu"]']);
+  assert.deepEqual(nextAvailableIndex(steps, 4, -1, desktop), {
+    index: 3,
+    anchor: '[data-tour="nav-tracker"]',
+  });
+});
+
+test("firstAvailableAnchor: best visible candidate, null when none, a throwing check is no", () => {
+  assert.equal(firstAvailableAnchor(["a", "b"], available(["a", "b"])), "a");
+  assert.equal(firstAvailableAnchor(["a", "b"], available(["b"])), "b");
+  assert.equal(firstAvailableAnchor(["a", "b"], available([])), null);
+  assert.equal(
+    firstAvailableAnchor(["bad", "b"], (sel) => {
+      if (sel === "bad") throw new Error("bad selector");
+      return true;
+    }),
+    "b",
+  );
+});
+
+test("reresolveCurrent: this step's new anchor, else the next one, else an earlier one", () => {
+  const steps = [{ anchors: ["a"] }, { anchors: ["b1", "b2"] }, { anchors: ["c"] }];
+  assert.deepEqual(reresolveCurrent(steps, 1, available(["b2", "c"])), { index: 1, anchor: "b2" });
+  assert.deepEqual(reresolveCurrent(steps, 1, available(["a", "c"])), { index: 2, anchor: "c" });
+  assert.deepEqual(reresolveCurrent(steps, 2, available(["a"])), { index: 0, anchor: "a" });
+  assert.equal(reresolveCurrent(steps, 1, available([])), null);
+});
+
+test("withStepAnchor swaps one step's anchor, and keeps the array when nothing changed", () => {
+  const steps = [
+    { id: "x", anchor: "a" },
+    { id: "y", anchor: "b" },
+  ];
+  assert.equal(withStepAnchor(steps, 1, "b"), steps);
+  const next = withStepAnchor(steps, 1, "c");
+  assert.notEqual(next, steps);
+  assert.deepEqual(next, [
+    { id: "x", anchor: "a" },
+    { id: "y", anchor: "c" },
+  ]);
+  assert.equal(next[0], steps[0]);
 });
 
 test("stepCountText", () => {
   assert.equal(stepCountText(1, 5), "Step 2 of 5");
   assert.equal(stepCountText(0, 1), "Step 1 of 1");
+});
+
+test("stepAnnouncement says when the last step's button becomes Done", () => {
+  assert.equal(stepAnnouncement(1, 5), "Step 2 of 5");
+  assert.equal(stepAnnouncement(4, 5), "Step 5 of 5. Last step: Done closes the tour.");
+  assert.equal(stepAnnouncement(0, 1), "Step 1 of 1. Last step: Done closes the tour.");
+});
+
+test("tourRequest: a replay always; the auto-start only with Preferences read and no record", () => {
+  const unseen = { kind: "unseen" } as const;
+  const seen = { kind: "seen", record: { status: "skipped", at: "" } } as const;
+  assert.equal(tourRequest({ replay: true, canAutoStart: false, memory: seen }), "replay");
+  assert.equal(tourRequest({ replay: false, canAutoStart: true, memory: unseen }), "auto");
+  assert.equal(tourRequest({ replay: false, canAutoStart: false, memory: unseen }), null);
+  assert.equal(tourRequest({ replay: false, canAutoStart: true, memory: seen }), null);
+  assert.equal(tourRequest({ replay: false, canAutoStart: true, memory: { kind: "unavailable" } }), null);
+});
+
+test("startsAfterSettle: an auto-start waits out a card in trouble; a replay does not", () => {
+  assert.equal(startsAfterSettle("auto", false), true);
+  assert.equal(startsAfterSettle("auto", true), false);
+  assert.equal(startsAfterSettle("replay", true), true);
+  assert.equal(startsAfterSettle("replay", false), true);
 });
 
 test("parseTourRecord accepts only a known status", () => {
@@ -167,4 +247,55 @@ test("tourPlacement: anchored when on screen, a sheet when off screen or without
   assert.equal(tourPlacement(box(100, 500), viewport), "sheet"); // to the right
   assert.equal(tourPlacement(box(100, 20, 0, 0), viewport), "sheet"); // no box
   assert.equal(tourPlacement(null, viewport), "sheet");
+});
+
+test("tourAnchorBox: the element's box when anchored, a bottom-centre point for a sheet", () => {
+  const viewport = { width: 400, height: 800 };
+  const rect = { top: 100, left: 20, width: 120, height: 40, bottom: 140, right: 140 };
+  assert.deepEqual(tourAnchorBox(rect, viewport), {
+    placement: "anchored",
+    x: 20,
+    y: 100,
+    width: 120,
+    height: 40,
+  });
+  const sheet = { placement: "sheet", x: 200, y: 792, width: 0, height: 0 };
+  assert.deepEqual(tourAnchorBox({ ...rect, top: 900, bottom: 940 }, viewport), sheet);
+  assert.deepEqual(tourAnchorBox({ ...rect, width: 0, height: 0 }, viewport), sheet);
+  assert.deepEqual(tourAnchorBox(null, viewport), sheet);
+  // The placement always agrees with tourPlacement.
+  for (const top of [-100, 0, 400, 799, 800, 1200]) {
+    const r = { ...rect, top, bottom: top + 40 };
+    assert.equal(tourAnchorBox(r, viewport).placement, tourPlacement(r, viewport));
+  }
+});
+
+// Every anchor the tour points at must exist in the components, so a renamed `data-tour` (or
+// `tour` prop) fails here instead of silently dropping a step.
+const ANCHOR_SOURCES = [
+  "../components/app-shell/app-shell.tsx",
+  "../components/dashboard/dashboard-card.tsx",
+  "../components/dashboard/setup-checklist-card.tsx",
+  "../components/dashboard/top-matches-card.tsx",
+  "../components/feed/refresh-button.tsx",
+];
+
+test("every TOUR_STEPS anchor is a data-tour value in the component sources", () => {
+  const source = ANCHOR_SOURCES.map((path) => readFileSync(new URL(path, import.meta.url), "utf8")).join("\n");
+  // DashboardCard turns its `tour` prop into the attribute.
+  assert.match(source, /data-tour=\{tour\}/);
+  const names = new Set(
+    TOUR_STEPS.flatMap((step) =>
+      step.anchors.map((selector) => {
+        const match = /^\[data-tour="([^"]+)"\]$/.exec(selector);
+        assert.ok(match, `unexpected anchor selector ${selector}`);
+        return match[1];
+      }),
+    ),
+  );
+  assert.ok(names.size >= 6);
+  for (const name of names) {
+    const attr = new RegExp(`(?:data-tour|\\btour)=(?:"${name}"|\\{[^}]*"${name}"[^}]*\\})`);
+    assert.match(source, attr, `no data-tour="${name}" in the components`);
+  }
 });

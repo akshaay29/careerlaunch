@@ -108,7 +108,12 @@ export function DashboardView() {
           </CardErrorBoundary>
         </div>
       )}
-      <DashboardTour ready={gate.kind === "ready"} />
+      {/* The tour starts by itself only when Preferences were actually read (it also waits out
+          a card showing an error or "session ended": see CardProblem's data-card-problem). */}
+      <DashboardTour
+        ready={gate.kind === "ready"}
+        canAutoStart={gate.kind === "ready" && gate.preferences !== null}
+      />
     </FeedRefreshProvider>
   );
 }
