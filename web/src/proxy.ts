@@ -3,12 +3,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { type NextRequest, NextResponse } from "next/server";
 
-import {
-  GUEST_ONLY_PATHS,
-  isProtectedPath,
-  LOGIN_PATH,
-  ONBOARDING_PATH,
-} from "@/lib/auth-paths";
+import { GUEST_ONLY_PATHS, HOME_PATH, isProtectedPath, LOGIN_PATH } from "@/lib/auth-paths";
 import { hasSupabaseEnv, supabaseEnv } from "@/lib/supabase/env";
 
 export async function proxy(request: NextRequest) {
@@ -51,9 +46,11 @@ export async function proxy(request: NextRequest) {
     target.search = `?next=${encodeURIComponent(pathname + search)}`;
     return redirectTo(target);
   }
-  if (signedIn && GUEST_ONLY_PATHS.includes(pathname)) {
+  // The landing page and the guest-only pages send a signed-in user home (the dashboard,
+  // which itself sends a Student who has not finished onboarding to /onboarding).
+  if (signedIn && (pathname === "/" || GUEST_ONLY_PATHS.includes(pathname))) {
     const target = request.nextUrl.clone();
-    target.pathname = ONBOARDING_PATH;
+    target.pathname = HOME_PATH;
     target.search = "";
     return redirectTo(target);
   }

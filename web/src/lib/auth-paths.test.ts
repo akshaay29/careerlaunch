@@ -5,12 +5,12 @@ import { test } from "node:test";
 import {
   isConfirmOtpType,
   isProtectedPath,
+  HOME_PATH,
   loginAgainHref,
-  ONBOARDING_PATH,
   safeNextPath,
 } from "./auth-paths.ts";
 
-test("unsafe next values fall back to /onboarding", () => {
+test("unsafe next values fall back to the dashboard", () => {
   const unsafe = [
     null,
     undefined,
@@ -26,11 +26,11 @@ test("unsafe next values fall back to /onboarding", () => {
     "onboarding",
   ];
   for (const next of unsafe) {
-    assert.equal(safeNextPath(next), ONBOARDING_PATH, JSON.stringify(next));
+    assert.equal(safeNextPath(next), HOME_PATH, JSON.stringify(next));
   }
 });
 
-test("paths that normalise to a protocol-relative //host fall back to /onboarding", () => {
+test("paths that normalise to a protocol-relative //host fall back to the dashboard", () => {
   const unsafe = [
     "/.//evil.com",
     "/..//evil.com",
@@ -41,7 +41,7 @@ test("paths that normalise to a protocol-relative //host fall back to /onboardin
     "/././/evil.com/x?y=1#z",
   ];
   for (const next of unsafe) {
-    assert.equal(safeNextPath(next), ONBOARDING_PATH, next);
+    assert.equal(safeNextPath(next), HOME_PATH, next);
   }
 });
 
@@ -68,12 +68,13 @@ test("/auth/confirm accepts only sign-up confirmation token types", () => {
 test("Log in again keeps the current page as next", () => {
   assert.equal(loginAgainHref("/tracker/new"), "/login?next=%2Ftracker%2Fnew");
   assert.equal(loginAgainHref("/listings?q=go"), "/login?next=%2Flistings%3Fq%3Dgo");
-  assert.equal(loginAgainHref("//evil.com"), "/login?next=%2Fonboarding");
-  assert.equal(loginAgainHref(null), "/login?next=%2Fonboarding");
+  assert.equal(loginAgainHref("//evil.com"), "/login?next=%2Fdashboard");
+  assert.equal(loginAgainHref(null), "/login?next=%2Fdashboard");
 });
 
-test("onboarding, settings, listings, feed and tracker pages are protected", () => {
+test("dashboard, onboarding, settings, listings, feed and tracker pages are protected", () => {
   for (const path of [
+    "/dashboard",
     "/onboarding",
     "/onboarding/x",
     "/settings",
@@ -86,7 +87,12 @@ test("onboarding, settings, listings, feed and tracker pages are protected", () 
   ]) {
     assert.equal(isProtectedPath(path), true, path);
   }
-  for (const path of ["/", "/login", "/signup", "/settingsx", "/listingsx", "/feedx", "/trackerx", "/auth/error"]) {
+  for (const path of ["/", "/dashboardx", "/login", "/signup", "/settingsx", "/listingsx", "/feedx", "/trackerx", "/auth/error"]) {
     assert.equal(isProtectedPath(path), false, path);
   }
+});
+
+test("a signed-in user's home is the dashboard", () => {
+  assert.equal(HOME_PATH, "/dashboard");
+  assert.equal(safeNextPath(null), "/dashboard");
 });
