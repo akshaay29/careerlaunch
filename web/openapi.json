@@ -2110,6 +2110,39 @@
         }
       }
     },
+    "/api/v1/applications/summary": {
+      "get": {
+        "tags": [
+          "tracker"
+        ],
+        "summary": "Get Application Summary",
+        "description": "How many of your Applications are in each Status, and how many you applied to in the\nlast 7 days (today and the 6 days before it, your time zone).",
+        "operationId": "getApplicationSummary",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApplicationSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
     "/api/v1/applications/by-listings": {
       "get": {
         "tags": [
@@ -2769,6 +2802,33 @@
         ],
         "title": "ApplicationOut",
         "description": "One Application. ``title``, ``company`` and ``url`` are the snapshot taken when the\nListing was saved (scraped, untrusted text: render it as plain text); ``url`` is null for\na job you added without a link. ``deadline`` is the Listing's current deadline while it is\navailable to you, else the snapshot. ``listing_available`` is false once the Listing is\ngone, expired or no longer visible to you. ``allowed_next`` lists the Statuses it may move\nto now (empty when none). ``today`` is your local date (Preferences time zone): the latest\nallowed ``applied_on``. ``is_manual`` is true for a job you added from another site\n(\"Added by you\"); ``description`` is the description you gave it (plain text), null\notherwise."
+      },
+      "ApplicationSummary": {
+        "properties": {
+          "counts": {
+            "items": {
+              "$ref": "#/components/schemas/StatusCount"
+            },
+            "type": "array",
+            "title": "Counts"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "applied_last_7_days": {
+            "type": "integer",
+            "title": "Applied Last 7 Days"
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "total",
+          "applied_last_7_days"
+        ],
+        "title": "ApplicationSummary",
+        "description": "Your Application counts: ``counts`` has every Status in lifecycle order (Saved,\nApplied, Interview, Offer, Rejected, Withdrawn), zeros included. ``applied_last_7_days``\ncounts Applications whose applied date is today or one of the 6 days before it (your time\nzone), whatever their Status now."
       },
       "ApplicationUpdate": {
         "properties": {
@@ -4912,6 +4972,32 @@
         ],
         "title": "StatusChange",
         "description": "One Status change. ``from_status`` is null for the save."
+      },
+      "StatusCount": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "saved",
+              "applied",
+              "interview",
+              "offer",
+              "rejected",
+              "withdrawn"
+            ],
+            "title": "Status"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "count"
+        ],
+        "title": "StatusCount"
       },
       "TrackerItemOut": {
         "properties": {

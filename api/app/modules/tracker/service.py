@@ -572,6 +572,33 @@ async def upcoming_deadlines(
     return upcoming[:MAX_UPCOMING]
 
 
+# The "Applied this week" window: today and the 6 days before it (Student's time zone).
+APPLIED_WINDOW_DAYS = 7
+
+
+@dataclass(frozen=True)
+class TrackerSummary:
+    """Counts for the dashboard: every Status in lifecycle order (zeros included), the
+    total, and the Applications applied within the last 7 days."""
+
+    counts: list[tuple[str, int]]
+    total: int
+    applied_last_7_days: int
+
+
+async def summary(session: AsyncSession, owner_id: uuid.UUID) -> TrackerSummary:
+    """The Student's Application counts per Status and how many they applied to in the last
+    7 days (today − 6 … today in their time zone, by the applied date, whatever the Status
+    now). Three queries: the grouped count, preferences (time zone) and the applied count."""
+    by_status = await repo.count_by_status(session, owner_id)
+    today = await _today(session, owner_id)
+    applied = await repo.count_applied_between(
+        session, owner_id, today - timedelta(days=APPLIED_WINDOW_DAYS - 1), today
+    )
+    counts = [(status, by_status.get(status, 0)) for status in STATUSES]
+    return TrackerSummary(counts, sum(n for _, n in counts), applied)
+
+
 async def applications_for_listings(
     session: AsyncSession, owner_id: uuid.UUID, listing_ids: Iterable[uuid.UUID]
 ) -> list[tuple[uuid.UUID, uuid.UUID]]:
