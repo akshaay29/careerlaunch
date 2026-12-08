@@ -97,7 +97,8 @@ class Feed(BaseModel):
     ``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.
     ``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:
     the count is a lower bound ("at least"): a ``provisional`` feed scores only my newest
-    candidates on request and there were more; always false for ``ready``.
+    candidates on request and there were more (false when the count is 0); always false for
+    ``ready``.
 
     With ``sort=newest`` the items are newest first instead (``posted_at``, then
     ``first_seen_at``)."""

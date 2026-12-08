@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.modules.matching import router as matching_router
 from tests.conftest import AccountFactory, TokenFactory
 from tests.listing_fixtures import draft
+from tests.maintenance_fixtures import MaintenanceDb
 from tests.match_fixtures import MatchDb, ingest, mark, recompute
 
 pytestmark = pytest.mark.usefixtures("clean_jobs")
@@ -1153,4 +1154,65 @@ async def test_provisional_count_is_exact_under_the_cap(
     body = await _feed(client, headers, limit=1)
     assert body["state"] == "provisional"
     assert body["hidden_below_threshold_count"] == 3
+    assert body["hidden_below_threshold_capped"] is False
+
+
+@pytest.fixture
+def cap_four(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("FEED_ON_REQUEST_CAP", "4")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("drains", "cap_four")
+@pytest.mark.parametrize(
+    ("pool", "manual", "count", "capped"),
+    [
+        (4, 0, 4, False),  # exactly at the cap: nothing was left out
+        (5, 0, 4, True),  # one more than the cap: a lower bound
+        (1, 3, 4, False),  # manual Listings come on top of the cap and never count
+        (5, 3, 7, True),
+    ],
+)
+async def test_provisional_capped_only_when_the_cap_left_listings_out(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    migrated_db: str,
+    student: Student,
+    pool: int,
+    manual: int,
+    count: int,
+    capped: bool,
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, pool)
+    own = MaintenanceDb(migrated_db)
+    for n in range(manual):
+        own.add(
+            f"manual-{n}",
+            source="manual",
+            url=f"https://jobs.example.com/{n}",
+            visibility_owner_id=owner,
+        )
+    _setup(db, owner, threshold=100)  # everything scores below 100
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == count
+    assert body["hidden_below_threshold_capped"] is capped
+
+
+@pytest.mark.usefixtures("drains", "cap_four")
+async def test_provisional_not_capped_when_nothing_is_hidden(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """Over the cap but every scored Listing passes the threshold: no count, no "0+"."""
+    owner, headers = student
+    await _listings(engine, db, 6)
+    _setup(db, owner, threshold=0)
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == 0
     assert body["hidden_below_threshold_capped"] is False
