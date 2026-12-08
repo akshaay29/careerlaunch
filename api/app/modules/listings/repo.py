@@ -2,6 +2,7 @@
 ``listing_blocks`` tables only (AD-2)."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Text,
     bindparam,
     case,
+    delete,
     false,
     func,
     literal_column,
@@ -1115,3 +1117,41 @@ async def delete_manual(
         {"id": listing_id, "manual": MANUAL_SOURCE, "owner": owner_id},
     )
     return result.first() is not None
+
+
+async def is_own_manual(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID, *, lock: bool = False
+) -> bool:
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). ``lock``:
+    ``FOR UPDATE`` until the transaction ends (it is about to be deleted)."""
+    stmt = select(Listing.id).where(Listing.id == listing_id, _manual_for(owner_id))
+    if lock:
+        stmt = stmt.with_for_update()
+    return (await session.execute(stmt)).first() is not None
+
+
+async def unpinned_manual_ids(session: AsyncSession, owner_id: uuid.UUID) -> list[uuid.UUID]:
+    """The owner's own manual Listings (expired or not) that nothing pins (``pin_count`` 0:
+    no Application holds them), locked ``FOR UPDATE`` in id order."""
+    stmt = (
+        select(Listing.id)
+        .where(_manual_for(owner_id), Listing.pin_count == 0)
+        .order_by(Listing.id)
+        .with_for_update()
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def delete_manual_many(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: Sequence[uuid.UUID]
+) -> int:
+    """Delete those of ``listing_ids`` that are the owner's own manual Listings; returns how
+    many were deleted (a pool Listing or another Student's is never deleted here)."""
+    if not listing_ids:
+        return 0
+    result = await session.execute(
+        delete(Listing)
+        .where(Listing.id.in_(list(listing_ids)), _manual_for(owner_id))
+        .returning(Listing.id)
+    )
+    return len(result.all())

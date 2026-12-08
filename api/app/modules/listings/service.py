@@ -2168,3 +2168,29 @@ async def delete_manual_listing(
     cascade); a pool Listing or anyone else's is left alone (False). The Tracker calls it
     when the Application holding the manual Listing is deleted. Never commits."""
     return await repo.delete_manual(session, owner_id, listing_id)
+
+
+async def is_own_manual_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID, *, lock: bool = False
+) -> bool:
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not); ``lock``
+    holds it ``FOR UPDATE`` until the transaction ends. Never commits."""
+    return await repo.is_own_manual(session, owner_id, listing_id, lock=lock)
+
+
+async def unpinned_manual_listing_ids(
+    session: AsyncSession, owner_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """The owner's own manual Listings that no Application pins, locked ``FOR UPDATE``. Taken
+    under the owner's manual-add lock, so an add in flight finishes (and pins its Listing)
+    first. Never commits."""
+    await repo.lock_manual_adds(session, owner_id)
+    return await repo.unpinned_manual_ids(session, owner_id)
+
+
+async def delete_manual_listings(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: list[uuid.UUID]
+) -> int:
+    """Delete those of ``listing_ids`` that are the owner's own manual Listings (their stored
+    scores cascade); returns how many. Never commits."""
+    return await repo.delete_manual_many(session, owner_id, listing_ids)
