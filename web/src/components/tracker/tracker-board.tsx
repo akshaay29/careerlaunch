@@ -208,6 +208,12 @@ function MoveMenu({
       <DropdownMenuContent
         align="end"
         className="min-w-44"
+        // The menu is portaled, but React events still bubble to the card: never let a click
+        // open the Application or a press start a drag. (pointerdown is left alone: Radix
+        // tracks "inside" presses with it on the document.)
+        onClick={stop}
+        onMouseDown={stop}
+        onTouchStart={stop}
         onCloseAutoFocus={(event) => {
           // After a move the card is in another column: focus goes to it instead.
           if (chosen.current) event.preventDefault();
@@ -248,6 +254,8 @@ function BoardCard({
   /** A click on the card (not on a link or button) opens the Application, unless it ended a
    * drag. */
   function onClick(event: ReactMouseEvent<HTMLElement>) {
+    // Clicks in the portaled "Move to…" menu bubble here through React: not the card's.
+    if (!event.currentTarget.contains(event.target as Node)) return;
     if (wasDragged()) {
       event.preventDefault();
       return;
