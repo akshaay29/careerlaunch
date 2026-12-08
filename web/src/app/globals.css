@@ -267,11 +267,10 @@
   animation: var(--animate-enter);
 }
 
-/* The tour's current anchor. */
+/* The tour's current anchor (an outline only: its own corners are left alone). */
 [data-tour-active] {
   outline: 2px solid var(--ring);
   outline-offset: 4px;
-  border-radius: var(--radius-md);
 }
 
 /*
