@@ -3,20 +3,28 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  MAX_STATUS_FAILURES,
+  NO_STATE,
   REFRESH_BACKOFF_MS,
   REFRESH_POLL_MS,
+  REFRESH_SLOWER_POLL_MS,
+  REFRESH_SLOW_POLL_MS,
+  RequestSequence,
   REFRESH_START_FAILED_MESSAGE,
   SPEND_CAPS_HREF,
   blockInfo,
   doneMessage,
   failureMessage,
   formatCountdown,
+  inFlightPollDelay,
   isInFlight,
   msUntil,
   nextPollDelay,
   problemReason,
   progressLabel,
   refusalMessage,
+  statusFailure,
+  trackState,
 } from "./refresh.ts";
 
 const MIN = 60_000;
@@ -57,9 +65,9 @@ test("done and failure messages", () => {
 test("countdown formatting rounds minutes up", () => {
   assert.equal(formatCountdown(3 * HOUR + 12 * MIN), "3 h 12 m");
   assert.equal(formatCountdown(3 * HOUR + 11 * MIN + 1), "3 h 12 m");
-  assert.equal(formatCountdown(4 * HOUR), "4 h");
+  assert.equal(formatCountdown(4 * HOUR), "4 h 0 m"); // AC2: minutes always shown with hours
   assert.equal(formatCountdown(45 * MIN), "45 m");
-  assert.equal(formatCountdown(59 * MIN + 30_000), "1 h");
+  assert.equal(formatCountdown(59 * MIN + 30_000), "1 h 0 m");
   assert.equal(formatCountdown(30_000), "less than a minute");
   assert.equal(formatCountdown(0), "less than a minute");
   assert.equal(formatCountdown(Number.NaN), "less than a minute");
@@ -115,8 +123,59 @@ test("refusal bodies", () => {
   assert.equal(problemReason("x"), null);
   assert.equal(
     refusalMessage({ reason: "cooldown", next_allowed_at: "2026-12-08T12:00:00Z" }, now),
-    "Next refresh in 2 h",
+    "Next refresh in 2 h 0 m",
   );
   assert.equal(refusalMessage({ reason: "no_key" }, now), "Connect Apify to collect fresh jobs.");
   assert.equal(refusalMessage({ detail: "?" }, now), REFRESH_START_FAILED_MESSAGE);
+});
+
+test("polling slows down while a run stays in one state", () => {
+  assert.equal(inFlightPollDelay(0), REFRESH_POLL_MS);
+  assert.equal(inFlightPollDelay(59_999), 3000);
+  assert.equal(inFlightPollDelay(60_000), REFRESH_SLOW_POLL_MS);
+  assert.equal(inFlightPollDelay(5 * MIN - 1), 10_000);
+  assert.equal(inFlightPollDelay(5 * MIN), REFRESH_SLOWER_POLL_MS);
+  assert.equal(inFlightPollDelay(2 * HOUR), 30_000);
+  assert.equal(inFlightPollDelay(Number.NaN), 3000);
+});
+
+test("the state clock restarts only when the run or its state changes", () => {
+  const a = trackState(NO_STATE, { state: "running", run_id: "r1" }, 1000);
+  assert.deepEqual(a, { key: "r1:running", since: 1000 });
+  assert.equal(trackState(a, { state: "running", run_id: "r1" }, 90_000), a);
+  assert.deepEqual(trackState(a, { state: "ingesting", run_id: "r1" }, 90_000), {
+    key: "r1:ingesting",
+    since: 90_000,
+  });
+  assert.deepEqual(trackState(a, { state: "running", run_id: "r2" }, 95_000).since, 95_000);
+  // So a run stuck in "running" is polled every 3 s, then 10 s, then 30 s.
+  const stuck = trackState(NO_STATE, { state: "running", run_id: "r1" }, 0);
+  assert.deepEqual(
+    [0, 61_000, 6 * MIN].map((t) =>
+      inFlightPollDelay(t - trackState(stuck, { state: "running", run_id: "r1" }, t).since),
+    ),
+    [3000, 10_000, 30_000],
+  );
+});
+
+test("failed status reads: signed out stops at once, others give up after 3", () => {
+  assert.deepEqual(statusFailure(401, 1), { kind: "signed_out" });
+  assert.deepEqual(statusFailure(403, 1), { kind: "signed_out" });
+  assert.deepEqual(statusFailure(500, 1), { kind: "retry", delay: 3000 });
+  assert.deepEqual(statusFailure(undefined, 2), { kind: "retry", delay: 6000 });
+  assert.equal(MAX_STATUS_FAILURES, 3);
+  assert.deepEqual(statusFailure(502, 3), { kind: "gave_up" });
+  assert.deepEqual(statusFailure(undefined, 7), { kind: "gave_up" });
+});
+
+test("only the newest status request's answer is used", () => {
+  const seq = new RequestSequence();
+  const first = seq.next();
+  assert.equal(seq.isLatest(first), true);
+  const second = seq.next(); // a later read (or a press of the button)
+  assert.equal(seq.isLatest(first), false); // the older answer is dropped
+  assert.equal(seq.isLatest(second), true);
+  const press = seq.next();
+  assert.equal(seq.isLatest(second), false);
+  assert.equal(seq.isLatest(press), true);
 });

@@ -10,6 +10,13 @@ export type RefreshState = RefreshStatus["state"];
 /** How often the status is polled while a run is in flight, and the waits after failed polls. */
 export const REFRESH_POLL_MS = 3000;
 export const REFRESH_BACKOFF_MS: readonly number[] = [3000, 6000, 12000, 30000];
+/** Polling slows down while a run stays in one state: 10 s after a minute, 30 s after 5. */
+export const REFRESH_SLOW_AFTER_MS = 60_000;
+export const REFRESH_SLOW_POLL_MS = 10_000;
+export const REFRESH_SLOWER_AFTER_MS = 5 * 60_000;
+export const REFRESH_SLOWER_POLL_MS = 30_000;
+/** Failed status reads in a row (other than 401/403) before automatic polling stops. */
+export const MAX_STATUS_FAILURES = 3;
 /** How often the cooldown countdown is redrawn. */
 export const COUNTDOWN_TICK_MS = 30_000;
 
@@ -19,6 +26,8 @@ export const SPEND_CAPS_HREF = `${SETTINGS_PROVIDER_KEY_PATH}#spend-caps`;
 export const REFRESH_LABEL = "Refresh now";
 export const REFRESH_START_FAILED_MESSAGE = "Could not start a refresh. Try again.";
 export const REFRESH_SIGNED_OUT_MESSAGE = "Your session has ended. Log in again to refresh.";
+export const REFRESH_CHECK_FAILED_MESSAGE = "Couldn't check refresh status.";
+export const REFRESH_RETRY_LABEL = "Retry";
 
 /** Whether a run is still going: queued, searching or adding its Listings. */
 export function isInFlight(state: RefreshState): boolean {
@@ -29,6 +38,58 @@ export function isInFlight(state: RefreshState): boolean {
 export function nextPollDelay(failures: number): number {
   if (failures <= 0) return REFRESH_POLL_MS;
   return REFRESH_BACKOFF_MS[Math.min(failures, REFRESH_BACKOFF_MS.length) - 1];
+}
+
+/** The wait before the next poll of a run in flight that has been in its state for `ms`. */
+export function inFlightPollDelay(ms: number): number {
+  if (!(ms >= REFRESH_SLOW_AFTER_MS)) return REFRESH_POLL_MS;
+  return ms >= REFRESH_SLOWER_AFTER_MS ? REFRESH_SLOWER_POLL_MS : REFRESH_SLOW_POLL_MS;
+}
+
+/** Since when the followed run has been in its current state (`key` is run id + state). */
+export type StateClock = { key: string | null; since: number };
+export const NO_STATE: StateClock = { key: null, since: 0 };
+
+/** The clock after a status read at `now`: restarted when the run or its state changed. */
+export function trackState(
+  prev: StateClock,
+  status: Pick<RefreshStatus, "state" | "run_id">,
+  now: number,
+): StateClock {
+  const key = `${status.run_id ?? ""}:${status.state}`;
+  return prev.key === key ? prev : { key, since: now };
+}
+
+/** What to do after a failed status read (`failures` counts this one). */
+export type StatusFailure =
+  | { kind: "signed_out" }
+  | { kind: "gave_up" }
+  | { kind: "retry"; delay: number };
+
+export function statusFailure(httpStatus: number | undefined, failures: number): StatusFailure {
+  if (httpStatus === 401 || httpStatus === 403) return { kind: "signed_out" };
+  if (failures >= MAX_STATUS_FAILURES) return { kind: "gave_up" };
+  return { kind: "retry", delay: nextPollDelay(failures) };
+}
+
+/**
+ * Numbers every status request so only the newest one's answer is used: an older answer
+ * (overtaken by a later read or by a press of the button) is dropped, so it can never
+ * overwrite a newer status or end the following of a run.
+ */
+export class RequestSequence {
+  private issued = 0;
+
+  /** A new request's number; every earlier one is now stale. */
+  next(): number {
+    this.issued += 1;
+    return this.issued;
+  }
+
+  /** Whether request `n` is still the newest. */
+  isLatest(n: number): boolean {
+    return n === this.issued;
+  }
 }
 
 /** "1 Listing" / "23 Listings". */
@@ -89,14 +150,13 @@ export function progressLabel(
   }
 }
 
-/** "3 h 12 m", "45 m", or "less than a minute" (minutes rounded up). */
+/** "3 h 12 m", "4 h 0 m", "45 m", or "less than a minute" (minutes rounded up). */
 export function formatCountdown(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 60_000) return "less than a minute";
   const minutes = Math.ceil(ms / 60_000);
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  if (h === 0) return `${m} m`;
-  return m === 0 ? `${h} h` : `${h} h ${m} m`;
+  return h === 0 ? `${m} m` : `${h} h ${m} m`;
 }
 
 /** Milliseconds from `now` until an ISO time (0 when past, unparseable or missing). */
