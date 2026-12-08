@@ -152,9 +152,15 @@ export function DashboardTour({ ready }: { ready: boolean }) {
     const el = document.querySelector<HTMLElement>(anchor);
     if (!el) return;
     el.setAttribute("data-tour-active", "");
-    el.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior(reduced) });
+    // Only scroll when it is not fully in view (the header's links never need it).
+    const rect = el.getBoundingClientRect();
+    const inView =
+      rect.top >= 0 && rect.left >= 0 && rect.bottom <= window.innerHeight && rect.right <= window.innerWidth;
+    if (!inView) {
+      el.scrollIntoView({ block: "center", inline: "nearest", behavior: scrollBehavior(reduced) });
+    }
     const measure = () => setPlacement(tourPlacement(el.getBoundingClientRect(), viewport()));
-    const timer = window.setTimeout(measure, reduced ? 0 : SCROLL_SETTLE_MS);
+    const timer = window.setTimeout(measure, reduced || inView ? 0 : SCROLL_SETTLE_MS);
     window.addEventListener("resize", measure);
     return () => {
       window.clearTimeout(timer);
