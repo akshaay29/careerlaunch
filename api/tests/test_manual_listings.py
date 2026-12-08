@@ -904,6 +904,76 @@ async def test_deleting_manual_listings_signed_out_is_401(
     assert db.exists(orphan)
 
 
+# --------------------------------------------------------------------------- list my manual Listings
+
+
+async def test_listing_my_manual_listings(
+    client: AsyncClient,
+    student: Student,
+    other_student: Student,
+    db: ManualDb,
+    drains: list[int],
+) -> None:
+    owner, headers = student
+    other, _ = other_student
+    tracked = (await _add(client, headers, FULL)).json()
+    orphan = db.add(
+        "orphan-1",
+        source="manual",
+        url="https://jobs.example.com/orphan-1",
+        visibility_owner_id=owner,
+        seen_days_ago=1,
+    )
+    expired = db.add(
+        "orphan-expired",
+        source="manual",
+        url="https://jobs.example.com/orphan-expired",
+        visibility_owner_id=owner,
+        seen_days_ago=2,
+        expired_days_ago=1,
+    )
+    _orphan(db, other, "their-orphan")
+    db.add("job-1")
+    db.add("job-2", visibility_owner_id=owner)  # collected privately, not manual
+
+    resp = await client.get(f"{LISTINGS}/manual", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["next_cursor"] is None
+    assert [i["id"] for i in body["items"]] == [tracked["listing_id"], str(orphan)]
+    first = body["items"][0]
+    assert first["tracked"] is True and first["expired"] is False
+    assert first["source"] == "manual"
+    assert first["title"] == "Platform Intern" and first["company"] == "Example Labs"
+    assert first["url"] == FULL["url"]
+    assert "description" not in first
+    assert body["items"][1]["tracked"] is False
+
+    everything = await client.get(
+        f"{LISTINGS}/manual", params={"include_expired": "true"}, headers=headers
+    )
+    items = everything.json()["items"]
+    assert [i["id"] for i in items] == [tracked["listing_id"], str(orphan), str(expired)]
+    assert items[2]["expired"] is True and items[2]["tracked"] is False
+
+    # Paged, newest first.
+    seen: list[str] = []
+    cursor = None
+    while True:
+        params: dict[str, object] = {"include_expired": "true", "limit": 1}
+        if cursor:
+            params["cursor"] = cursor
+        page = (await client.get(f"{LISTINGS}/manual", params=params, headers=headers)).json()
+        seen += [i["id"] for i in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [i["id"] for i in items]
+    bad = await client.get(f"{LISTINGS}/manual", params={"cursor": "nope"}, headers=headers)
+    assert bad.status_code == 422
+    assert (await client.get(f"{LISTINGS}/manual")).status_code == 401
+
+
 # --------------------------------------------------------------------------- auth, schema
 
 
