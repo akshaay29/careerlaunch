@@ -32,6 +32,7 @@ from tests.tracker_fixtures import (  # noqa: F401 (fixtures)
     Student,
     TrackerDb,
     event_log,
+    move,
     other_student,
     save,
     student,
@@ -766,6 +767,31 @@ async def test_an_unpinned_manual_listing_with_an_application_is_not_unused(
     resp = await client.delete(f"{LISTINGS}/manual/unused", headers=headers)
     assert resp.json() == {"deleted": 0}
     assert db.exists(uuid.UUID(tracked["listing_id"]))
+
+
+async def test_deleting_a_tracked_open_manual_listing_publishes_application_closed(
+    client: AsyncClient, student: Student, db: ManualDb, drains: list[int], event_log: EventLog
+) -> None:
+    owner, headers = student
+    body = (await _add(client, headers, FULL)).json()
+    listing_id = uuid.UUID(body["listing_id"])
+    assert db.pin_count(listing_id) == 1
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    ((event, seen, in_tx),) = event_log.events
+    assert type(event).__name__ == "ApplicationClosed"
+    assert event.owner_id == owner and str(event.application_id) == body["id"]  # type: ignore[attr-defined]
+    assert event.listing_id == listing_id  # type: ignore[attr-defined]
+    assert seen == "saved" and in_tx  # published before the row is deleted
+    assert not db.exists(listing_id) and db.application(body["id"]) is None
+
+    # An Application already closed publishes nothing.
+    closed = (await _add(client, headers, {**FULL, "url": "https://jobs.example.com/9"})).json()
+    assert (await move(client, headers, closed["id"], "withdrawn")).status_code == 200
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{closed['listing_id']}", headers=headers)
+    assert resp.status_code == 204 and event_log.events == []
 
 
 async def _wait_for_a_lock_wait(db: ManualDb) -> None:
