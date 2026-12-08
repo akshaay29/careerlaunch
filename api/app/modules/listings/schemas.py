@@ -67,6 +67,28 @@ class ListingList(BaseModel):
     next_cursor: str | None
 
 
+class ManualListingOut(BaseModel):
+    """A job you added from another site (a manual Listing only you can see). ``expired``:
+    it is past its deadline or was retired (it stays yours until deleted). ``tracked``: an
+    Application of yours holds it (deleting the job deletes that Application too)."""
+
+    id: uuid.UUID
+    source: Literal["manual"]
+    title: str
+    company: str
+    url: str | None
+    first_seen_at: datetime
+    expired: bool
+    tracked: bool
+
+
+class ManualListingList(BaseModel):
+    """Newest first. Pass ``next_cursor`` as ``cursor`` to get the next page (null = done)."""
+
+    items: list[ManualListingOut]
+    next_cursor: str | None
+
+
 class ListingSearchResults(BaseModel):
     """Best match first. Pass ``next_offset`` as ``offset`` to get the next page (null = no
     more; search shows the best matches, so offsets stop at 200)."""

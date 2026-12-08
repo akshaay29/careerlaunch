@@ -1139,6 +1139,29 @@ async def is_own_manual(session: AsyncSession, owner_id: uuid.UUID, listing_id: 
     return (await session.execute(stmt)).first() is not None
 
 
+async def manual_page(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    include_expired: bool,
+    limit: int,
+    after: tuple[datetime, uuid.UUID] | None,
+) -> list[Listing]:
+    """The owner's own manual Listings (expired ones too with ``include_expired``), newest
+    first by ``(first_seen_at, id)``; ``after`` is the exclusive keyset cursor."""
+    stmt = select(Listing).where(_manual_for(owner_id))
+    if not include_expired:
+        stmt = stmt.where(Listing.expired_at.is_(None))
+    if after is not None:
+        stmt = stmt.where(tuple_(Listing.first_seen_at, Listing.id) < tuple_(*after))
+    stmt = (
+        stmt.order_by(Listing.first_seen_at.desc(), Listing.id.desc())
+        .limit(limit)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
 async def delete_manual_unpinned(
     session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
 ) -> bool:

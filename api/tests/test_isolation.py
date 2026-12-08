@@ -145,6 +145,7 @@ ADMIN_ROUTES: set[tuple[str, str]] = {
 # is replaced by A's private Listing id (B asking about it must learn nothing).
 LIST_QUERY: dict[str, dict[str, str]] = {
     "/api/v1/listings/search": {"q": "Isolation Probe"},
+    "/api/v1/listings/manual": {"include_expired": "true"},
     "/api/v1/applications/by-listings": {"ids": "{listing}"},
     "/api/v1/skills": {"q": "py"},
 }
@@ -156,6 +157,7 @@ LIST_OWN: dict[str, str] = {
     "/api/v1/documents": "document",
     "/api/v1/applications": "application",
     "/api/v1/listings/search": "listing",
+    "/api/v1/listings/manual": "listing",
     "/api/v1/applications/by-listings": "application",
     # A's run is A's latest, so B not seeing it on the same route is meaningful.
     "/api/v1/listings/refresh": "provider run",

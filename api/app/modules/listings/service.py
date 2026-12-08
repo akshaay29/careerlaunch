@@ -2201,6 +2201,35 @@ async def is_own_manual_listing(
     return await repo.is_own_manual(session, owner_id, listing_id)
 
 
+MANUAL_PAGE_MAX = 100
+
+
+@dataclass(frozen=True)
+class ManualPage:
+    items: list[Listing]
+    next_cursor: str | None
+
+
+async def list_manual_listings(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    include_expired: bool,
+    limit: int,
+    cursor: str | None,
+) -> ManualPage:
+    """The owner's own manual Listings (jobs they added from another site), newest first,
+    expired ones too with ``include_expired``. Never another Student's or a pool Listing.
+    ``next_cursor`` is set when more may follow (422 for an invalid cursor)."""
+    after = decode_cursor(cursor) if cursor else None
+    rows = await repo.manual_page(
+        session, owner_id, include_expired=include_expired, limit=limit + 1, after=after
+    )
+    page = rows[:limit]
+    next_cursor = encode_cursor(page[-1]) if len(rows) > limit else None
+    return ManualPage(page, next_cursor)
+
+
 async def lock_manual_adds(session: AsyncSession, owner_id: uuid.UUID) -> None:
     """Serialise this Student's manual adds and deletes until the transaction ends."""
     await repo.lock_manual_adds(session, owner_id)
