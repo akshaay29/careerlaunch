@@ -1,7 +1,7 @@
 // Always runs after the suite: restores the Preferences recorded by auth.setup.ts and deletes
 // every Application the suite created (and any leftover throwaway, matched by its company AND
-// title prefix), then any leftover manual Listing of those throwaways through
-// DELETE /api/v1/listings/{id}. Logs in afresh (the suite's own session may have been logged out). Writes
+// title prefix), then any leftover manual Listing of those throwaways (found in the owner's
+// own list of manual Listings, expired ones too) through DELETE /api/v1/listings/{id}. Logs in afresh (the suite's own session may have been logged out). Writes
 // what it did to CLEANUP_REPORT_FILE.
 import fs from "node:fs";
 
@@ -37,27 +37,29 @@ function pick(prefs: Prefs) {
   return Object.fromEntries(PREF_FIELDS.map((k) => [k, prefs[k]]));
 }
 
-type SearchPage = {
-  items: { id: string; title: string; company: string | null; source: string }[];
-  next_offset: number | null;
+type ManualPage = {
+  items: { id: string; source: string; title: string; company: string | null }[];
+  next_cursor: string | null;
 };
 
-/** Finds the suite's leftover manual Listings by search and deletes each through
- * `DELETE /api/v1/listings/{id}`; returns `{id: status}`. */
+/** Finds the suite's leftover manual Listings in the owner's own list of them (expired ones
+ * too: `GET /api/v1/listings/manual?include_expired=true`) and deletes each through
+ * `DELETE /api/v1/listings/{id}`; returns `{id: status}`. Only the suite's throwaways are
+ * deleted: source manual, and company AND title prefix both match. */
 async function deleteThrowawayListings(api: APIRequestContext): Promise<Record<string, number | string>> {
   const results: Record<string, number | string> = {};
   const found: string[] = [];
-  let offset: number | null = 0;
-  // At most 10 pages of 50 (the suite makes a handful per run).
-  for (let page = 0; page < 10 && offset !== null; page += 1) {
-    const res = await api.get("/api/v1/listings/search", {
-      params: { q: THROWAWAY_TITLE_PREFIX, limit: 50, offset },
-    });
+  let cursor: string | null = null;
+  // At most 10 pages of 100 (the suite makes a handful per run).
+  for (let page = 0; page < 10; page += 1) {
+    const params: Record<string, string | number | boolean> = { include_expired: true, limit: 100 };
+    if (cursor) params.cursor = cursor;
+    const res = await api.get("/api/v1/listings/manual", { params });
     if (!res.ok()) {
-      results.search = `search ${res.status()}`;
+      results.list = `list ${res.status()}`;
       break;
     }
-    const body = (await res.json()) as SearchPage;
+    const body = (await res.json()) as ManualPage;
     for (const item of body.items) {
       if (
         item.source === "manual" &&
@@ -67,7 +69,8 @@ async function deleteThrowawayListings(api: APIRequestContext): Promise<Record<s
         found.push(item.id);
       }
     }
-    offset = body.next_offset;
+    cursor = body.next_cursor;
+    if (!cursor) break;
   }
   for (const id of found) {
     results[id] = (await api.delete(`/api/v1/listings/${id}`)).status();
