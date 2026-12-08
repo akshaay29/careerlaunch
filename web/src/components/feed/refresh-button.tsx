@@ -11,25 +11,38 @@ import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
 import {
   COUNTDOWN_TICK_MS,
+  NO_STATE,
+  REFRESH_CHECK_FAILED_MESSAGE,
   REFRESH_LABEL,
+  REFRESH_RETRY_LABEL,
   REFRESH_SIGNED_OUT_MESSAGE,
   REFRESH_START_FAILED_MESSAGE,
+  RequestSequence,
+  type StateClock,
   blockInfo,
   doneMessage,
   failureMessage,
+  inFlightPollDelay,
   isInFlight,
   msUntil,
-  nextPollDelay,
   progressLabel,
   refusalMessage,
+  statusFailure,
+  trackState,
 } from "@/lib/refresh";
+
+/** Why automatic status reads stopped: signed out (401/403), or too many failures. */
+type Stopped = "signed_out" | "check_failed" | null;
 
 /**
  * "Refresh now" in the feed header: collects fresh Listings on the Student's own Apify key.
- * It reads the status on mount (resuming the progress of a run in flight), polls it every 3 s
- * while a run is going (backing off on errors, stopping when it ends or on unmount), then
- * reloads the feed. While it can't refresh, the button is disabled and the reason (with a
- * link, or a live countdown) is shown in the polite status line.
+ * It reads the status on mount (resuming the progress of a run in flight) and polls it while
+ * a run is going: every 3 s, slowing to 10 s after a minute in the same state and 30 s after
+ * five; never while the tab is hidden (it reads at once when the tab is shown again). Only the
+ * newest request's answer is used. A 401/403 stops polling with a signed-out line; three other
+ * failures in a row stop it with a Retry button. When the run ends the feed reloads. While it
+ * can't refresh, the button is disabled and the reason (with a link, or a live countdown) is
+ * shown in the polite status line.
  */
 export function RefreshButton() {
   const { toast } = useToast();
@@ -37,6 +50,7 @@ export function RefreshButton() {
   const statusId = useId();
   const [status, setStatus] = useState<RefreshStatus | null>(null);
   const [starting, setStarting] = useState(false);
+  const [stopped, setStopped] = useState<Stopped>(null);
   // How the run followed here ended ("Done — 23 Listings collected."), until the next start.
   const [finished, setFinished] = useState<string | null>(null);
   // Read when rendering the countdown; set from timers and responses, never during render.
@@ -45,6 +59,11 @@ export function RefreshButton() {
   const mounted = useRef(true);
   const timer = useRef<number | null>(null);
   const failures = useRef(0);
+  const sequence = useRef(new RequestSequence());
+  const inFlightRequest = useRef<AbortController | null>(null);
+  const startingRef = useRef(false);
+  const stoppedRef = useRef<Stopped>(null);
+  const clock = useRef<StateClock>(NO_STATE);
   // The run being followed: its end is announced (toast) and reloads the feed.
   const following = useRef<string | null>(null);
 
@@ -56,52 +75,88 @@ export function RefreshButton() {
     timer.current = null;
   }, []);
 
+  /** Cancel the status read in flight (its answer would be stale anyway). */
+  const abortRead = useCallback(() => {
+    inFlightRequest.current?.abort();
+    inFlightRequest.current = null;
+  }, []);
+
   /** The next status read in `delay` ms (replacing one already scheduled). */
   const schedule = useCallback(
     (delay: number) => {
       clearTimer();
-      timer.current = window.setTimeout(() => void pollRef.current(), delay);
+      timer.current = window.setTimeout(() => {
+        timer.current = null;
+        // Paused while the tab is hidden; `visibilitychange` reads again when it is shown.
+        if (!document.hidden) void pollRef.current();
+      }, delay);
     },
     [clearTimer],
   );
 
+  const stop = useCallback((why: Stopped) => {
+    stoppedRef.current = why;
+    setStopped(why);
+  }, []);
+
+  /** Apply a status (from a read or the POST): follow a run in flight, announce its end. */
+  const apply = useCallback(
+    (next: RefreshStatus, at: number) => {
+      failures.current = 0;
+      stop(null);
+      setStatus(next);
+      clock.current = trackState(clock.current, next, at);
+      if (isInFlight(next.state)) {
+        following.current = next.run_id;
+        schedule(inFlightPollDelay(at - clock.current.since));
+        return;
+      }
+      if (following.current !== null && following.current === next.run_id) {
+        if (next.state === "succeeded") {
+          setFinished(doneMessage(next.added));
+          toast(doneMessage(next.added));
+          requestReload();
+        } else if (next.state === "failed") {
+          setFinished(failureMessage(next.reason));
+          toast(failureMessage(next.reason), "error");
+        }
+      }
+      following.current = null;
+    },
+    [requestReload, schedule, stop, toast],
+  );
+
   /** One status read; keeps polling while a run is in flight. */
   const poll = useCallback(async () => {
-    timer.current = null;
+    if (startingRef.current) return; // the POST's answer is newer
+    clearTimer();
+    abortRead();
+    const controller = new AbortController();
+    inFlightRequest.current = controller;
+    const n = sequence.current.next();
     let next: RefreshStatus | null = null;
+    let httpStatus: number | undefined;
     try {
-      const { data } = await getRefreshStatus();
+      const { data, response } = await getRefreshStatus({ signal: controller.signal });
       next = data ?? null;
+      httpStatus = response?.status;
     } catch {
       next = null;
     }
-    if (!mounted.current) return;
-    setNow(Date.now());
-    if (next === null) {
-      // A failed read: try again later, backing off.
-      failures.current += 1;
-      schedule(nextPollDelay(failures.current));
+    // A newer read or a press of the button overtook this one: drop its answer.
+    if (!mounted.current || !sequence.current.isLatest(n)) return;
+    inFlightRequest.current = null;
+    const at = Date.now();
+    setNow(at);
+    if (next !== null) {
+      apply(next, at);
       return;
     }
-    failures.current = 0;
-    setStatus(next);
-    if (isInFlight(next.state)) {
-      following.current = next.run_id;
-      schedule(nextPollDelay(0));
-      return;
-    }
-    if (following.current !== null && following.current === next.run_id) {
-      if (next.state === "succeeded") {
-        setFinished(doneMessage(next.added));
-        toast(doneMessage(next.added));
-        requestReload();
-      } else if (next.state === "failed") {
-        setFinished(failureMessage(next.reason));
-        toast(failureMessage(next.reason), "error");
-      }
-    }
-    following.current = null;
-  }, [requestReload, schedule, toast]);
+    failures.current += 1;
+    const failure = statusFailure(httpStatus, failures.current);
+    if (failure.kind === "retry") schedule(failure.delay);
+    else stop(failure.kind === "signed_out" ? "signed_out" : "check_failed");
+  }, [abortRead, apply, clearTimer, schedule, stop]);
 
   useEffect(() => {
     pollRef.current = poll;
@@ -114,8 +169,18 @@ export function RefreshButton() {
     return () => {
       mounted.current = false;
       clearTimer();
+      abortRead();
     };
-  }, [schedule, clearTimer]);
+  }, [schedule, clearTimer, abortRead]);
+
+  // Read again as soon as the tab is shown (polling pauses while it is hidden).
+  useEffect(() => {
+    function onVisibility() {
+      if (!document.hidden && stoppedRef.current === null) void pollRef.current();
+    }
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, []);
 
   // The cooldown countdown: redrawn every 30 s; the status is read again once it is over.
   const cooling = status?.blocking_reason === "cooldown";
@@ -125,43 +190,67 @@ export function RefreshButton() {
     const id = window.setInterval(() => {
       const t = Date.now();
       setNow(t);
-      if (msUntil(nextAllowedAt, t) === 0 && timer.current === null) void poll();
+      if (
+        msUntil(nextAllowedAt, t) === 0 &&
+        timer.current === null &&
+        stoppedRef.current === null &&
+        !document.hidden
+      ) {
+        void pollRef.current();
+      }
     }, COUNTDOWN_TICK_MS);
     return () => window.clearInterval(id);
-  }, [cooling, nextAllowedAt, poll]);
+  }, [cooling, nextAllowedAt]);
+
+  /** The Retry button after three failed reads. */
+  function retry() {
+    failures.current = 0;
+    stop(null);
+    void poll();
+  }
 
   async function start() {
-    if (starting) return;
+    if (startingRef.current) return;
+    startingRef.current = true;
     setStarting(true);
     setFinished(null);
     clearTimer();
+    abortRead(); // a read in flight now would be older than the POST's answer
+    const n = sequence.current.next();
+    let followUp: (() => void) | null = null;
     try {
       const { data, error, response } = await refreshListings();
-      if (!mounted.current) return;
-      setNow(Date.now());
+      if (!mounted.current || !sequence.current.isLatest(n)) return;
+      const at = Date.now();
+      setNow(at);
       if (data) {
-        setStatus(data);
         following.current = data.run_id;
-        failures.current = 0;
-        if (isInFlight(data.state)) schedule(nextPollDelay(0));
-        else void poll();
+        followUp = () => {
+          apply(data, at);
+          if (!isInFlight(data.state)) void poll();
+        };
         return;
       }
-      if (response?.status === 401) {
+      if (response?.status === 401 || response?.status === 403) {
+        stop("signed_out");
         toast(REFRESH_SIGNED_OUT_MESSAGE, "error");
         return;
       }
       toast(
         response?.status === 409 || response?.status === 429
-          ? refusalMessage(error, Date.now())
+          ? refusalMessage(error, at)
           : REFRESH_START_FAILED_MESSAGE,
         "error",
       );
-      void poll(); // shows why (and follows a run already in flight)
+      followUp = () => void poll(); // shows why (and follows a run already in flight)
     } catch {
       if (mounted.current) toast(REFRESH_START_FAILED_MESSAGE, "error");
     } finally {
-      if (mounted.current) setStarting(false);
+      startingRef.current = false;
+      if (mounted.current) {
+        setStarting(false);
+        followUp?.();
+      }
     }
   }
 
@@ -172,7 +261,14 @@ export function RefreshButton() {
       : null;
   // A run in flight shows its progress; once it ends here, how it ended.
   const progress = inFlight ? progressLabel(status) : finished;
-  const disabled = status === null || starting || inFlight || !status.can_refresh;
+  const disabled =
+    status === null || starting || inFlight || !status.can_refresh || stopped === "signed_out";
+  const problem =
+    stopped === "signed_out"
+      ? REFRESH_SIGNED_OUT_MESSAGE
+      : stopped === "check_failed"
+        ? REFRESH_CHECK_FAILED_MESSAGE
+        : null;
 
   return (
     <div className="flex flex-col items-start gap-1 sm:items-end" data-testid="feed-refresh">
@@ -194,10 +290,28 @@ export function RefreshButton() {
         className="min-h-4 text-xs text-muted-foreground"
         data-testid="feed-refresh-status"
       >
-        {progress}
-        {progress && block ? " " : null}
-        {block?.message}
-        {block?.action ? (
+        {problem ? (
+          <>
+            {problem}
+            {stopped === "check_failed" ? (
+              <>
+                {" "}
+                <button
+                  type="button"
+                  onClick={retry}
+                  className="font-medium text-primary underline-offset-4 hover:underline"
+                  data-testid="feed-refresh-retry"
+                >
+                  {REFRESH_RETRY_LABEL}
+                </button>
+              </>
+            ) : null}
+          </>
+        ) : null}
+        {problem ? null : progress}
+        {!problem && progress && block ? " " : null}
+        {problem ? null : block?.message}
+        {!problem && block?.action ? (
           <>
             {" "}
             <Link

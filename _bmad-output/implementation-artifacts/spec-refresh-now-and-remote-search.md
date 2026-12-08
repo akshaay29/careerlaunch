@@ -157,8 +157,14 @@ context:
 - **Errors:** `DomainError` gained optional response `headers` (used for `Retry-After`), and CORS now exposes `Retry-After` (with `x-request-id`) so the browser can read it.
 - **Request session:** `POST /listings/refresh` rolls back the request session (releasing its pooled connection, held by the actor lookup's read-only transaction) before `refresh_for_owner` runs its own short transactions and the Apify call; the status read afterwards begins a new transaction. `RefreshRefusedError` is 409 `refresh-refused`; `RefreshCooldownError` is 429 `refresh-cooldown`.
 - **Web:**
-  - `lib/refresh.ts`: state labels, reason messages and links, terminal states, countdown formatting, and the poll backoff.
-  - `RefreshButton` lives in the feed page header. It reads the status on mount, resumes polling when a run is in flight, and polls every 3 s, backing off 3 s → 6 s → 12 s → 30 s on errors. A single timer is used, so polls never overlap into two loops.
+  - `lib/refresh.ts`: state labels, reason messages and links, terminal states, countdown formatting, the poll backoff, and the polling rules (request sequencing, failure handling, slow-down), all unit-tested with `node --test`.
+  - `RefreshButton` lives in the feed page header. It reads the status on mount, resumes polling when a run is in flight, and polls every 3 s, backing off 3 s → 6 s → 12 s on errors. A single timer is used, so polls never overlap into two loops.
+  - **Polling hardening (review):**
+    - Every request is numbered (`RequestSequence`); only the newest one's answer is used, so a stale read can never overwrite a newer status or end the following of a run. A press aborts the status read in flight (`AbortController`) and outnumbers it; reads are skipped while the POST is pending.
+    - A 401/403 on the status stops polling with the signed-out line (the button is disabled). Three other failures in a row (`statusFailure`) stop automatic polling with "Couldn't check refresh status." and a Retry button.
+    - Polling pauses while `document.hidden` (a due timer does nothing) and reads at once on `visibilitychange` to visible.
+    - A run in flight is polled every 3 s for its first minute in one state, then every 10 s, then every 30 s after 5 min (`inFlightPollDelay`, with the `StateClock` restarted when the run or its state changes).
+  - The countdown always shows minutes with hours ("4 h 0 m", AC2).
   - The button announces only the end of a run with a toast: success, or failure with the mapped reason. A refused POST (409/429) also gets an error toast with the reason's message. Starting shows inline only ("Starting…", "Searching LinkedIn…", "Adding Listings…"). The inline line keeps "Done — N Listings collected." until the next press. "Collected" is used instead of "new" because `ingested` counts Listings added or refreshed.
   - On `succeeded` it calls the feed's reload: `FeedView` exposes a refresh token through a small context, which `FeedView` watches to refetch page 1.
   - The cooldown countdown ticks every 30 s and updates once it hits zero.
