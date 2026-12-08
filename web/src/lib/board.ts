@@ -115,7 +115,7 @@ export function acceptingColumns(
 }
 
 /**
- * The column a keyboard drag steps to from `current` (â† -1, â†’ +1): the nearest ACCEPTING one
+ * The column a keyboard drag steps to from `current` (← -1, → +1): the nearest ACCEPTING one
  * in that direction, so a keyboard drag never lands on a refused column; null at the end.
  */
 export function stepColumn(

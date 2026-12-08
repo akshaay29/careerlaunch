@@ -61,7 +61,7 @@ function TryAgain({ onClick, busy }: { onClick: () => void; busy: boolean }) {
   return (
     <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClick}>
       {busy ? <Spinner /> : <RefreshCw aria-hidden="true" />}
-      {busy ? "Checkingâ€¦" : "Try again"}
+      {busy ? "Checking…" : "Try again"}
     </Button>
   );
 }
@@ -129,7 +129,7 @@ export function SetupChecklistCard({ preferences }: { preferences: PreferencesOu
   if (load.kind === "loading") {
     return (
       <DashboardCard title="Finish setting up" icon={ListChecks} testId="dashboard-setup" className="md:col-span-2">
-        <CardSkeleton label="Checking your setupâ€¦" rows={2} />
+        <CardSkeleton label="Checking your setup…" rows={2} />
       </DashboardCard>
     );
   }
