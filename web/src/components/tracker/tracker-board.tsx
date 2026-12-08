@@ -71,6 +71,8 @@ import {
   applyConflict,
   conflictInfo,
   moveOutcome,
+  type MoveVia,
+  shouldSettle,
   refreshDelay,
   withPendingMoves,
   BOARD_TRUNCATED_MESSAGE,
@@ -511,12 +513,18 @@ export function TrackerBoard({
   const reducedMotion = useReducedMotion();
   const [load, setLoad] = useState<BoardLoad>({ kind: "loading" });
   const [activeId, setActiveId] = useState<string | null>(null);
-  const [pendingOffer, setPendingOffer] = useState<{ item: TrackerItemOut; to: ApplicationStatus } | null>(null);
+  const [pendingOffer, setPendingOffer] = useState<{
+    item: TrackerItemOut;
+    to: ApplicationStatus;
+    via: MoveVia;
+  } | null>(null);
   const [retrying, setRetrying] = useState(false);
   // Cards with a move in flight ("moving") or frozen by a 409 until the reload ("checking").
   const [busy, setBusy] = useState<Record<string, CardBusy>>({});
-  // The card that just moved (drop or Move to…): it settles into its new column.
+  // The card that just moved with Move to…: it settles into its new column. A drag never
+  // settles (DragOverlay's drop animation already lands it), nor anything under reduced motion.
   const [settling, setSettling] = useState<string | null>(null);
+  if (reducedMotion && settling !== null) setSettling(null);
   // The last reload failed: what is shown may be out of date.
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -642,12 +650,12 @@ export function TrackerBoard({
     setLoad((prev) => (prev.kind === "ok" ? { ...prev, items: update(prev.items) } : prev));
   }
 
-  async function move(item: TrackerItemOut, to: ApplicationStatus) {
+  async function move(item: TrackerItemOut, to: ApplicationStatus, via: MoveVia) {
     pending.current.set(item.id, to);
     setBusy((prev) => ({ ...prev, [item.id]: "moving" }));
     focusFrom.current = document.activeElement;
     requestFocus(item.id);
-    setSettling(item.id);
+    if (shouldSettle(via, reducedMotion)) setSettling(item.id);
     setItems((list) => moveItem(list, item.id, to));
     const undo = () =>
       setItems((list) =>
@@ -704,15 +712,15 @@ export function TrackerBoard({
   }
 
   /** A drop or a menu choice: Offer is final, so it asks first. */
-  function requestMove(item: TrackerItemOut, to: ApplicationStatus) {
+  function requestMove(item: TrackerItemOut, to: ApplicationStatus, via: MoveVia = "menu") {
     if (!canDrop(item, to)) return;
     if (needsConfirmation(to)) {
       offerCard.current = item.id;
       // Opened once the menu (if it was the menu) has closed, so the two layers never overlap.
       window.setTimeout(() => {
-        if (mounted.current) setPendingOffer({ item, to });
+        if (mounted.current) setPendingOffer({ item, to, via });
       }, 0);
-    } else void move(item, to);
+    } else void move(item, to, via);
   }
 
   const find = useCallback(
@@ -777,7 +785,7 @@ export function TrackerBoard({
     dragEndedAt.current = Date.now();
     const item = find(event.active.id);
     const to = event.over ? (String(event.over.id) as ApplicationStatus) : null;
-    if (item && to !== null && canDrop(item, to)) requestMove(item, to);
+    if (item && to !== null && canDrop(item, to)) requestMove(item, to, "drag");
     else if (item) {
       focusFrom.current = document.activeElement;
       requestFocus(item.id);
@@ -916,7 +924,7 @@ export function TrackerBoard({
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => {
-                if (pendingOffer) void move(pendingOffer.item, pendingOffer.to);
+                if (pendingOffer) void move(pendingOffer.item, pendingOffer.to, pendingOffer.via);
               }}
             >
               Mark as Offer
