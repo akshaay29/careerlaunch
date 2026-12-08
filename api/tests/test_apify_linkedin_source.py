@@ -219,31 +219,116 @@ def test_remote_like_and_duplicate_locations_are_folded() -> None:
         role_titles=("a",),
         locations=("Remote", "pune", "Pune", " Work  from home ", "ANYWHERE", "WFH"),
     )
-    titles, locations = ls._search_lists(query)
-    assert titles == ["a"] and locations == ["pune"]
+    plan = ls.plan_searches(query)
+    assert plan.titles == ("a",) and plan.locations == ("pune",)
     only_remote = SourceQuery(role_titles=("a",), locations=("Remote", "Worldwide"))
-    assert ls._search_lists(only_remote)[1] == ["India"]
+    assert ls.plan_searches(only_remote).locations == ("India",)
 
 
 @pytest.mark.parametrize(
-    ("titles", "locations"),
-    [(5, 5), (12, 0), (3, 12), (1, 20), (10, 1), (4, 2)],
+    ("raw", "expected"),
+    [
+        ("Remote, India", "India"),
+        ("India (Remote)", "India"),
+        ("Remote - India", "India"),
+        ("WFH Bangalore", "Bangalore"),
+        ("Pune / Remote", "Pune"),
+        ("work-from-home, Hyderabad", "Hyderabad"),
+        ("Anywhere in India", "India"),
+        ("remote", None),
+        ("  (Remote)  ", None),
+        ("Work From Home", None),
+        ("Bengaluru, Karnataka, India", "Bengaluru, Karnataka, India"),
+        ("Remotely", "Remotely"),  # a whole word only
+        ("   ", None),
+    ],
 )
-def test_searches_are_capped(titles: int, locations: int) -> None:
+def test_remote_words_are_stripped_from_locations(raw: str, expected: str | None) -> None:
+    assert ls.clean_location(raw) == expected
+
+
+def test_remote_ish_locations_search_their_remainder_once() -> None:
     query = SourceQuery(
+        role_titles=("a",), locations=("Remote, India", "India (Remote)", "Remote")
+    )
+    plan = ls.plan_searches(query)
+    assert plan.locations == ("India",)
+    assert plan.searches == (("a", "India"), ("a", None))
+
+
+def _query(titles: int, locations: int) -> SourceQuery:
+    return SourceQuery(
         role_titles=tuple(f"t{i}" for i in range(titles)),
         locations=tuple(f"l{i}" for i in range(locations)),
         limit=100,
     )
-    urls = ls.run_input(PRIMARY, query)["urls"]
-    assert 2 <= len(urls) <= ls.MAX_SEARCHES
-    # Every title searched also gets its worldwide-remote search.
-    searched = {_q(u)["keywords"][0] for u in urls}
-    remote = {_q(u)["keywords"][0] for u in urls if "f_WT" in _q(u)}
-    assert searched == remote
-    harvest = ls.run_input(FALLBACK, query)
-    pairs = len(harvest["jobTitles"]) * len(harvest["locations"])
-    assert pairs == len(urls) and harvest["locations"][-1] == "Remote"
+
+
+# (titles, Preferences locations) -> (locations kept, titles with the remote search)
+_BUDGET = {
+    (1, 0): (1, 1),  # India
+    (1, 1): (1, 1),
+    (1, 3): (3, 1),
+    (1, 9): (9, 1),
+    (5, 0): (1, 5),
+    (5, 1): (1, 5),
+    (5, 3): (1, 5),
+    (5, 9): (1, 5),
+    (9, 0): (1, 1),
+    (9, 1): (1, 1),
+    (9, 3): (1, 1),
+    (9, 9): (1, 1),
+    (10, 0): (1, 0),
+    (10, 1): (1, 0),
+    (10, 3): (1, 0),
+    (10, 9): (1, 0),
+}
+
+
+@pytest.mark.parametrize(("titles", "locations"), sorted(_BUDGET))
+def test_every_title_is_searched_within_the_budget(titles: int, locations: int) -> None:
+    """Locations shrink first (down to one); then the remote search goes on as many titles
+    as still fit, the first ones first. Every title is always searched in a location."""
+    kept, remote = _BUDGET[(titles, locations)]
+    plan = ls.plan_searches(_query(titles, locations))
+    assert plan.titles == tuple(f"t{i}" for i in range(titles))
+    assert len(plan.locations) == kept
+    assert plan.locations == (("India",) if locations == 0 else tuple(f"l{i}" for i in range(kept)))
+    assert len(plan.searches) == titles * kept + remote <= ls.MAX_SEARCHES
+    assert [t for t, place in plan.searches if place is None] == [f"t{i}" for i in range(remote)]
+    for title in plan.titles:
+        assert {place for t, place in plan.searches if t == title} >= set(plan.locations)
+    assert plan.counts() == {
+        "searches": titles * kept + remote,
+        "titles_dropped": 0,
+        "locations_dropped": max(0, locations - kept),
+        "remote_dropped": titles - remote,
+    }
+    urls = ls.run_input(PRIMARY, _query(titles, locations))["urls"]
+    assert len(urls) == len(plan.searches)
+    assert ls.search_counts(PRIMARY, _query(titles, locations)) == plan.counts()
+
+
+def test_the_remote_search_exists_whenever_titles_are_under_the_cap() -> None:
+    for titles in range(1, ls.MAX_SEARCHES):
+        for locations in (0, 1, 3, 9, 20):
+            assert ls.plan_searches(_query(titles, locations)).remote_titles >= 1
+
+
+def test_titles_past_the_cap_are_dropped_and_counted() -> None:
+    plan = ls.plan_searches(_query(12, 2))
+    assert len(plan.titles) == ls.MAX_SEARCHES and plan.titles[-1] == "t9"
+    assert plan.counts() == {
+        "searches": 10,
+        "titles_dropped": 2,
+        "locations_dropped": 1,
+        "remote_dropped": 10,
+    }
+
+
+def test_duplicate_titles_are_searched_once() -> None:
+    plan = ls.plan_searches(SourceQuery(role_titles=("SDE", "sde", " SDE ")))
+    assert plan.titles == ("SDE",)
 
 
 def test_harvestapi_input_never_sets_the_cookie() -> None:
@@ -269,25 +354,32 @@ def test_harvestapi_input_never_sets_the_cookie() -> None:
 
 
 def test_harvestapi_input_respects_max_searches() -> None:
-    query = SourceQuery(
-        role_titles=tuple(f"t{i}" for i in range(6)),
-        locations=("l0", "l1", "l2", "l3"),
-        limit=100,
-    )
+    """harvestapi searches every title in every location, so "Remote" is searched only when
+    the plan gives every title its remote search."""
+    query = _query(4, 4)  # 4 titles x (1 location + remote) = 8
     run_input = ls.run_input(FALLBACK, query)
-    assert run_input["jobTitles"] == ["t0", "t1"]
-    assert run_input["locations"] == ["l0", "l1", "l2", "l3", "Remote"]
-    assert len(run_input["jobTitles"]) * len(run_input["locations"]) <= ls.MAX_SEARCHES
-    assert run_input["maxItems"] == 10  # ceil(100 / 10)
-    # Same choice as the primary actor's searches.
-    urls = ls.run_input(PRIMARY, query)["urls"]
-    assert len(urls) == 10
+    assert run_input["jobTitles"] == ["t0", "t1", "t2", "t3"]
+    assert run_input["locations"] == ["l0", "Remote"]
+    assert run_input["maxItems"] == 13  # ceil(100 / 8)
+    assert ls.search_counts(FALLBACK, query) == {
+        "searches": 8,
+        "titles_dropped": 0,
+        "locations_dropped": 3,
+        "remote_dropped": 0,
+    }
+    six = _query(6, 0)  # the remote search fits only 4 of 6 titles: none for harvestapi
+    run_input = ls.run_input(FALLBACK, six)
+    assert run_input["jobTitles"] == [f"t{i}" for i in range(6)]
+    assert run_input["locations"] == ["India"]
+    assert ls.search_counts(FALLBACK, six)["remote_dropped"] == 6
+    assert ls.search_counts(PRIMARY, six)["remote_dropped"] == 2
     many_locations = SourceQuery(
         role_titles=("a", "b"), locations=tuple(f"l{i}" for i in range(12)), limit=10
     )
     capped = ls.run_input(FALLBACK, many_locations)
-    assert capped["jobTitles"] == ["a"] and len(capped["locations"]) == ls.MAX_SEARCHES
-    assert capped["locations"][-1] == "Remote"
+    assert capped["jobTitles"] == ["a", "b"]
+    assert capped["locations"] == ["l0", "l1", "l2", "l3", "Remote"]
+    assert len(capped["jobTitles"]) * len(capped["locations"]) == ls.MAX_SEARCHES
 
 
 @pytest.mark.parametrize(

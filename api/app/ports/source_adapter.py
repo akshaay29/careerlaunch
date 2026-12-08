@@ -162,6 +162,12 @@ class ProviderSource(Protocol):
         ``ValueError`` for an actor it cannot drive."""
         ...
 
+    def search_counts(self, actor: str, query: SourceQuery) -> dict[str, int]:
+        """Ops counts for the run's started event: how many searches the input makes and
+        what the search budget left out (e.g. ``titles_dropped``). Never raises for an
+        actor :meth:`run_input` accepted."""
+        ...
+
     def drafts_from_items(
         self, actor: str, items: list[dict[str, Any]]
     ) -> tuple[list[ListingDraft], int]:
