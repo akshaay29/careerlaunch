@@ -260,3 +260,43 @@ export function problemFieldErrors(problem: unknown, fallback: string): ManualJo
   }
   return hasErrors(errors) ? errors : { form: fallback };
 }
+
+// --------------------------------------------------------------------------- deleting one
+
+/** The confirmation for deleting a job the Student added (its manual Listing). When it is in
+ * the Tracker (`tracked`), its Application, notes and history go with it. When that is not
+ * known (`null`: the lookup failed), the cautious text: it may be tracked. */
+export function deleteManualListingText(tracked: boolean | null): string {
+  if (tracked === false) return "This job you added will be deleted. This cannot be undone.";
+  return tracked
+    ? "This job and its Application in your Tracker, with its notes and history, will be deleted. This cannot be undone."
+    : "This job will be deleted. If it is in your Tracker, its Application, with its notes and history, will be deleted too. This cannot be undone.";
+}
+
+export const DELETE_MANUAL_LISTING_FAILED = "Could not delete this job. Try again.";
+
+/** The toast after deleting a job the Student added. */
+export function manualListingDeletedToast(tracked: boolean | null): string {
+  return tracked ? "Job and its Application deleted." : "Job deleted.";
+}
+
+// --------------------------------------------------------------------------- jobs you added
+
+/** The Settings page listing the jobs the Student added (to delete unused ones). */
+export const SETTINGS_ADDED_JOBS_PATH = "/settings/added-jobs";
+
+/** The confirmation for "Remove all unused": only jobs no Application holds go. */
+export const REMOVE_UNUSED_TEXT =
+  "Every job you added that is not in your Tracker will be deleted, expired ones too. Jobs in your Tracker are kept. This cannot be undone.";
+
+/** The notice after "Remove all unused". */
+export function removedUnusedNotice(deleted: number): string {
+  if (deleted === 0) return "No unused jobs to remove.";
+  return deleted === 1 ? "Removed 1 unused job." : `Removed ${deleted} unused jobs.`;
+}
+
+/** Merge a further page into the list (by id: a job already shown is not repeated). */
+export function mergeById<T extends { id: string }>(current: T[], more: T[]): T[] {
+  const seen = new Set(current.map((item) => item.id));
+  return [...current, ...more.filter((item) => !seen.has(item.id))];
+}

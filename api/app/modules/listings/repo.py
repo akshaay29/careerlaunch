@@ -2,6 +2,7 @@
 ``listing_blocks`` tables only (AD-2)."""
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
@@ -12,6 +13,7 @@ from sqlalchemy import (
     Text,
     bindparam,
     case,
+    delete,
     false,
     func,
     literal_column,
@@ -478,9 +480,11 @@ async def candidate_scoring_inputs(
     job_types: list[str],
     threshold: float,
     cap: int,
-) -> list[tuple[uuid.UUID, str, list[str], str, list[str]]]:
-    """``(id, title, skills, vocab_version, search_doc lexemes)`` of a Student's candidate
-    set (Story 3.2), in one query. Only Listings visible to ``owner_id`` and not expired.
+) -> tuple[list[tuple[uuid.UUID, str, list[str], str, list[str]]], bool]:
+    """``(rows, over_cap)``: ``(id, title, skills, vocab_version, search_doc lexemes)`` of a
+    Student's candidate set (Story 3.2), in one query, and whether more than ``cap`` pool
+    Listings passed the filters (one extra pool row is read to tell, then dropped). Only
+    Listings visible to ``owner_id`` and not expired.
 
     The ``cap`` newest (``first_seen_at``) Listings that pass every non-empty filter:
 
@@ -539,11 +543,11 @@ async def candidate_scoring_inputs(
         select(Listing.id.label("id"))
         .where(*filters)
         .order_by(Listing.first_seen_at.desc(), Listing.id.desc())
-        .limit(cap)
+        .limit(cap + 1)  # one more than the cap: tells whether the cap cut anything
         .subquery("pool")
     )
-    own = select(Listing.id.label("id")).where(*visible, manual)
-    ids = union_all(select(pool.c.id), own).subquery("cand")
+    own = select(Listing.id.label("id"), false().label("pooled")).where(*visible, manual)
+    ids = union_all(select(pool.c.id, true().label("pooled")), own).subquery("cand")
     stmt = (
         select(
             Listing.id,
@@ -551,14 +555,25 @@ async def candidate_scoring_inputs(
             Listing.skills,
             Listing.vocab_version,
             func.tsvector_to_array(Listing.search_doc),
+            ids.c.pooled,
+            Listing.first_seen_at,
         )
         .join(ids, ids.c.id == Listing.id)
         .order_by(Listing.id)
     )
-    return [
+    result = (await session.execute(stmt)).all()
+    pooled = [row for row in result if row.pooled]
+    over_cap = len(pooled) > cap
+    dropped: uuid.UUID | None = None
+    if over_cap:
+        # The extra row is the oldest pool row (the pool's own order: first seen, then id).
+        dropped = min(pooled, key=lambda row: (row.first_seen_at, row.id)).id
+    rows = [
         (row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []))
-        for row in (await session.execute(stmt)).all()
+        for row in result
+        if row.id != dropped
     ]
+    return rows, over_cap
 
 
 async def lock_existing(
@@ -1115,3 +1130,77 @@ async def delete_manual(
         {"id": listing_id, "manual": MANUAL_SOURCE, "owner": owner_id},
     )
     return result.first() is not None
+
+
+async def is_own_manual(session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID) -> bool:
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). A plain
+    read: it takes no row lock."""
+    stmt = select(Listing.id).where(Listing.id == listing_id, _manual_for(owner_id))
+    return (await session.execute(stmt)).first() is not None
+
+
+async def manual_page(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    include_expired: bool,
+    limit: int,
+    after: tuple[datetime, uuid.UUID] | None,
+) -> list[Listing]:
+    """The owner's own manual Listings (expired ones too with ``include_expired``), newest
+    first by ``(first_seen_at, id)``; ``after`` is the exclusive keyset cursor."""
+    stmt = select(Listing).where(_manual_for(owner_id))
+    if not include_expired:
+        stmt = stmt.where(Listing.expired_at.is_(None))
+    if after is not None:
+        stmt = stmt.where(tuple_(Listing.first_seen_at, Listing.id) < tuple_(*after))
+    stmt = (
+        stmt.order_by(Listing.first_seen_at.desc(), Listing.id.desc())
+        .limit(limit)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def delete_manual_unpinned(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> bool:
+    """Delete the owner's own manual Listing only while nothing pins it (``pin_count`` 0);
+    False when it is pinned, gone, or not theirs. One statement: a concurrent save that pins
+    it first makes this wait and then re-check ``pin_count`` on the committed row, so a
+    Listing an Application holds is never deleted here. Takes no lock when nothing matches."""
+    result = await session.execute(
+        text(
+            "DELETE FROM listings WHERE id = :id AND source = :manual "
+            "AND visibility_owner_id = :owner AND pin_count = 0 RETURNING id"
+        ),
+        {"id": listing_id, "manual": MANUAL_SOURCE, "owner": owner_id},
+    )
+    return result.first() is not None
+
+
+async def unpinned_manual_ids(session: AsyncSession, owner_id: uuid.UUID) -> list[uuid.UUID]:
+    """The owner's own manual Listings (expired or not) that nothing pins (``pin_count`` 0:
+    no Application holds them), locked ``FOR UPDATE`` in id order."""
+    stmt = (
+        select(Listing.id)
+        .where(_manual_for(owner_id), Listing.pin_count == 0)
+        .order_by(Listing.id)
+        .with_for_update()
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def delete_manual_many(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: Sequence[uuid.UUID]
+) -> int:
+    """Delete those of ``listing_ids`` that are the owner's own manual Listings; returns how
+    many were deleted (a pool Listing or another Student's is never deleted here)."""
+    if not listing_ids:
+        return 0
+    result = await session.execute(
+        delete(Listing)
+        .where(Listing.id.in_(list(listing_ids)), _manual_for(owner_id))
+        .returning(Listing.id)
+    )
+    return len(result.all())

@@ -88,6 +88,16 @@ export function columnHeadingId(status: ApplicationStatus): string {
   return `board-column-${status}`;
 }
 
+// --------------------------------------------------------------------------- layout
+
+/**
+ * The column strip's layout: the only thing on the board that scrolls sideways, with snap on
+ * phones. It is rendered by `<ScrollStrip>`, which owns the scrolling and the load-bearing
+ * `relative` (see `scrollStripClass`); these classes must not undo it (no `static`).
+ */
+export const BOARD_SCROLLER_CLASS =
+  "-mx-4 flex snap-x snap-mandatory gap-3 px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
+
 // --------------------------------------------------------------------------- loading
 
 /** Pages of the API's maximum, at most 10 of them (500 Applications) on the board. */

@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses } from './types.gen';
+import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteManualListingData, DeleteManualListingErrors, DeleteManualListingResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, DeleteUnusedManualListingsData, DeleteUnusedManualListingsErrors, DeleteUnusedManualListingsResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListManualListingsData, ListManualListingsErrors, ListManualListingsResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -392,6 +392,30 @@ export const searchListings = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
+ * List Manual Listings
+ *
+ * The jobs I added from another site (my manual Listings), newest first; expired ones
+ * too with ``include_expired``. Only my own: never a shared Listing or another Student's.
+ */
+export const listManualListings = <ThrowOnError extends boolean = false>(options?: Options<ListManualListingsData, ThrowOnError>): RequestResult<ListManualListingsResponses, ListManualListingsErrors, ThrowOnError> => (options?.client ?? client).get<ListManualListingsResponses, ListManualListingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/listings/manual',
+    ...options
+});
+
+/**
+ * Delete Manual Listing
+ *
+ * Delete a job I added from another site (a manual Listing). Its Application, with its
+ * notes and history, is deleted too. Only my own manual Listings can be deleted.
+ */
+export const deleteManualListing = <ThrowOnError extends boolean = false>(options: Options<DeleteManualListingData, ThrowOnError>): RequestResult<DeleteManualListingResponses, DeleteManualListingErrors, ThrowOnError> => (options.client ?? client).delete<DeleteManualListingResponses, DeleteManualListingErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/listings/{listing_id}',
+    ...options
+});
+
+/**
  * Get Listing
  */
 export const getListing = <ThrowOnError extends boolean = false>(options: Options<GetListingData, ThrowOnError>): RequestResult<GetListingResponses, GetListingErrors, ThrowOnError> => (options.client ?? client).get<GetListingResponses, GetListingErrors, ThrowOnError>({
@@ -622,6 +646,18 @@ export const transitionApplication = <ThrowOnError extends boolean = false>(opti
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Delete Unused Manual Listings
+ *
+ * Delete my manual Listings (jobs I added from another site) that no Application of
+ * mine holds any more. Returns how many were deleted; nothing else is touched.
+ */
+export const deleteUnusedManualListings = <ThrowOnError extends boolean = false>(options?: Options<DeleteUnusedManualListingsData, ThrowOnError>): RequestResult<DeleteUnusedManualListingsResponses, DeleteUnusedManualListingsErrors, ThrowOnError> => (options?.client ?? client).delete<DeleteUnusedManualListingsResponses, DeleteUnusedManualListingsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/listings/manual/unused',
+    ...options
 });
 
 /**

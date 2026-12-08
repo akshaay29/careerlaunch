@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import {
   BOARD_PAGE_SIZE,
+  BOARD_SCROLLER_CLASS,
   DEFAULT_VIEW,
   acceptingColumns,
   announceCancel,
@@ -220,4 +221,12 @@ test("shouldSettle: only menu moves, never under reduced motion", () => {
   assert.equal(shouldSettle("drag", false), false);
   assert.equal(shouldSettle("menu", true), false);
   assert.equal(shouldSettle("drag", true), false);
+});
+
+test("the board's column strip only adds layout to the ScrollStrip it is rendered by", () => {
+  const classes = BOARD_SCROLLER_CLASS.split(/\s+/);
+  assert.ok(classes.includes("snap-x"));
+  // Never undo the strip's load-bearing `relative`, never size it to its content.
+  assert.ok(!classes.some((c) => /^(\w+:)?(static|fixed|absolute|sticky)$/.test(c)));
+  assert.ok(!classes.some((c) => c.startsWith("w-max") || c.startsWith("min-w-[")));
 });

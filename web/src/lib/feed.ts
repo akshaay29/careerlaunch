@@ -182,11 +182,31 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
   return query;
 }
 
-/** The notice above a feed that hides Listings below the threshold. */
-export function hiddenNotice(count: number, threshold: number): string {
-  return count === 1
-    ? `1 Listing is below your threshold of ${threshold}.`
-    : `${count} Listings are below your threshold of ${threshold}.`;
+/**
+ * "N Listings are" / "1 Listing is", or "N+ Listings are" when the API's count is only a lower
+ * bound (`hidden_below_threshold_capped`: a provisional feed scored a capped candidate set).
+ * The feed notice and the dashboard's Top matches card both use it, so they read the same.
+ */
+export function belowThresholdCount(count: number, capped = false): string {
+  if (capped) return `${count}+ Listings are`;
+  return count === 1 ? "1 Listing is" : `${count} Listings are`;
+}
+
+/** The notice above a feed that hides Listings below the threshold. With filters set, the
+ * count is for the filters (so a smaller number than the dashboard's is not a mismatch). */
+export function hiddenNotice(
+  count: number,
+  threshold: number,
+  { capped = false, filtered = false }: { capped?: boolean; filtered?: boolean } = {},
+): string {
+  const scope = filtered ? " matching your filters" : "";
+  const [subject, verb] = splitVerb(belowThresholdCount(count, capped));
+  return `${subject}${scope} ${verb} below your threshold of ${threshold}.`;
+}
+
+function splitVerb(phrase: string): [string, string] {
+  const at = phrase.lastIndexOf(" ");
+  return [phrase.slice(0, at), phrase.slice(at + 1)];
 }
 
 /** A slider value: a whole number from 0 to 100. */
@@ -206,7 +226,12 @@ export function mergeFeedPages(current: FeedItem[], next: FeedItem[]): FeedItem[
   return [...current, ...next.filter((item) => !seen.has(item.id))];
 }
 
-type LoadedPage = { items: FeedItem[]; hiddenBelow: boolean; hiddenCount: number };
+type LoadedPage = {
+  items: FeedItem[];
+  hiddenBelow: boolean;
+  hiddenCount: number;
+  hiddenCapped: boolean;
+};
 
 /**
  * The feed after Load more: the next page's items appended. The below-threshold count is
@@ -217,6 +242,7 @@ export function appendFeedPage<T extends LoadedPage>(current: T, next: T): T {
     ...next,
     hiddenBelow: current.hiddenBelow,
     hiddenCount: current.hiddenCount,
+    hiddenCapped: current.hiddenCapped,
     items: mergeFeedPages(current.items, next.items),
   };
 }

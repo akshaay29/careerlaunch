@@ -398,8 +398,11 @@ export type ExternalJobIn = {
  * unless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,
  * how many Listings I could see here (matching the filters) score below the threshold; 0
  * with the toggle on. It is counted on the first page only: a page fetched with a
- * ``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that
- * count is above 0.
+ * ``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.
+ * ``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:
+ * the count is a lower bound ("at least"): a ``provisional`` feed scores only my newest
+ * candidates on request and there were more (false when the count is 0); always false for
+ * ``ready``.
  *
  * With ``sort=newest`` the items are newest first instead (``posted_at``, then
  * ``first_seen_at``).
@@ -421,6 +424,10 @@ export type Feed = {
      * Hidden Below Threshold Count
      */
     hidden_below_threshold_count: number;
+    /**
+     * Hidden Below Threshold Capped
+     */
+    hidden_below_threshold_capped: boolean;
     /**
      * Items
      */
@@ -646,6 +653,77 @@ export type ListingSkill = {
      * Label
      */
     label: string;
+};
+
+/**
+ * ManualListingList
+ *
+ * Newest first. Pass ``next_cursor`` as ``cursor`` to get the next page (null = done).
+ */
+export type ManualListingList = {
+    /**
+     * Items
+     */
+    items: Array<ManualListingOut>;
+    /**
+     * Next Cursor
+     */
+    next_cursor: string | null;
+};
+
+/**
+ * ManualListingOut
+ *
+ * A job you added from another site (a manual Listing only you can see). ``expired``:
+ * it is past its deadline or was retired (it stays yours until deleted). ``tracked``: an
+ * Application of yours holds it (deleting the job deletes that Application too).
+ */
+export type ManualListingOut = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Source
+     */
+    source: 'manual';
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Company
+     */
+    company: string;
+    /**
+     * Url
+     */
+    url: string | null;
+    /**
+     * First Seen At
+     */
+    first_seen_at: string;
+    /**
+     * Expired
+     */
+    expired: boolean;
+    /**
+     * Tracked
+     */
+    tracked: boolean;
+};
+
+/**
+ * ManualListingsDeleted
+ *
+ * How many of my unused manual Listings (jobs I added that no Application holds) were
+ * deleted.
+ */
+export type ManualListingsDeleted = {
+    /**
+     * Deleted
+     */
+    deleted: number;
 };
 
 /**
@@ -2414,6 +2492,80 @@ export type SearchListingsResponses = {
 
 export type SearchListingsResponse = SearchListingsResponses[keyof SearchListingsResponses];
 
+export type ListManualListingsData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Include Expired
+         */
+        include_expired?: boolean;
+        /**
+         * Limit
+         */
+        limit?: number;
+        /**
+         * Cursor
+         */
+        cursor?: string | null;
+    };
+    url: '/api/v1/listings/manual';
+};
+
+export type ListManualListingsErrors = {
+    /**
+     * The cursor or limit is invalid
+     */
+    422: unknown;
+};
+
+export type ListManualListingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ManualListingList;
+};
+
+export type ListManualListingsResponse = ListManualListingsResponses[keyof ListManualListingsResponses];
+
+export type DeleteManualListingData = {
+    body?: never;
+    path: {
+        /**
+         * Listing Id
+         */
+        listing_id: string;
+    };
+    query?: never;
+    url: '/api/v1/listings/{listing_id}';
+};
+
+export type DeleteManualListingErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+    /**
+     * Not one of my own manual Listings (a shared Listing, another Student's, or unknown)
+     */
+    404: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteManualListingError = DeleteManualListingErrors[keyof DeleteManualListingErrors];
+
+export type DeleteManualListingResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteManualListingResponse = DeleteManualListingResponses[keyof DeleteManualListingResponses];
+
 export type GetListingData = {
     body?: never;
     path: {
@@ -3026,6 +3178,29 @@ export type TransitionApplicationResponses = {
 };
 
 export type TransitionApplicationResponse = TransitionApplicationResponses[keyof TransitionApplicationResponses];
+
+export type DeleteUnusedManualListingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/listings/manual/unused';
+};
+
+export type DeleteUnusedManualListingsErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+};
+
+export type DeleteUnusedManualListingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ManualListingsDeleted;
+};
+
+export type DeleteUnusedManualListingsResponse = DeleteUnusedManualListingsResponses[keyof DeleteUnusedManualListingsResponses];
 
 export type GetApplicationHistoryData = {
     body?: never;

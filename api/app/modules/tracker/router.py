@@ -23,6 +23,7 @@ from app.modules.tracker.schemas import (
     ApplicationSummary,
     ApplicationUpdate,
     ExternalJobIn,
+    ManualListingsDeleted,
     SavedListing,
     SavedListings,
     SaveListingIn,
@@ -319,6 +320,48 @@ async def delete_application(
 ) -> Response:
     """Delete an Application and its history."""
     await service.delete_application(session, actor.id, application_id)
+    await session.commit()
+    return Response(status_code=204)
+
+
+# A manual Listing and its Application are one job, so deleting one is served here (the
+# tracker sees both; ``listings`` never reads Applications, AD-2). The literal path first.
+@router.delete(
+    "/listings/manual/unused",
+    response_model=ManualListingsDeleted,
+    operation_id="deleteUnusedManualListings",
+    responses={**_UNAUTHORIZED},
+)
+async def delete_unused_manual_listings(
+    actor: CurrentActor, session: Session
+) -> ManualListingsDeleted:
+    """Delete my manual Listings (jobs I added from another site) that no Application of
+    mine holds any more. Returns how many were deleted; nothing else is touched."""
+    deleted = await service.delete_unused_manual_listings(session, actor.id)
+    await session.commit()
+    return ManualListingsDeleted(deleted=deleted)
+
+
+@router.delete(
+    "/listings/{listing_id}",
+    status_code=204,
+    response_class=Response,
+    operation_id="deleteManualListing",
+    responses={
+        **_UNAUTHORIZED,
+        404: {
+            "description": "Not one of my own manual Listings (a shared Listing, another "
+            "Student's, or unknown)",
+            **_PROBLEM,
+        },
+    },
+)
+async def delete_manual_listing(
+    listing_id: uuid.UUID, actor: CurrentActor, session: Session
+) -> Response:
+    """Delete a job I added from another site (a manual Listing). Its Application, with its
+    notes and history, is deleted too. Only my own manual Listings can be deleted."""
+    await service.delete_manual_listing(session, actor.id, listing_id)
     await session.commit()
     return Response(status_code=204)
 

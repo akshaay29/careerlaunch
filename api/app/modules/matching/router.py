@@ -169,6 +169,7 @@ async def get_feed(
         threshold=page.threshold,
         hidden_below_threshold=page.hidden_below_threshold,
         hidden_below_threshold_count=page.hidden_below_threshold_count,
+        hidden_below_threshold_capped=page.hidden_below_threshold_capped,
         items=[
             FeedItem.from_listing(
                 e.item.listing,

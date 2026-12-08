@@ -22,6 +22,8 @@ from app.modules.listings.schemas import (
     ListingList,
     ListingOut,
     ListingSearchResults,
+    ManualListingList,
+    ManualListingOut,
     ProviderUsage,
     ProviderUsageCaps,
     ProviderUsageMonth,
@@ -137,6 +139,43 @@ async def search_listings(
     misspellings still match. ``q`` needs 2 to 100 characters with letters or digits."""
     page = await service.search(session, actor.id, query=q, limit=limit, offset=offset)
     return ListingSearchResults(items=[_out(i) for i in page.items], next_offset=page.next_offset)
+
+
+# A literal path: declared before ``/listings/{listing_id}`` (routes match in order).
+@router.get(
+    "/listings/manual",
+    response_model=ManualListingList,
+    operation_id="listManualListings",
+    responses={422: {"description": "The cursor or limit is invalid", **_PROBLEM}},
+)
+async def list_manual_listings(
+    actor: CurrentActor,
+    session: Session,
+    include_expired: bool = False,
+    limit: Annotated[int, Query(ge=1, le=service.MANUAL_PAGE_MAX)] = 50,
+    cursor: Annotated[str | None, Query(max_length=200)] = None,
+) -> ManualListingList:
+    """The jobs I added from another site (my manual Listings), newest first; expired ones
+    too with ``include_expired``. Only my own: never a shared Listing or another Student's."""
+    page = await service.list_manual_listings(
+        session, actor.id, include_expired=include_expired, limit=limit, cursor=cursor
+    )
+    return ManualListingList(
+        items=[
+            ManualListingOut(
+                id=listing.id,
+                source="manual",
+                title=listing.title,
+                company=listing.company,
+                url=listing.url,
+                first_seen_at=listing.first_seen_at,
+                expired=listing.expired_at is not None,
+                tracked=listing.pin_count > 0,
+            )
+            for listing in page.items
+        ],
+        next_cursor=page.next_cursor,
+    )
 
 
 @router.get(

@@ -13,6 +13,7 @@ from app.core.config import get_settings
 from app.modules.matching import router as matching_router
 from tests.conftest import AccountFactory, TokenFactory
 from tests.listing_fixtures import draft
+from tests.maintenance_fixtures import MaintenanceDb
 from tests.match_fixtures import MatchDb, ingest, mark, recompute
 
 pytestmark = pytest.mark.usefixtures("clean_jobs")
@@ -214,6 +215,7 @@ async def test_everything_below_threshold_is_an_empty_ready_feed(
         "threshold": 60,
         "hidden_below_threshold": True,
         "hidden_below_threshold_count": 1,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -367,6 +369,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "threshold": 60,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -381,6 +384,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "threshold": 70,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -476,6 +480,7 @@ async def test_provisional_with_no_candidates_is_empty(
         "threshold": 60,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -545,6 +550,7 @@ async def test_a_cursor_never_falls_back_to_the_provisional_page(
         "threshold": 0,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -1098,3 +1104,115 @@ async def test_provisional_applies_filters_sort_and_count_to_the_scored_set(
     assert body["state"] == "provisional"
     assert body["hidden_below_threshold_count"] == len(below)
     assert set(_ids(body)) == set(_ids(shown)) - set(below)
+
+
+@pytest.mark.usefixtures("drains")
+async def test_hidden_count_is_never_bounded_by_the_page_size(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """E2E finding: the feed (limit 20) and the dashboard (limit 5) must report the same count,
+    the true number of stored scores below the threshold, whatever the page size."""
+    owner, headers = student
+    ids = await _listings(engine, db, 230)
+    _setup(db, owner, threshold=81)
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 30 + n % 37)  # 30..66: all below 81
+    counts = {
+        limit: (await _feed(client, headers, limit=limit)) for limit in (1, 5, 20, 50)
+    }
+    for body in counts.values():
+        assert body["state"] == "ready"
+        assert body["hidden_below_threshold_count"] == 230
+        assert body["hidden_below_threshold_capped"] is False
+    newest = await _feed(client, headers, limit=5, sort="newest")
+    assert newest["hidden_below_threshold_count"] == 230
+
+
+@pytest.mark.usefixtures("drains", "cap_two")
+async def test_provisional_count_is_a_lower_bound_when_the_cap_is_reached(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, 4)
+    _setup(db, owner, threshold=100)  # everything scores below 100
+    for limit in (1, 20):
+        body = await _feed(client, headers, limit=limit)
+        assert body["state"] == "provisional"
+        assert body["hidden_below_threshold_count"] == 2  # only the 2 scored on request
+        assert body["hidden_below_threshold_capped"] is True
+    shown = await _feed(client, headers, show_below_threshold=True)
+    assert shown["hidden_below_threshold_capped"] is False
+
+
+@pytest.mark.usefixtures("drains")
+async def test_provisional_count_is_exact_under_the_cap(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, 3)  # fewer than the default cap (60)
+    _setup(db, owner, threshold=100)
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == 3
+    assert body["hidden_below_threshold_capped"] is False
+
+
+@pytest.fixture
+def cap_four(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    monkeypatch.setenv("FEED_ON_REQUEST_CAP", "4")
+    get_settings.cache_clear()
+    yield
+    monkeypatch.undo()
+    get_settings.cache_clear()
+
+
+@pytest.mark.usefixtures("drains", "cap_four")
+@pytest.mark.parametrize(
+    ("pool", "manual", "count", "capped"),
+    [
+        (4, 0, 4, False),  # exactly at the cap: nothing was left out
+        (5, 0, 4, True),  # one more than the cap: a lower bound
+        (1, 3, 4, False),  # manual Listings come on top of the cap and never count
+        (5, 3, 7, True),
+    ],
+)
+async def test_provisional_capped_only_when_the_cap_left_listings_out(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    migrated_db: str,
+    student: Student,
+    pool: int,
+    manual: int,
+    count: int,
+    capped: bool,
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, pool)
+    own = MaintenanceDb(migrated_db)
+    for n in range(manual):
+        own.add(
+            f"manual-{n}",
+            source="manual",
+            url=f"https://jobs.example.com/{n}",
+            visibility_owner_id=owner,
+        )
+    _setup(db, owner, threshold=100)  # everything scores below 100
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == count
+    assert body["hidden_below_threshold_capped"] is capped
+
+
+@pytest.mark.usefixtures("drains", "cap_four")
+async def test_provisional_not_capped_when_nothing_is_hidden(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """Over the cap but every scored Listing passes the threshold: no count, no "0+"."""
+    owner, headers = student
+    await _listings(engine, db, 6)
+    _setup(db, owner, threshold=0)
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == 0
+    assert body["hidden_below_threshold_capped"] is False

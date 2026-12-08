@@ -39,6 +39,9 @@ import {
   statusLabel,
   trackerPath,
   transitionLabel,
+  DELETE_CONFIRM_TEXT,
+  DELETE_MANUAL_CONFIRM_TEXT,
+  deleteConfirmText,
 } from "./tracker.ts";
 
 test("trackerPath encodes the id", () => {
@@ -284,4 +287,11 @@ test("draft filters: validated on apply, normalised before the URL", () => {
     dateFrom: "2026-03-31",
     dateTo: "",
   });
+});
+
+test("deleting an Application of a job you added says the job goes too", () => {
+  assert.equal(deleteConfirmText(false), DELETE_CONFIRM_TEXT);
+  assert.equal(deleteConfirmText(true), DELETE_MANUAL_CONFIRM_TEXT);
+  assert.match(DELETE_MANUAL_CONFIRM_TEXT, /the job you added/);
+  assert.doesNotMatch(DELETE_CONFIRM_TEXT, /job you added/);
 });
