@@ -81,6 +81,7 @@ type Loaded = {
   threshold: number;
   hiddenBelow: boolean;
   hiddenCount: number;
+  hiddenCapped: boolean;
   items: FeedItem[];
   next: string | null;
 };
@@ -101,6 +102,7 @@ async function fetchFeed(controls: FeedControls, cursor?: string): Promise<Load>
         threshold: data.threshold,
         hiddenBelow: data.hidden_below_threshold,
         hiddenCount: data.hidden_below_threshold_count,
+        hiddenCapped: data.hidden_below_threshold_capped,
         items: data.items,
         next: data.next_cursor,
       };
@@ -715,7 +717,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     );
   }
 
-  const { state, threshold, hiddenBelow, hiddenCount, items, next } = load;
+  const { state, threshold, hiddenBelow, hiddenCount, hiddenCapped, items, next } = load;
   if (state === "setup_needed") {
     return (
       <div className="flex flex-col gap-5">
@@ -757,7 +759,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         <Alert variant="warning" data-testid="feed-hidden-notice">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
             <p role="status" className="font-medium text-foreground">
-              {hiddenNotice(hiddenCount, threshold)}
+              {hiddenNotice(hiddenCount, threshold, { capped: hiddenCapped, filtered })}
             </p>
             <span className="flex flex-wrap gap-2">
               <Button

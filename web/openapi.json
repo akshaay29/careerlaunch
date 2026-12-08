@@ -3250,6 +3250,10 @@
             "minimum": 0.0,
             "title": "Hidden Below Threshold Count"
           },
+          "hidden_below_threshold_capped": {
+            "type": "boolean",
+            "title": "Hidden Below Threshold Capped"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/FeedItem"
@@ -3275,11 +3279,12 @@
           "threshold",
           "hidden_below_threshold",
           "hidden_below_threshold_count",
+          "hidden_below_threshold_capped",
           "items",
           "next_cursor"
         ],
         "title": "Feed",
-        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that\ncount is above 0.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
+        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.\n``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:\nthe count is a lower bound (\"at least\"): a ``provisional`` feed scores only my newest\ncandidates on request and there were more; always false for ``ready``.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
       },
       "FeedItem": {
         "properties": {

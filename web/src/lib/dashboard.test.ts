@@ -19,7 +19,12 @@ import {
   topMatchesFeedHref,
   topMatchesNotice,
 } from "./dashboard.ts";
-import { NOTHING_TO_RANK_MESSAGE, PROVISIONAL_MESSAGE, SETUP_NEEDED_MESSAGE } from "./feed.ts";
+import {
+  NOTHING_TO_RANK_MESSAGE,
+  PROVISIONAL_MESSAGE,
+  SETUP_NEEDED_MESSAGE,
+  belowThresholdCount,
+} from "./feed.ts";
 
 const READY = { status: "ready" as const, skills: [{ id: "py", label: "Python", source: "extracted" as const }], custom: [] };
 const GRANTED = [
@@ -136,7 +141,12 @@ test("items link to their settings pages", () => {
 });
 
 test("an empty Top matches card explains why", () => {
-  const base = { threshold: 60, hidden_below_threshold: false, hidden_below_threshold_count: 0 };
+  const base = {
+    threshold: 60,
+    hidden_below_threshold: false,
+    hidden_below_threshold_count: 0,
+    hidden_below_threshold_capped: false,
+  };
   assert.equal(topMatchesEmptyMessage({ ...base, state: "setup_needed" }), SETUP_NEEDED_MESSAGE);
   assert.equal(topMatchesEmptyMessage({ ...base, state: "ready" }), NOTHING_TO_RANK_MESSAGE);
   const hidden = topMatchesEmptyMessage({
@@ -155,6 +165,16 @@ test("an empty Top matches card explains why", () => {
     hidden_below_threshold_count: 1,
   });
   assert.match(one, /1 Listing is below it/);
+  const capped = topMatchesEmptyMessage({
+    ...base,
+    state: "provisional",
+    hidden_below_threshold: true,
+    hidden_below_threshold_count: 60,
+    hidden_below_threshold_capped: true,
+  });
+  assert.match(capped, /60\+ Listings are below it/);
+  // The same words as the feed's notice for the same count.
+  assert.ok(capped.includes(belowThresholdCount(60, true)));
 });
 
 test("Top matches links to the below-threshold feed when everything is below it", () => {

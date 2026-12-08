@@ -214,6 +214,7 @@ async def test_everything_below_threshold_is_an_empty_ready_feed(
         "threshold": 60,
         "hidden_below_threshold": True,
         "hidden_below_threshold_count": 1,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -367,6 +368,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "threshold": 60,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -381,6 +383,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "threshold": 70,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -476,6 +479,7 @@ async def test_provisional_with_no_candidates_is_empty(
         "threshold": 60,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -545,6 +549,7 @@ async def test_a_cursor_never_falls_back_to_the_provisional_page(
         "threshold": 0,
         "hidden_below_threshold": False,
         "hidden_below_threshold_count": 0,
+        "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
     }
@@ -1098,3 +1103,54 @@ async def test_provisional_applies_filters_sort_and_count_to_the_scored_set(
     assert body["state"] == "provisional"
     assert body["hidden_below_threshold_count"] == len(below)
     assert set(_ids(body)) == set(_ids(shown)) - set(below)
+
+
+@pytest.mark.usefixtures("drains")
+async def test_hidden_count_is_never_bounded_by_the_page_size(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """E2E finding: the feed (limit 20) and the dashboard (limit 5) must report the same count,
+    the true number of stored scores below the threshold, whatever the page size."""
+    owner, headers = student
+    ids = await _listings(engine, db, 230)
+    _setup(db, owner, threshold=81)
+    for n, listing_id in enumerate(ids):
+        _put_score(db, owner, listing_id, 30 + n % 37)  # 30..66: all below 81
+    counts = {
+        limit: (await _feed(client, headers, limit=limit)) for limit in (1, 5, 20, 50)
+    }
+    for body in counts.values():
+        assert body["state"] == "ready"
+        assert body["hidden_below_threshold_count"] == 230
+        assert body["hidden_below_threshold_capped"] is False
+    newest = await _feed(client, headers, limit=5, sort="newest")
+    assert newest["hidden_below_threshold_count"] == 230
+
+
+@pytest.mark.usefixtures("drains", "cap_two")
+async def test_provisional_count_is_a_lower_bound_when_the_cap_is_reached(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, 4)
+    _setup(db, owner, threshold=100)  # everything scores below 100
+    for limit in (1, 20):
+        body = await _feed(client, headers, limit=limit)
+        assert body["state"] == "provisional"
+        assert body["hidden_below_threshold_count"] == 2  # only the 2 scored on request
+        assert body["hidden_below_threshold_capped"] is True
+    shown = await _feed(client, headers, show_below_threshold=True)
+    assert shown["hidden_below_threshold_capped"] is False
+
+
+@pytest.mark.usefixtures("drains")
+async def test_provisional_count_is_exact_under_the_cap(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    await _listings(engine, db, 3)  # fewer than the default cap (60)
+    _setup(db, owner, threshold=100)
+    body = await _feed(client, headers, limit=1)
+    assert body["state"] == "provisional"
+    assert body["hidden_below_threshold_count"] == 3
+    assert body["hidden_below_threshold_capped"] is False
