@@ -26,8 +26,9 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonList } from "@/components/ui/skeleton";
-import { formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
+import { MANUAL_SOURCE, formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
 
+import { DeleteManualListing } from "./delete-manual-listing";
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
 import { SkillChips } from "./listing-card";
 
@@ -233,6 +234,10 @@ export function ListingDetail({ id }: { id: string }) {
           />
         ) : null}
         <ApplyLink listing={listing} />
+        {listing.source === MANUAL_SOURCE && saved.kind === "done" ? (
+          // A job the Student added (only they can open it): it can be deleted.
+          <DeleteManualListing listingId={listing.id} tracked={saved.applicationId !== null} />
+        ) : null}
       </div>
       <ListingAttribution listing={listing} />
     </article>

@@ -20,6 +20,14 @@ export const NOT_AVAILABLE_NOTICE = "This Listing is no longer available";
 export const NOTES_MAX = 4000;
 export const DELETE_CONFIRM_TEXT =
   "This Application and its history will be deleted. This cannot be undone.";
+/** The same, for a job the Student added from another site: its job entry goes too. */
+export const DELETE_MANUAL_CONFIRM_TEXT =
+  "This Application, its history and the job you added will be deleted. This cannot be undone.";
+
+/** What deleting this Application deletes (a job added by the Student goes with it). */
+export function deleteConfirmText(isManual: boolean): string {
+  return isManual ? DELETE_MANUAL_CONFIRM_TEXT : DELETE_CONFIRM_TEXT;
+}
 
 const STATUS_LABELS: Record<ApplicationStatus, string> = {
   saved: "Saved",

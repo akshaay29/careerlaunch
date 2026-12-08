@@ -655,6 +655,19 @@ export type ListingSkill = {
 };
 
 /**
+ * ManualListingsDeleted
+ *
+ * How many of my unused manual Listings (jobs I added that no Application holds) were
+ * deleted.
+ */
+export type ManualListingsDeleted = {
+    /**
+     * Deleted
+     */
+    deleted: number;
+};
+
+/**
  * MatchScoreItem
  *
  * The Match Score (0-100) of one Listing, without its breakdown (``source`` as on
@@ -2420,6 +2433,44 @@ export type SearchListingsResponses = {
 
 export type SearchListingsResponse = SearchListingsResponses[keyof SearchListingsResponses];
 
+export type DeleteManualListingData = {
+    body?: never;
+    path: {
+        /**
+         * Listing Id
+         */
+        listing_id: string;
+    };
+    query?: never;
+    url: '/api/v1/listings/{listing_id}';
+};
+
+export type DeleteManualListingErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+    /**
+     * Not one of my own manual Listings (a shared Listing, another Student's, or unknown)
+     */
+    404: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DeleteManualListingError = DeleteManualListingErrors[keyof DeleteManualListingErrors];
+
+export type DeleteManualListingResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type DeleteManualListingResponse = DeleteManualListingResponses[keyof DeleteManualListingResponses];
+
 export type GetListingData = {
     body?: never;
     path: {
@@ -3032,6 +3083,29 @@ export type TransitionApplicationResponses = {
 };
 
 export type TransitionApplicationResponse = TransitionApplicationResponses[keyof TransitionApplicationResponses];
+
+export type DeleteUnusedManualListingsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/listings/manual/unused';
+};
+
+export type DeleteUnusedManualListingsErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+};
+
+export type DeleteUnusedManualListingsResponses = {
+    /**
+     * Successful Response
+     */
+    200: ManualListingsDeleted;
+};
+
+export type DeleteUnusedManualListingsResponse = DeleteUnusedManualListingsResponses[keyof DeleteUnusedManualListingsResponses];
 
 export type GetApplicationHistoryData = {
     body?: never;

@@ -23,6 +23,8 @@ import {
   problemFieldErrors,
   titlePreview,
   validateManualJob,
+  DELETE_MANUAL_LISTING_FAILED,
+  deleteManualListingText,
 } from "./manual-listing.ts";
 
 function form(overrides: Partial<ManualJobForm> = {}): ManualJobForm {
@@ -173,4 +175,15 @@ test("sign-out and account deletion forget the kept draft (best effort)", () => 
     }),
   );
   assert.doesNotThrow(() => clearStoredDraft());
+});
+
+test("deleting a job you added says what goes with it", () => {
+  const tracked = deleteManualListingText(true);
+  assert.match(tracked, /Application in your Tracker/);
+  assert.match(tracked, /notes and history/);
+  assert.match(tracked, /cannot be undone/);
+  const alone = deleteManualListingText(false);
+  assert.doesNotMatch(alone, /Tracker/);
+  assert.match(alone, /cannot be undone/);
+  assert.match(DELETE_MANUAL_LISTING_FAILED, /Try again/);
 });

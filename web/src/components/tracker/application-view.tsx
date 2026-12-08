@@ -50,7 +50,7 @@ import { ALREADY_ADDED_NOTICE } from "@/lib/manual-listing";
 import {
   type ApplicationStatus,
   type StatusAction,
-  DELETE_CONFIRM_TEXT,
+  deleteConfirmText,
   LISTINGS_PATH,
   MIN_APPLIED_ON,
   NOTES_MAX,
@@ -597,7 +597,7 @@ export function ApplicationView({ id }: { id: string }) {
       <Card className="border-destructive/30">
         <CardHeader>
           <CardTitle className="text-destructive">Danger zone</CardTitle>
-          <CardDescription>{DELETE_CONFIRM_TEXT}</CardDescription>
+          <CardDescription>{deleteConfirmText(application.is_manual)}</CardDescription>
         </CardHeader>
         <CardContent>
           <AlertDialog>
@@ -610,7 +610,7 @@ export function ApplicationView({ id }: { id: string }) {
             <AlertDialogContent>
               <AlertDialogHeader>
                 <AlertDialogTitle>Delete this Application?</AlertDialogTitle>
-                <AlertDialogDescription>{DELETE_CONFIRM_TEXT}</AlertDialogDescription>
+                <AlertDialogDescription>{deleteConfirmText(application.is_manual)}</AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
                 <AlertDialogCancel>Cancel</AlertDialogCancel>
