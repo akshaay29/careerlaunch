@@ -69,7 +69,7 @@ function state<T>(value: T | null | undefined, done: (v: T) => boolean): CheckSt
 }
 
 /**
- * The setup items in order: Skill Profile (ready with at least one skill), Preferences (saved),
+ * The setup items in order: Skill Profile (at least one skill), Preferences (saved),
  * consent (provider runs granted: what collection needs) and the optional Apify connection (a
  * key stored that does not need re-entry).
  */
@@ -83,7 +83,9 @@ export function setupChecklist(sources: ChecklistSources): ChecklistItem[] {
       optional: false,
       state: state(
         sources.skillProfile,
-        (p) => p.status === "ready" && p.skills.length + p.custom.length > 0,
+        // Any skill counts, whatever the Resume parse said: hand-typed skills leave the status
+        // "none" or "unreadable".
+        (p) => p.skills.length + p.custom.length > 0,
       ),
     },
     {
