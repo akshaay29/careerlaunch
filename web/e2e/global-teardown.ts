@@ -1,0 +1,135 @@
+// Always runs after the suite: restores the Preferences recorded by auth.setup.ts and deletes
+// every Application the suite created (and any leftover throwaway, matched by its company AND
+// title prefix). Logs in afresh (the suite's own session may have been logged out). Writes
+// what it did to CLEANUP_REPORT_FILE.
+import fs from "node:fs";
+
+import { type FullConfig, chromium } from "@playwright/test";
+
+import { accessTokenFrom, apiWithToken, uiLogin } from "./support/auth";
+import {
+  CLEANUP_REPORT_FILE,
+  PREFS_BEFORE_FILE,
+  SAVED_LISTINGS_FILE,
+  THROWAWAY_COMPANY,
+  THROWAWAY_TITLE_PREFIX,
+} from "./support/paths";
+import { readCreated, readSavedListings } from "./support/throwaway";
+
+const PREF_FIELDS = [
+  "role_titles",
+  "locations",
+  "job_types",
+  "batch_year",
+  "cgpa",
+  "degree",
+  "degree_other",
+  "work_authorisation",
+  "threshold",
+  "alert_frequency",
+  "timezone",
+] as const;
+
+type Prefs = Record<(typeof PREF_FIELDS)[number], unknown> & { saved?: boolean };
+
+function pick(prefs: Prefs) {
+  return Object.fromEntries(PREF_FIELDS.map((k) => [k, prefs[k]]));
+}
+
+export default async function globalTeardown(config: FullConfig) {
+  const baseURL = config.projects.find((p) => p.name === "chromium")?.use.baseURL;
+  const report: Record<string, unknown> = { at: new Date().toISOString() };
+  const browser = await chromium.launch();
+  try {
+    const context = await browser.newContext({ baseURL });
+    const page = await context.newPage();
+    await uiLogin(page);
+    const api = await apiWithToken(accessTokenFrom(await context.cookies()));
+    try {
+      // ---- Preferences
+      if (fs.existsSync(PREFS_BEFORE_FILE)) {
+        const before = JSON.parse(fs.readFileSync(PREFS_BEFORE_FILE, "utf8")) as Prefs;
+        const current = (await (await api.get("/api/v1/preferences")).json()) as Prefs;
+        const same = JSON.stringify(pick(before)) === JSON.stringify(pick(current));
+        report.thresholdBefore = before.threshold;
+        report.thresholdAtEndOfRun = current.threshold;
+        if (!same && before.saved) {
+          const res = await api.put("/api/v1/preferences", { data: pick(before) });
+          report.preferencesRestoreStatus = res.status();
+        } else {
+          report.preferencesRestoreStatus = same ? "unchanged" : "skipped (never saved)";
+        }
+        const after = (await (await api.get("/api/v1/preferences")).json()) as Prefs;
+        report.thresholdAfterRestore = after.threshold;
+        report.preferencesMatchBefore = JSON.stringify(pick(before)) === JSON.stringify(pick(after));
+        if (report.preferencesMatchBefore) fs.rmSync(PREFS_BEFORE_FILE);
+      } else {
+        report.preferences = "no snapshot (setup did not run)";
+      }
+
+      // ---- Applications the suite created
+      const deleted: Record<string, number> = {};
+      for (const { id } of readCreated()) {
+        deleted[id] = (await api.delete(`/api/v1/applications/${id}`)).status();
+      }
+      // Listings the suite pressed Save on (each was unsaved before the press).
+      const savedListings: Record<string, string> = {};
+      for (const listingId of readSavedListings()) {
+        const r = await api.get(`/api/v1/applications/by-listing/${listingId}`);
+        const appId = r.ok() ? ((await r.json()) as { application_id: string | null }).application_id : null;
+        if (appId) {
+          deleted[appId] = (await api.delete(`/api/v1/applications/${appId}`)).status();
+          savedListings[listingId] = `deleted ${appId}`;
+        } else {
+          savedListings[listingId] = r.ok() ? "not saved (nothing to delete)" : `lookup ${r.status()}`;
+        }
+      }
+      report.savedListingsCleanup = savedListings;
+      if (Object.values(savedListings).every((v) => !v.startsWith("lookup"))) {
+        fs.rmSync(SAVED_LISTINGS_FILE, { force: true });
+      }
+      // Leftover throwaways (company AND title prefix both match).
+      const res = await api.get("/api/v1/applications", {
+        params: { company: THROWAWAY_COMPANY, limit: 50 },
+      });
+      const leftovers: string[] = [];
+      if (res.ok()) {
+        const body = (await res.json()) as { items: { id: string; title: string; company: string | null }[] };
+        for (const item of body.items) {
+          if (item.company === THROWAWAY_COMPANY && item.title.startsWith(THROWAWAY_TITLE_PREFIX)) {
+            deleted[item.id] = (await api.delete(`/api/v1/applications/${item.id}`)).status();
+            leftovers.push(item.id);
+          }
+        }
+      }
+      report.deletedApplications = deleted;
+      report.leftoverThrowawaysFound = leftovers;
+      const check = await api.get("/api/v1/applications", {
+        params: { company: THROWAWAY_COMPANY, limit: 50 },
+      });
+      const remaining = check.ok()
+        ? ((await check.json()) as { items: { title: string }[] }).items.filter((i) =>
+            i.title.startsWith(THROWAWAY_TITLE_PREFIX),
+          ).length
+        : -1;
+      report.throwawaysRemaining = remaining;
+      const stillThere: string[] = [];
+      for (const { id } of readCreated()) {
+        const r = await api.get(`/api/v1/applications/${id}`);
+        if (r.status() !== 404) stillThere.push(`${id}:${r.status()}`);
+      }
+      report.createdStillPresent = stillThere;
+      report.createdApplications = readCreated();
+    } finally {
+      await api.dispose();
+    }
+  } catch (error) {
+    report.error = String(error);
+  } finally {
+    await browser.close();
+    const previous = fs.existsSync(CLEANUP_REPORT_FILE)
+      ? (JSON.parse(fs.readFileSync(CLEANUP_REPORT_FILE, "utf8")) as unknown[])
+      : [];
+    fs.writeFileSync(CLEANUP_REPORT_FILE, JSON.stringify([...(Array.isArray(previous) ? previous : []), report], null, 2));
+  }
+}
