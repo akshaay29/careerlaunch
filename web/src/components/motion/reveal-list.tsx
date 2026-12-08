@@ -2,13 +2,16 @@
 
 import { type ComponentProps, useEffect, useRef, useState } from "react";
 
+import { startsBelowFold } from "@/lib/motion";
+
 type RevealState = "idle" | "waiting" | "shown";
 
 /**
  * A `<ul>` whose items stagger in once, when it first scrolls into view (each item sets its own
- * `--enter-delay`). A list already in view when the page loads stays as it is (no flash); one
- * below the fold is hidden (opacity only) until it appears. The observer disconnects after.
- * Without JavaScript, or without IntersectionObserver, the list is simply shown.
+ * `--enter-delay`). Whether it starts hidden is decided from its box on mount: a list with any
+ * part in view (or already scrolled past) stays as it is (no flash); only one below the fold is
+ * hidden (opacity only) and observed until it appears. The observer disconnects after. Without
+ * JavaScript, or without IntersectionObserver, the list is simply shown.
  */
 export function RevealList(props: ComponentProps<"ul">) {
   const ref = useRef<HTMLUListElement>(null);
@@ -17,17 +20,11 @@ export function RevealList(props: ComponentProps<"ul">) {
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") return;
-    let first = true;
+    if (!startsBelowFold(el.getBoundingClientRect(), window.innerHeight)) return;
+    setState("waiting");
     const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries.some((entry) => entry.isIntersecting);
-        if (first) {
-          first = false;
-          if (visible) observer.disconnect();
-          else setState("waiting");
-          return;
-        }
-        if (visible) {
+        if (entries.some((entry) => entry.isIntersecting)) {
           setState("shown");
           observer.disconnect();
         }

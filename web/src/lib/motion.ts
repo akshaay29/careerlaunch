@@ -57,3 +57,11 @@ export function prefersReducedMotion(matchMedia: MatchMediaLike): boolean {
 export function scrollBehavior(reduced: boolean): "auto" | "smooth" {
   return reduced ? "auto" : "smooth";
 }
+
+/** Whether a reveal-on-scroll list starts hidden: only when it begins below the fold (its top at
+ * or past the viewport's bottom edge). A list in view, or one already scrolled past (page loaded
+ * scrolled down), stays as it is. Junk input: not hidden. */
+export function startsBelowFold(rect: { top: number } | null, viewportHeight: number): boolean {
+  if (rect === null || !Number.isFinite(rect.top) || !Number.isFinite(viewportHeight)) return false;
+  return rect.top >= viewportHeight;
+}
