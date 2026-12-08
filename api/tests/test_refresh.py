@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 from httpx import AsyncClient
 
-from app.core.clock import utcnow
+from app.core.clock import local_day, utcnow
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.main import create_app
@@ -584,6 +584,76 @@ async def test_a_deferred_daily_run_does_not_hide_the_refresh(
     assert len(runner.started) == 1
     body = (await client.get(URL, headers=headers)).json()
     assert body["run_id"] == started["run_id"] and body["state"] == "succeeded"
+
+
+def _deferred(db: RunsDb) -> list[tuple]:
+    """Collect jobs deferred by the gate (saving the key also enqueues one, without a day)."""
+    return [row for row in db.outbox(tasks.COLLECT) if "day" in row[2]]
+
+
+async def test_daily_3h_after_a_manual_run_is_deferred_to_6h_then_runs(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    manual = insert_run(runs_db, owner, "succeeded", cost="0.05")
+    runs_db.execute(
+        "UPDATE app.provider_runs SET run_key = %s WHERE id = %s",
+        (f"refresh:{owner}:{manual}", manual),
+    )
+    _age(runs_db, manual, 3)
+    (created,) = [r["created_at"] for r in runs_db.runs(owner)]
+
+    outcome = await service.collect_for_owner(owner)
+    assert outcome is not None and (outcome.status, outcome.error_kind) == ("refused", "cooldown")
+    ((key, run_at, args),) = _deferred(runs_db)
+    today = local_day("Asia/Kolkata")
+    assert key == service.collect_key(owner, today)
+    assert abs((run_at - (created + timedelta(hours=6))).total_seconds()) < 1
+    assert args == {"owner_id": str(owner), "day": today.toordinal()}
+    # A repeat of the refused job (at-least-once) reuses the day's one row.
+    await service.collect_for_owner(owner)
+    daily = [r for r in runs_db.runs(owner) if r["run_key"].startswith("collect:")]
+    assert len(daily) == 1 and daily[0]["status"] == "refused"
+
+    # 6 hours after the manual run, the deferred job runs that day's collection.
+    _age(runs_db, manual, 6.01)
+    await tasks.collect(owner_id=owner, day=args["day"])
+    after = [r for r in runs_db.runs(owner) if r["run_key"].startswith("collect:")]
+    assert [(r["id"], r["status"]) for r in after] == [(daily[0]["id"], "running")]
+    assert after[0]["run_key"] == f"collect:{owner}:{today.isoformat()}"
+    assert len(runner.started) == 1
+
+
+async def test_a_deferred_daily_keeps_its_day(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    yesterday = local_day("Asia/Kolkata") - timedelta(days=1)
+    await tasks.collect(owner_id=owner, day=yesterday.toordinal())
+    (row,) = runs_db.runs(owner)
+    assert row["run_key"] == f"collect:{owner}:{yesterday.isoformat()}"
+
+
+async def test_daily_while_a_run_is_in_flight_retries_in_30_minutes(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    running = insert_run(runs_db, owner, "running")
+    _age(runs_db, running, 7)
+    before = utcnow()
+    outcome = await service.collect_for_owner(owner)
+    assert outcome is not None and outcome.error_kind == "in_progress"
+    ((_, run_at, _),) = _deferred(runs_db)
+    assert before + timedelta(minutes=29) <= run_at <= utcnow() + timedelta(minutes=31)
+
+
+async def test_other_daily_refusals_are_not_deferred(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, provider_runs=False)
+    outcome = await service.collect_for_owner(owner)
+    assert outcome is not None and outcome.error_kind == "no_consent"
+    assert _deferred(runs_db) == []
 
 
 async def test_the_daily_run_still_runs_after_the_cooldown(
