@@ -407,8 +407,9 @@ async def test_final_failure_hook_runs_once_after_the_last_retry() -> None:
     FINAL_FAILURES.clear()
     item = uuid.uuid4()
     await _enqueue_and_commit(fails_with_hook, _key("tests.fails_with_hook", item), item_id=item)
-    await drain()  # both attempts run (no wait); only the last calls the hook
-    assert FINAL_FAILURES == [item]
+    await drain()  # the retry has no wait: usually both attempts run in this drain
+    await drain()
+    assert FINAL_FAILURES == [item]  # only the last attempt calls the hook
     assert await _scalar("SELECT count(*) FROM ops_events WHERE kind = 'job.failed'") == 2
     assert await _scalar("SELECT status::text FROM procrastinate_jobs") == "failed"
 
