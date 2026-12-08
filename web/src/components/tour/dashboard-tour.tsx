@@ -248,6 +248,7 @@ export function DashboardTour({ ready }: { ready: boolean }) {
               sheet ? "w-[calc(100vw-1.5rem)] max-w-lg" : "w-[min(22rem,calc(100vw-2rem))]",
             )}
             data-testid="dashboard-tour"
+            data-tour-popover=""
             data-placement={placement}
           >
             <p aria-live="polite" className="text-xs font-medium text-muted-foreground" data-testid="dashboard-tour-count">

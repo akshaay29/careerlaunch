@@ -310,3 +310,18 @@
     animation-name: cl-breathe !important;
   }
 }
+
+/* Print: everything in its final place, no tour highlight, no tour popover. */
+@media print {
+  [data-reveal] > * {
+    opacity: 1 !important;
+    animation: none !important;
+    translate: none !important;
+  }
+  [data-tour-active] {
+    outline: none !important;
+  }
+  [data-tour-popover] {
+    display: none !important;
+  }
+}
