@@ -2171,11 +2171,24 @@ async def delete_manual_listing(
 
 
 async def is_own_manual_listing(
-    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID, *, lock: bool = False
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
 ) -> bool:
-    """Whether ``listing_id`` is the owner's own manual Listing (expired or not); ``lock``
-    holds it ``FOR UPDATE`` until the transaction ends. Never commits."""
-    return await repo.is_own_manual(session, owner_id, listing_id, lock=lock)
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). A plain
+    read (no row lock). Never commits."""
+    return await repo.is_own_manual(session, owner_id, listing_id)
+
+
+async def lock_manual_adds(session: AsyncSession, owner_id: uuid.UUID) -> None:
+    """Serialise this Student's manual adds and deletes until the transaction ends."""
+    await repo.lock_manual_adds(session, owner_id)
+
+
+async def delete_untracked_manual_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> bool:
+    """Delete the owner's own manual Listing only while no Application pins it (its scores
+    cascade); False when it is pinned, gone or not theirs. Never commits."""
+    return await repo.delete_manual_unpinned(session, owner_id, listing_id)
 
 
 async def unpinned_manual_listing_ids(
