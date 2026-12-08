@@ -335,7 +335,7 @@ function BoardCard({
       }}
       onClick={onClick}
       className={cn(
-        "flex cursor-pointer touch-manipulation flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs motion-safe:transition-[box-shadow,border-color,opacity] hover:border-primary/30 hover:shadow-sm",
+        "card-lift flex cursor-pointer touch-manipulation flex-col gap-2 rounded-lg border bg-card p-3 shadow-xs [--lift:-1px] hover:border-primary/30 hover:shadow-md has-focus-visible:border-primary/30 has-focus-visible:shadow-md",
         isDragging && "opacity-40",
       )}
       data-testid={`board-card-${item.id}`}
@@ -417,6 +417,8 @@ function Column({
   items,
   active,
   busy,
+  settling,
+  onSettled,
   onMove,
   wasDragged,
 }: {
@@ -424,6 +426,9 @@ function Column({
   items: TrackerItemOut[];
   active: TrackerItemOut | null;
   busy: Record<string, CardBusy>;
+  /** The card that just moved: it settles into place in its new column. */
+  settling: string | null;
+  onSettled: () => void;
   onMove: (item: TrackerItemOut, to: ApplicationStatus) => void;
   wasDragged: () => boolean;
 }) {
@@ -436,10 +441,10 @@ function Column({
       ref={setNodeRef}
       aria-labelledby={headingId}
       className={cn(
-        "flex w-[min(17.5rem,80vw)] shrink-0 snap-start flex-col gap-3 rounded-xl border bg-muted/40 p-3 motion-safe:transition-[opacity,background-color,border-color]",
+        "flex w-[min(17.5rem,80vw)] shrink-0 snap-start flex-col gap-3 rounded-xl border bg-muted/40 p-3 transition-[opacity,background-color,border-color,box-shadow] duration-(--duration-base) ease-standard",
         active !== null && !accepting && "opacity-45",
         target && "border-dashed border-primary/50",
-        target && isOver && "border-solid border-primary bg-accent",
+        target && isOver && "border-solid border-primary bg-accent ring-3 ring-primary/15",
       )}
       aria-disabled={active !== null && !accepting ? true : undefined}
       data-testid={`board-column-${status}`}
@@ -465,7 +470,13 @@ function Column({
       ) : (
         <ul className="flex flex-col gap-2">
           {items.map((item) => (
-            <li key={item.id}>
+            <li
+              key={item.id}
+              className={cn(settling === item.id && "animate-settle")}
+              onAnimationEnd={(event) => {
+                if (event.target === event.currentTarget && settling === item.id) onSettled();
+              }}
+            >
               <BoardCard item={item} busy={busy[item.id]} onMove={onMove} wasDragged={wasDragged} />
             </li>
           ))}
@@ -504,6 +515,8 @@ export function TrackerBoard({
   const [retrying, setRetrying] = useState(false);
   // Cards with a move in flight ("moving") or frozen by a 409 until the reload ("checking").
   const [busy, setBusy] = useState<Record<string, CardBusy>>({});
+  // The card that just moved (drop or Move to…): it settles into its new column.
+  const [settling, setSettling] = useState<string | null>(null);
   // The last reload failed: what is shown may be out of date.
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
@@ -634,6 +647,7 @@ export function TrackerBoard({
     setBusy((prev) => ({ ...prev, [item.id]: "moving" }));
     focusFrom.current = document.activeElement;
     requestFocus(item.id);
+    setSettling(item.id);
     setItems((list) => moveItem(list, item.id, to));
     const undo = () =>
       setItems((list) =>
@@ -865,6 +879,8 @@ export function TrackerBoard({
               items={columns[status]}
               active={active}
               busy={busy}
+              settling={settling}
+              onSettled={() => setSettling(null)}
               onMove={requestMove}
               wasDragged={wasDragged}
             />
