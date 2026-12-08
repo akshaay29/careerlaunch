@@ -285,3 +285,13 @@ export function announceEnd(card: Card, over: string | null): string {
 export function announceCancel(card: Card): string {
   return `Moving ${card.title} was cancelled. It stays in ${statusLabel(card.status)}.`;
 }
+
+/** How a card was moved: dragged (pointer or keyboard, landed by DragOverlay's drop animation)
+ * or chosen from its "Move to…" menu. */
+export type MoveVia = "drag" | "menu";
+
+/** Whether a moved card plays its settle animation in the new column: only after a menu move
+ * (a drag already has the drop animation) and never under reduced motion. */
+export function shouldSettle(via: MoveVia, reducedMotion: boolean): boolean {
+  return via === "menu" && !reducedMotion;
+}

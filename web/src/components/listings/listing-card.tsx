@@ -86,7 +86,7 @@ export function ListingCard({
   const dates = listingDates(listing);
   return (
     <article
-      className="flex h-full flex-col gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs transition-[box-shadow,border-color] hover:border-primary/25 hover:shadow-md"
+      className="card-lift flex h-full flex-col gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs hover:border-primary/25 hover:shadow-md has-focus-visible:border-primary/25 has-focus-visible:shadow-md"
       data-testid={`listing-${listing.id}`}
     >
       <div className="flex flex-col gap-2">

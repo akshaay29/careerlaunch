@@ -1,13 +1,24 @@
 import { FileText, KeyRound, ListChecks, Sparkles, type LucideIcon } from "lucide-react";
 
+import type { CSSProperties } from "react";
+
 import { Logo } from "@/components/brand/logo";
 import {
   ApifyFeatureLink,
   LandingHeroActions,
   LandingNavActions,
 } from "@/components/landing/landing-actions";
+import { RevealList } from "@/components/motion/reveal-list";
 import { Badge } from "@/components/ui/badge";
 import { NOT_AFFILIATED_NOTICE } from "@/lib/listings";
+import { enterDelayStyle, staggerDelay } from "@/lib/motion";
+
+/** The hero's pieces rise in one after the other on load. The heading and lead (the LCP
+ * candidates) only move, never fade, so they paint at once; the badge and the buttons also fade
+ * in. Under reduced motion the text does not animate at all and the rest only fades. */
+function heroDelay(index: number): CSSProperties {
+  return enterDelayStyle(staggerDelay(index, 70)) as CSSProperties;
+}
 
 const FEATURES: ReadonlyArray<{
   icon: LucideIcon;
@@ -77,18 +88,26 @@ export default function Home() {
             className="pointer-events-none absolute inset-0 bg-[radial-gradient(60%_50%_at_50%_0%,color-mix(in_oklch,var(--primary)_14%,transparent),transparent)]"
           />
           <div className="relative mx-auto flex w-full max-w-[1100px] flex-col items-center gap-6 px-4 py-20 text-center sm:px-6 sm:py-28">
-            <Badge variant="brand" className="rounded-full px-3 py-1">
+            <Badge variant="brand" className="animate-enter rounded-full px-3 py-1" style={heroDelay(0)}>
               <Sparkles aria-hidden="true" />
               Internships and early-career jobs
             </Badge>
-            <h1 className="max-w-3xl text-4xl font-semibold tracking-tight text-balance sm:text-6xl">
+            <h1
+              className="max-w-3xl animate-rise text-4xl font-semibold tracking-tight text-balance sm:text-6xl"
+              style={heroDelay(1)}
+            >
               Land your first role, faster.
             </h1>
-            <p className="max-w-2xl text-base text-pretty text-muted-foreground sm:text-lg">
+            <p
+              className="max-w-2xl animate-rise text-base text-pretty text-muted-foreground sm:text-lg"
+              style={heroDelay(2)}
+            >
               CareerLaunch ranks internships and jobs by how well they match your skills, explains
               every Match Score, and keeps your applications and deadlines in one place.
             </p>
-            <LandingHeroActions />
+            <div className="w-full animate-enter sm:w-auto" style={heroDelay(3)}>
+              <LandingHeroActions />
+            </div>
           </div>
         </section>
 
@@ -102,11 +121,12 @@ export default function Home() {
                 From the first Resume upload to the offer, without the spreadsheet.
               </p>
             </div>
-            <ul className="grid gap-4 sm:grid-cols-2">
-              {FEATURES.map(({ icon: Icon, title, description, apify }) => (
+            <RevealList className="grid gap-4 sm:grid-cols-2">
+              {FEATURES.map(({ icon: Icon, title, description, apify }, index) => (
                 <li
                   key={title}
-                  className="flex flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs transition-shadow hover:shadow-md"
+                  className="card-lift flex flex-col gap-3 rounded-xl border bg-card p-6 shadow-xs hover:border-primary/25 hover:shadow-md has-focus-visible:shadow-md"
+                  style={enterDelayStyle(staggerDelay(index, 80)) as CSSProperties}
                 >
                   <span className="flex size-10 items-center justify-center rounded-lg bg-accent text-accent-foreground">
                     <Icon className="size-5" aria-hidden="true" />
@@ -116,7 +136,7 @@ export default function Home() {
                   {apify ? <ApifyFeatureLink /> : null}
                 </li>
               ))}
-            </ul>
+            </RevealList>
           </div>
         </section>
 

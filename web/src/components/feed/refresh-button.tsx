@@ -1,11 +1,13 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { cn } from "cn";
+import { CircleCheck, RefreshCw } from "lucide-react";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import { type RefreshStatus, getRefreshStatus, refreshListings } from "@/api";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
+import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/components/ui/toast";
@@ -57,7 +59,15 @@ export function RefreshButton({
   const [starting, setStarting] = useState(false);
   const [stopped, setStopped] = useState<Stopped>(null);
   // How the run followed here ended ("Done — 23 Listings collected."), until the next start.
-  const [finished, setFinished] = useState<string | null>(null);
+  const [finished, setFinished] = useState<{ text: string; ok: boolean } | null>(null);
+  // A followed run just succeeded: the button's ring pulses once (never under reduced motion).
+  const reduced = useReducedMotion();
+  const reducedRef = useRef(reduced);
+  useEffect(() => {
+    reducedRef.current = reduced;
+  }, [reduced]);
+  const [pulse, setPulse] = useState(false);
+  if (reduced && pulse) setPulse(false);
   // Read when rendering the countdown; set from timers and responses, never during render.
   const [now, setNow] = useState(0);
 
@@ -124,11 +134,12 @@ export function RefreshButton({
       }
       if (following.current !== null && following.current === next.run_id) {
         if (next.state === "succeeded") {
-          setFinished(doneMessage(next.added));
+          setFinished({ text: doneMessage(next.added), ok: true });
+          if (!reducedRef.current) setPulse(true);
           toast(doneMessage(next.added));
           requestReload();
         } else if (next.state === "failed") {
-          setFinished(failureMessage(next.reason));
+          setFinished({ text: failureMessage(next.reason), ok: false });
           toast(failureMessage(next.reason), "error");
         }
       }
@@ -271,7 +282,9 @@ export function RefreshButton({
       ? blockInfo(status.blocking_reason, status.next_allowed_at, now)
       : null;
   // A run in flight shows its progress; once it ends here, how it ended.
-  const progress = inFlight ? progressLabel(status) : finished;
+  const progress = inFlight ? progressLabel(status) : (finished?.text ?? null);
+  const succeeded = !inFlight && finished?.ok === true;
+  const running = starting || inFlight;
   const disabled =
     status === null || starting || inFlight || !status.can_refresh || stopped === "signed_out";
   const problem =
@@ -283,17 +296,35 @@ export function RefreshButton({
 
   return (
     <div className="flex flex-col items-start gap-1 sm:items-end" data-testid="feed-refresh">
-      <Button
-        type="button"
-        size="sm"
-        disabled={disabled}
-        aria-describedby={statusId}
-        onClick={start}
-        data-testid="feed-refresh-now"
-      >
-        {starting || inFlight ? <Spinner /> : <RefreshCw aria-hidden="true" />}
-        {REFRESH_LABEL}
-      </Button>
+      <div className="relative">
+        <Button
+          type="button"
+          size="sm"
+          disabled={disabled}
+          aria-describedby={statusId}
+          onClick={start}
+          className={cn(pulse && "animate-success-pulse")}
+          onAnimationEnd={(event) => {
+            if (event.target === event.currentTarget) setPulse(false);
+          }}
+          data-testid="feed-refresh-now"
+          data-tour="refresh-now"
+        >
+          {running ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+          {REFRESH_LABEL}
+        </Button>
+        {/* While a run starts or runs: an indeterminate bar under the button (absolutely
+            placed, so nothing moves). */}
+        {running ? (
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-1 -bottom-1 h-0.5 animate-fade overflow-hidden rounded-full bg-primary/15"
+            data-testid="feed-refresh-progress"
+          >
+            <div className="h-full w-2/5 animate-indeterminate rounded-full bg-primary" />
+          </div>
+        ) : null}
+      </div>
       <p
         id={statusId}
         role="status"
@@ -318,6 +349,12 @@ export function RefreshButton({
               </>
             ) : null}
           </>
+        ) : null}
+        {!problem && succeeded && progress ? (
+          <CircleCheck
+            className="mr-1 inline size-3.5 animate-pop align-[-2px] text-success"
+            aria-hidden="true"
+          />
         ) : null}
         {problem ? null : progress}
         {!problem && progress && block ? " " : null}

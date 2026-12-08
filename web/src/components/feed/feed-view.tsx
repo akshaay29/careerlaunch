@@ -12,7 +12,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
+import { type CSSProperties, type Ref, useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   type Feed,
@@ -37,6 +37,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
+import { batchStaggerDelay, enterDelayStyle } from "@/lib/motion";
 import {
   BELOW_THRESHOLD_LABEL,
   FEED_JOB_TYPES,
@@ -487,6 +488,8 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const refreshing = stale && failed === null;
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // Where the last Load more's items start (they stagger in from there); Infinity: none yet.
+  const [appendedFrom, setAppendedFrom] = useState(Number.POSITIVE_INFINITY);
   // The slider's value while dragging or saving (null: the feed's threshold).
   const [sliderValue, setSliderValue] = useState<number | null>(null);
   const [savingThreshold, setSavingThreshold] = useState(false);
@@ -551,6 +554,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       }
       setRefreshError(null);
       setLoadedFor(query);
+      setAppendedFrom(Number.POSITIVE_INFINITY);
       setLoad(next);
       if (next.kind === "ok") {
         feedThreshold.current = next.threshold;
@@ -608,6 +612,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     setBusy(false);
     if (next.kind === "ok") {
       lookupSaved(next.items, false);
+      if (load.kind === "ok") setAppendedFrom(load.items.length);
       setLoad((prev) => (prev.kind === "ok" ? appendFeedPage(prev, next) : next));
     } else if (next.kind === "signed-out") {
       setLoad(next);
@@ -801,9 +806,15 @@ export function FeedView({ controls }: { controls: FeedControls }) {
             description={feedEmptyMessage(state, hiddenBelow, filtered)}
           />
         ) : (
-          <ul className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {items.map((item) => (
-              <li key={item.id} className="min-w-0">
+          // Keyed by the controls these results are for: new results stagger in again; a
+          // reload for the same controls only animates the cards it adds.
+          <ul key={loadedFor ?? "feed"} className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {items.map((item, index) => (
+              <li
+                key={item.id}
+                className="min-w-0 animate-enter"
+                style={enterDelayStyle(batchStaggerDelay(index, appendedFrom)) as CSSProperties}
+              >
                 <ListingCard
                   listing={item}
                   badge={<ScoreBadge item={item} />}
