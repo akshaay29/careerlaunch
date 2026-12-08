@@ -646,6 +646,24 @@ async def stale_runs(
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
 
 
+async def ingesting_runs(
+    session: AsyncSession, started_before: datetime, limit: int
+) -> list[tuple[uuid.UUID, uuid.UUID | None, str | None]]:
+    """``(id, owner_id, apify_run_id)`` of ``running`` rows being ingested (a dataset id
+    stored) that started before ``started_before``, oldest first."""
+    stmt = (
+        select(ProviderRun.id, ProviderRun.owner_id, ProviderRun.apify_run_id)
+        .where(
+            ProviderRun.status == "running",
+            ProviderRun.dataset_id.is_not(None),
+            ProviderRun.started_at < started_before,
+        )
+        .order_by(ProviderRun.started_at)
+        .limit(limit)
+    )
+    return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
+
+
 async def active_run(
     session: AsyncSession, owner_id: uuid.UUID, starting_since: datetime
 ) -> ProviderRun | None:

@@ -5,7 +5,8 @@
   Provider Key, as ``listings.collect:student:<owner>:<local_date>``.
 * ``listings.poll_provider_run`` (``provider_run_id``): one poll of a running Apify run; it
   re-enqueues itself with backoff until the run ends. A transient Apify error raises, so the
-  retry policy backs off; a failed actor run is never re-run.
+  retry policy backs off; a failed actor run is never re-run. When the last retry fails the
+  run is failed as ``poll_exhausted`` (``fail_exhausted_poll``).
 
 * ``listings.reap_stale_runs`` (no ids; a global hourly ``schedules`` row from migration
   0013): fails runs stuck in ``starting`` or ``running`` (best-effort abort).
@@ -45,7 +46,15 @@ async def collect(*, owner_id: uuid.UUID) -> None:
     await service.collect_for_owner(owner_id)
 
 
-@task(POLL_PROVIDER_RUN, retry=POLL_RETRY)
+async def _poll_exhausted(*, provider_run_id: uuid.UUID) -> None:
+    from app.modules.listings import service
+
+    await service.fail_exhausted_poll(provider_run_id)
+
+
+# When the last retry fails, the run is failed as ``poll_exhausted`` (aborted, best effort)
+# instead of staying ``running`` for hours until the reaper.
+@task(POLL_PROVIDER_RUN, retry=POLL_RETRY, on_final_failure=_poll_exhausted)
 async def poll_provider_run(*, provider_run_id: uuid.UUID) -> None:
     from app.modules.listings import service
 
