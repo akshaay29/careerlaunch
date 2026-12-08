@@ -1,7 +1,15 @@
 "use client";
 
 import { type LucideIcon, RefreshCw } from "lucide-react";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Component,
+  Fragment,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -116,6 +124,49 @@ export function CardSkeleton({ label, rows = 3 }: { label: string; rows?: number
       ))}
     </div>
   );
+}
+
+type BoundaryProps = {
+  title: string;
+  icon: LucideIcon;
+  testId: string;
+  what: string;
+  className?: string;
+  children: ReactNode;
+};
+
+/**
+ * One dashboard card's error boundary: a render exception inside it shows that card's
+ * "Could not load …" problem with Try again (which remounts the card, fetching again) instead
+ * of blanking the whole page.
+ */
+export class CardErrorBoundary extends Component<BoundaryProps, { failed: boolean; attempt: number }> {
+  state = { failed: false, attempt: 0 };
+
+  static getDerivedStateFromError(): Partial<{ failed: boolean }> {
+    return { failed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    console.error(`Dashboard card "${this.props.title}" failed to render`, error);
+  }
+
+  retry = () => this.setState((s) => ({ failed: false, attempt: s.attempt + 1 }));
+
+  render() {
+    const { title, icon, testId, what, className, children } = this.props;
+    if (!this.state.failed) return <Fragment key={this.state.attempt}>{children}</Fragment>;
+    return (
+      <DashboardCard title={title} icon={icon} testId={testId} className={className}>
+        <CardProblem
+          load={{ kind: "error", message: "display error" }}
+          what={what}
+          onRetry={this.retry}
+          busy={false}
+        />
+      </DashboardCard>
+    );
+  }
 }
 
 /** A card's failure: signed out (Log in again) or an error with Try again. */
