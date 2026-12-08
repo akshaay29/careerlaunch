@@ -231,3 +231,10 @@ class SavedListings(BaseModel):
     """Your Applications for the asked Listings; unsaved Listings are left out."""
 
     items: list[SavedListing]
+
+
+class ManualListingsDeleted(BaseModel):
+    """How many of my unused manual Listings (jobs I added that no Application holds) were
+    deleted."""
+
+    deleted: int = Field(ge=0)

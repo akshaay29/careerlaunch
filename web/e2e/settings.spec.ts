@@ -10,6 +10,7 @@ test.describe("settings", () => {
       ["My feed", "/feed"],
       ["Listings", "/listings"],
       ["My Tracker", "/tracker"],
+      ["Jobs you added", "/settings/added-jobs"],
       ["Consent", "/settings/consent"],
       ["Apify connection", "/settings/provider-key"],
       ["Resumes", "/settings/resumes"],

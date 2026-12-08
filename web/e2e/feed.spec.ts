@@ -41,7 +41,7 @@ test.describe("feed", () => {
       test.info().annotations.push({ type: "note", description: "No Listings below the threshold: notice not shown." });
       await page.goto("/feed?below=1");
     } else {
-      await expect(notice).toContainText(/\d+ Listings? (is|are) below your threshold of \d+\./);
+      await expect(notice).toContainText(/\d+\+? Listings?( matching your filters)? (is|are) below your threshold of \d+\./);
       await page.getByTestId("feed-show-hidden").click();
       await expect(page).toHaveURL(/[?&]below=1/);
       await expect(notice).toBeHidden();

@@ -622,9 +622,31 @@ async def candidate_set(
     is no filter on that field; role titles with no word in them match no pool Listing. At
     most ``cap`` of them, newest first, plus every manual Listing private to the Student.
     Sorted by Listing id."""
+    candidates, _ = await capped_candidate_set(
+        session,
+        owner_id,
+        role_titles=role_titles,
+        locations=locations,
+        job_types=job_types,
+        cap=cap,
+    )
+    return candidates
+
+
+async def capped_candidate_set(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    role_titles: Iterable[str],
+    locations: Iterable[str],
+    job_types: Iterable[str],
+    cap: int,
+) -> tuple[list[CandidateInput], bool]:
+    """:func:`candidate_set` and whether ``cap`` left pool Listings out (more than ``cap``
+    pool Listings passed the filters; the Student's manual Listings never count toward it)."""
     roles = [r for r in role_titles if r and r.strip()]
     phrases = [p for p in (" ".join(search_tokens(r)) for r in roles) if p]
-    rows = await repo.candidate_scoring_inputs(
+    rows, over_cap = await repo.candidate_scoring_inputs(
         session,
         owner_id,
         role_tsquery=role_tsquery(roles),
@@ -634,10 +656,11 @@ async def candidate_set(
         threshold=get_settings().search_trigram_threshold,
         cap=cap,
     )
-    return [
+    candidates = [
         CandidateInput(listing_id, _scoring_input(title, skills, vocab_version, lexemes))
         for listing_id, title, skills, vocab_version, lexemes in rows
     ]
+    return candidates, over_cap
 
 
 async def lock_existing(
@@ -2168,3 +2191,71 @@ async def delete_manual_listing(
     cascade); a pool Listing or anyone else's is left alone (False). The Tracker calls it
     when the Application holding the manual Listing is deleted. Never commits."""
     return await repo.delete_manual(session, owner_id, listing_id)
+
+
+async def is_own_manual_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> bool:
+    """Whether ``listing_id`` is the owner's own manual Listing (expired or not). A plain
+    read (no row lock). Never commits."""
+    return await repo.is_own_manual(session, owner_id, listing_id)
+
+
+MANUAL_PAGE_MAX = 100
+
+
+@dataclass(frozen=True)
+class ManualPage:
+    items: list[Listing]
+    next_cursor: str | None
+
+
+async def list_manual_listings(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    include_expired: bool,
+    limit: int,
+    cursor: str | None,
+) -> ManualPage:
+    """The owner's own manual Listings (jobs they added from another site), newest first,
+    expired ones too with ``include_expired``. Never another Student's or a pool Listing.
+    ``next_cursor`` is set when more may follow (422 for an invalid cursor)."""
+    after = decode_cursor(cursor) if cursor else None
+    rows = await repo.manual_page(
+        session, owner_id, include_expired=include_expired, limit=limit + 1, after=after
+    )
+    page = rows[:limit]
+    next_cursor = encode_cursor(page[-1]) if len(rows) > limit else None
+    return ManualPage(page, next_cursor)
+
+
+async def lock_manual_adds(session: AsyncSession, owner_id: uuid.UUID) -> None:
+    """Serialise this Student's manual adds and deletes until the transaction ends."""
+    await repo.lock_manual_adds(session, owner_id)
+
+
+async def delete_untracked_manual_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> bool:
+    """Delete the owner's own manual Listing only while no Application pins it (its scores
+    cascade); False when it is pinned, gone or not theirs. Never commits."""
+    return await repo.delete_manual_unpinned(session, owner_id, listing_id)
+
+
+async def unpinned_manual_listing_ids(
+    session: AsyncSession, owner_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """The owner's own manual Listings that no Application pins, locked ``FOR UPDATE``. Taken
+    under the owner's manual-add lock, so an add in flight finishes (and pins its Listing)
+    first. Never commits."""
+    await repo.lock_manual_adds(session, owner_id)
+    return await repo.unpinned_manual_ids(session, owner_id)
+
+
+async def delete_manual_listings(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: list[uuid.UUID]
+) -> int:
+    """Delete those of ``listing_ids`` that are the owner's own manual Listings (their stored
+    scores cascade); returns how many. Never commits."""
+    return await repo.delete_manual_many(session, owner_id, listing_ids)

@@ -1365,6 +1365,80 @@
         }
       }
     },
+    "/api/v1/listings/manual": {
+      "get": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "List Manual Listings",
+        "description": "The jobs I added from another site (my manual Listings), newest first; expired ones\ntoo with ``include_expired``. Only my own: never a shared Listing or another Student's.",
+        "operationId": "listManualListings",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "include_expired",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Expired"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 50,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualListingList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The cursor or limit is invalid",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      }
+    },
     "/api/v1/listings/{listing_id}": {
       "get": {
         "tags": [
@@ -1402,6 +1476,58 @@
           },
           "404": {
             "description": "No such Listing for this Student",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "tracker"
+        ],
+        "summary": "Delete Manual Listing",
+        "description": "Delete a job I added from another site (a manual Listing). Its Application, with its\nnotes and history, is deleted too. Only my own manual Listings can be deleted.",
+        "operationId": "deleteManualListing",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Listing Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {
+            "description": "Not one of my own manual Listings (a shared Listing, another Student's, or unknown)",
             "content": {
               "application/problem+json": {}
             }
@@ -2515,6 +2641,39 @@
         }
       }
     },
+    "/api/v1/listings/manual/unused": {
+      "delete": {
+        "tags": [
+          "tracker"
+        ],
+        "summary": "Delete Unused Manual Listings",
+        "description": "Delete my manual Listings (jobs I added from another site) that no Application of\nmine holds any more. Returns how many were deleted; nothing else is touched.",
+        "operationId": "deleteUnusedManualListings",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ManualListingsDeleted"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
     "/api/v1/applications/{application_id}/history": {
       "get": {
         "tags": [
@@ -3250,6 +3409,10 @@
             "minimum": 0.0,
             "title": "Hidden Below Threshold Count"
           },
+          "hidden_below_threshold_capped": {
+            "type": "boolean",
+            "title": "Hidden Below Threshold Capped"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/FeedItem"
@@ -3275,11 +3438,12 @@
           "threshold",
           "hidden_below_threshold",
           "hidden_below_threshold_count",
+          "hidden_below_threshold_capped",
           "items",
           "next_cursor"
         ],
         "title": "Feed",
-        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). ``hidden_below_threshold``: that\ncount is above 0.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
+        "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.\n``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:\nthe count is a lower bound (\"at least\"): a ``provisional`` feed scores only my newest\ncandidates on request and there were more (false when the count is 0); always false for\n``ready``.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
       },
       "FeedItem": {
         "properties": {
@@ -3647,6 +3811,109 @@
         ],
         "title": "ListingSkill",
         "description": "A canonical skill extracted from the Listing."
+      },
+      "ManualListingList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/ManualListingOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "ManualListingList",
+        "description": "Newest first. Pass ``next_cursor`` as ``cursor`` to get the next page (null = done)."
+      },
+      "ManualListingOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "source": {
+            "type": "string",
+            "const": "manual",
+            "title": "Source"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "first_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Seen At"
+          },
+          "expired": {
+            "type": "boolean",
+            "title": "Expired"
+          },
+          "tracked": {
+            "type": "boolean",
+            "title": "Tracked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "source",
+          "title",
+          "company",
+          "url",
+          "first_seen_at",
+          "expired",
+          "tracked"
+        ],
+        "title": "ManualListingOut",
+        "description": "A job you added from another site (a manual Listing only you can see). ``expired``:\nit is past its deadline or was retired (it stays yours until deleted). ``tracked``: an\nApplication of yours holds it (deleting the job deletes that Application too)."
+      },
+      "ManualListingsDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "ManualListingsDeleted",
+        "description": "How many of my unused manual Listings (jobs I added that no Application holds) were\ndeleted."
       },
       "MatchScoreItem": {
         "properties": {

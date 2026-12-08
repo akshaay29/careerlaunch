@@ -1,6 +1,7 @@
 """FR-18, AD-7, AD-5: adding a job from another site as a private manual Listing, saved and
 scored like any other (Story 4.3). One test (or more) per row of the I/O matrix."""
 
+import asyncio
 import logging
 import os
 import socket
@@ -16,7 +17,10 @@ from httpx import AsyncClient
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
+from app.core.errors import NotFoundError
 from app.modules.listings import service as listings_service
+from app.modules.tracker import repo as tracker_repo
+from app.modules.tracker import service as tracker_service
 from app.modules.tracker import router as tracker_router
 from app.ports.source_adapter import ListingDraft
 from tests.maintenance_fixtures import MaintenanceDb, mdb  # noqa: F401 (fixture)
@@ -24,8 +28,11 @@ from tests.match_fixtures import MatchDb, recompute
 from tests.tracker_fixtures import (  # noqa: F401 (fixtures)
     APPLICATIONS,
     PROBLEM,
+    EventLog,
     Student,
     TrackerDb,
+    event_log,
+    move,
     other_student,
     save,
     student,
@@ -647,6 +654,324 @@ async def test_account_deletion_cascades(
     db.execute("DELETE FROM app.accounts WHERE id = %s", (owner,))
     assert not db.exists(uuid.UUID(body["listing_id"]))
     assert db.application(body["id"]) is None
+
+
+# --------------------------------------------------------------------------- delete a manual Listing
+
+
+def _orphan(db: ManualDb, owner: uuid.UUID, job_id: str) -> uuid.UUID:
+    """A manual Listing of ``owner`` that no Application holds."""
+    return db.add(
+        job_id, source="manual", url=f"https://jobs.example.com/{job_id}", visibility_owner_id=owner
+    )
+
+
+async def test_deleting_a_tracked_manual_listing_deletes_its_application(
+    client: AsyncClient, student: Student, db: ManualDb, drains: list[int]
+) -> None:
+    owner, headers = student
+    db.set_profile(owner, ["python"])
+    body = (await _add(client, headers, FULL)).json()
+    listing_id = uuid.UUID(body["listing_id"])
+    await recompute(owner, priority=True)
+    assert listing_id in db.scores(owner)
+    resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    assert not db.exists(listing_id)
+    assert db.application(body["id"]) is None
+    assert db.history_rows(body["id"]) == []
+    assert db.scores(owner) == {}
+    again = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert again.status_code == 404
+    assert (await client.get(f"{APPLICATIONS}/{body['id']}", headers=headers)).status_code == 404
+
+
+async def test_deleting_an_untracked_manual_listing(
+    client: AsyncClient, student: Student, db: ManualDb
+) -> None:
+    owner, headers = student
+    orphan = _orphan(db, owner, "orphan-1")
+    resp = await client.delete(f"{LISTINGS}/{orphan}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    assert not db.exists(orphan)
+
+
+async def test_only_my_own_manual_listing_can_be_deleted(
+    client: AsyncClient,
+    student: Student,
+    other_student: Student,
+    db: ManualDb,
+    drains: list[int],
+) -> None:
+    owner, headers = student
+    other, other_headers = other_student
+    pool = db.add("job-1")
+    private = db.add("job-2", visibility_owner_id=owner)  # collected privately, not manual
+    theirs = (await _add(client, other_headers, FULL)).json()
+    their_orphan = _orphan(db, other, "their-orphan")
+    saved_pool = await save(client, headers, pool)
+    for listing_id in (pool, private, uuid.UUID(theirs["listing_id"]), their_orphan, uuid.uuid4()):
+        resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+        assert resp.status_code == 404, resp.text
+        assert resp.headers["content-type"].startswith(PROBLEM)
+        assert resp.json()["detail"] == "No such Listing."
+    for listing_id in (pool, private, uuid.UUID(theirs["listing_id"]), their_orphan):
+        assert db.exists(listing_id)
+    assert db.application(theirs["id"]) is not None
+    assert db.application(saved_pool["id"]) is not None and db.pin_count(pool) == 1
+    resp = await client.delete(f"{LISTINGS}/not-a-uuid", headers=headers)
+    assert resp.status_code == 422
+
+
+async def test_deleting_unused_manual_listings_keeps_tracked_ones_and_others(
+    client: AsyncClient,
+    student: Student,
+    other_student: Student,
+    db: ManualDb,
+    drains: list[int],
+) -> None:
+    owner, headers = student
+    other, _ = other_student
+    tracked = (await _add(client, headers, FULL)).json()
+    orphans = [_orphan(db, owner, f"orphan-{n}") for n in range(3)]
+    expired = db.add(
+        "orphan-expired",
+        source="manual",
+        url="https://jobs.example.com/orphan-expired",
+        visibility_owner_id=owner,
+        expired_days_ago=1,
+    )
+    their_orphan = _orphan(db, other, "their-orphan")
+    pool = db.add("job-1")
+    private = db.add("job-2", visibility_owner_id=owner)
+
+    resp = await client.delete(f"{LISTINGS}/manual/unused", headers=headers)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"deleted": 4}
+    assert not any(db.exists(o) for o in [*orphans, expired])
+    assert db.exists(uuid.UUID(tracked["listing_id"]))
+    assert db.application(tracked["id"]) is not None
+    for kept in (their_orphan, pool, private):
+        assert db.exists(kept)
+    again = await client.delete(f"{LISTINGS}/manual/unused", headers=headers)
+    assert again.json() == {"deleted": 0}
+
+
+async def test_an_unpinned_manual_listing_with_an_application_is_not_unused(
+    client: AsyncClient, student: Student, db: ManualDb, drains: list[int]
+) -> None:
+    """The pin is a hint; the Tracker's own rows decide."""
+    owner, headers = student
+    tracked = (await _add(client, headers, FULL)).json()
+    db.execute("UPDATE app.listings SET pin_count = 0 WHERE id = %s", (tracked["listing_id"],))
+    resp = await client.delete(f"{LISTINGS}/manual/unused", headers=headers)
+    assert resp.json() == {"deleted": 0}
+    assert db.exists(uuid.UUID(tracked["listing_id"]))
+
+
+async def test_deleting_a_tracked_open_manual_listing_publishes_application_closed(
+    client: AsyncClient, student: Student, db: ManualDb, drains: list[int], event_log: EventLog
+) -> None:
+    owner, headers = student
+    body = (await _add(client, headers, FULL)).json()
+    listing_id = uuid.UUID(body["listing_id"])
+    assert db.pin_count(listing_id) == 1
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    ((event, seen, in_tx),) = event_log.events
+    assert type(event).__name__ == "ApplicationClosed"
+    assert event.owner_id == owner and str(event.application_id) == body["id"]  # type: ignore[attr-defined]
+    assert event.listing_id == listing_id  # type: ignore[attr-defined]
+    assert seen == "saved" and in_tx  # published before the row is deleted
+    assert not db.exists(listing_id) and db.application(body["id"]) is None
+
+    # An Application already closed publishes nothing.
+    closed = (await _add(client, headers, {**FULL, "url": "https://jobs.example.com/9"})).json()
+    assert (await move(client, headers, closed["id"], "withdrawn")).status_code == 200
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{closed['listing_id']}", headers=headers)
+    assert resp.status_code == 204 and event_log.events == []
+
+
+async def _wait_for_a_lock_wait(db: ManualDb) -> None:
+    """Return once some backend of this database waits on a lock (or fail after ~5 s)."""
+    for _ in range(100):
+        waiting = db.execute(
+            "SELECT count(*) FROM pg_stat_activity "
+            "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )[0][0]
+        if waiting:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("no session waited on a lock")
+
+
+async def test_a_save_landing_during_the_delete_is_deleted_too(
+    engine: AsyncEngine, student: Student, db: ManualDb
+) -> None:
+    """Tab B saves the untracked Listing (pins it, uncommitted) while tab A deletes it: A's
+    ``DELETE ... pin_count = 0`` waits, then matches nothing, and A deletes B's Application
+    through the Application path. No Application is left without its Listing."""
+    owner, _ = student
+    orphan = _orphan(db, owner, "orphan-race")
+    async with AsyncSession(engine) as tab_b:
+        view, created = await tracker_service.save_listing(tab_b, owner, orphan)
+        assert created
+        application_id = view.application.id
+
+        async def tab_a() -> None:
+            async with AsyncSession(engine) as session:
+                await tracker_service.delete_manual_listing(session, owner, orphan)
+                await session.commit()
+
+        deleting = asyncio.create_task(tab_a())
+        await _wait_for_a_lock_wait(db)
+        assert not deleting.done()
+        await tab_b.commit()
+        await deleting
+    assert not db.exists(orphan)
+    assert db.application(application_id) is None
+    assert db.count_applications(owner) == 0
+
+
+async def test_a_pinned_listing_found_untracked_goes_through_the_application(
+    client: AsyncClient,
+    student: Student,
+    db: ManualDb,
+    drains: list[int],
+    event_log: EventLog,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first Application lookup misses (the save had not committed yet), the guarded
+    delete then finds the Listing pinned: the Application is re-read and deleted with it."""
+    owner, headers = student
+    body = (await _add(client, headers, FULL)).json()
+    listing_id = uuid.UUID(body["listing_id"])
+    real = tracker_repo.get_by_listing
+    calls: list[int] = []
+
+    async def first_misses(*args, **kwargs):  # noqa: ANN202
+        calls.append(1)
+        return None if len(calls) == 1 else await real(*args, **kwargs)
+
+    monkeypatch.setattr(tracker_repo, "get_by_listing", first_misses)
+    event_log.events.clear()
+    resp = await client.delete(f"{LISTINGS}/{listing_id}", headers=headers)
+    assert resp.status_code == 204, resp.text
+    assert len(calls) == 2
+    assert event_log.kinds() == ["ApplicationClosed"]
+    assert not db.exists(listing_id) and db.application(body["id"]) is None
+
+
+async def test_an_application_deleted_meanwhile_is_a_listing_404(
+    engine: AsyncEngine, student: Student, db: ManualDb, drains: list[int]
+) -> None:
+    """Tab B deletes the Application (and the Listing with it, uncommitted) while tab A
+    deletes the Listing: A waits on the Application, then finds nothing: "No such Listing."."""
+    owner, _ = student
+    async with AsyncSession(engine) as session:
+        view, _ = await tracker_service.save_listing(session, owner, _orphan(db, owner, "o-2"))
+        application_id = view.application.id
+        listing_id = view.application.listing_id
+        await session.commit()
+    assert listing_id is not None
+    async with AsyncSession(engine) as tab_b:
+        await tracker_service.delete_application(tab_b, owner, application_id)
+
+        async def tab_a() -> str:
+            async with AsyncSession(engine) as session:
+                try:
+                    await tracker_service.delete_manual_listing(session, owner, listing_id)
+                except NotFoundError as exc:
+                    return exc.detail
+                return "deleted"
+
+        deleting = asyncio.create_task(tab_a())
+        await _wait_for_a_lock_wait(db)
+        await tab_b.commit()
+        assert await deleting == "No such Listing."
+    assert not db.exists(listing_id) and db.application(application_id) is None
+
+
+async def test_deleting_manual_listings_signed_out_is_401(
+    client: AsyncClient, student: Student, db: ManualDb
+) -> None:
+    owner, _ = student
+    orphan = _orphan(db, owner, "orphan-1")
+    assert (await client.delete(f"{LISTINGS}/{orphan}")).status_code == 401
+    assert (await client.delete(f"{LISTINGS}/manual/unused")).status_code == 401
+    assert db.exists(orphan)
+
+
+# --------------------------------------------------------------------------- list my manual Listings
+
+
+async def test_listing_my_manual_listings(
+    client: AsyncClient,
+    student: Student,
+    other_student: Student,
+    db: ManualDb,
+    drains: list[int],
+) -> None:
+    owner, headers = student
+    other, _ = other_student
+    tracked = (await _add(client, headers, FULL)).json()
+    orphan = db.add(
+        "orphan-1",
+        source="manual",
+        url="https://jobs.example.com/orphan-1",
+        visibility_owner_id=owner,
+        seen_days_ago=1,
+    )
+    expired = db.add(
+        "orphan-expired",
+        source="manual",
+        url="https://jobs.example.com/orphan-expired",
+        visibility_owner_id=owner,
+        seen_days_ago=2,
+        expired_days_ago=1,
+    )
+    _orphan(db, other, "their-orphan")
+    db.add("job-1")
+    db.add("job-2", visibility_owner_id=owner)  # collected privately, not manual
+
+    resp = await client.get(f"{LISTINGS}/manual", headers=headers)
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["next_cursor"] is None
+    assert [i["id"] for i in body["items"]] == [tracked["listing_id"], str(orphan)]
+    first = body["items"][0]
+    assert first["tracked"] is True and first["expired"] is False
+    assert first["source"] == "manual"
+    assert first["title"] == "Platform Intern" and first["company"] == "Example Labs"
+    assert first["url"] == FULL["url"]
+    assert "description" not in first
+    assert body["items"][1]["tracked"] is False
+
+    everything = await client.get(
+        f"{LISTINGS}/manual", params={"include_expired": "true"}, headers=headers
+    )
+    items = everything.json()["items"]
+    assert [i["id"] for i in items] == [tracked["listing_id"], str(orphan), str(expired)]
+    assert items[2]["expired"] is True and items[2]["tracked"] is False
+
+    # Paged, newest first.
+    seen: list[str] = []
+    cursor = None
+    while True:
+        params: dict[str, object] = {"include_expired": "true", "limit": 1}
+        if cursor:
+            params["cursor"] = cursor
+        page = (await client.get(f"{LISTINGS}/manual", params=params, headers=headers)).json()
+        seen += [i["id"] for i in page["items"]]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            break
+    assert seen == [i["id"] for i in items]
+    bad = await client.get(f"{LISTINGS}/manual", params={"cursor": "nope"}, headers=headers)
+    assert bad.status_code == 422
+    assert (await client.get(f"{LISTINGS}/manual")).status_code == 401
 
 
 # --------------------------------------------------------------------------- auth, schema

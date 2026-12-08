@@ -23,6 +23,13 @@ import {
   problemFieldErrors,
   titlePreview,
   validateManualJob,
+  DELETE_MANUAL_LISTING_FAILED,
+  deleteManualListingText,
+  manualListingDeletedToast,
+  mergeById,
+  REMOVE_UNUSED_TEXT,
+  removedUnusedNotice,
+  SETTINGS_ADDED_JOBS_PATH,
 } from "./manual-listing.ts";
 
 function form(overrides: Partial<ManualJobForm> = {}): ManualJobForm {
@@ -173,4 +180,42 @@ test("sign-out and account deletion forget the kept draft (best effort)", () => 
     }),
   );
   assert.doesNotThrow(() => clearStoredDraft());
+});
+
+test("deleting a job you added says what goes with it", () => {
+  const tracked = deleteManualListingText(true);
+  assert.match(tracked, /Application in your Tracker/);
+  assert.match(tracked, /notes and history/);
+  assert.match(tracked, /cannot be undone/);
+  const alone = deleteManualListingText(false);
+  assert.doesNotMatch(alone, /Tracker/);
+  assert.match(alone, /cannot be undone/);
+  assert.match(DELETE_MANUAL_LISTING_FAILED, /Try again/);
+});
+
+test("deleting a job whose tracked state is unknown uses the cautious text", () => {
+  const unknown = deleteManualListingText(null);
+  assert.match(unknown, /If it is in your Tracker/);
+  assert.match(unknown, /notes and history/);
+  assert.match(unknown, /cannot be undone/);
+});
+
+test("the toast after deleting a job names the Application only when it was tracked", () => {
+  assert.equal(manualListingDeletedToast(true), "Job and its Application deleted.");
+  assert.equal(manualListingDeletedToast(false), "Job deleted.");
+  assert.equal(manualListingDeletedToast(null), "Job deleted.");
+});
+
+test("jobs you added live in Settings; removing unused ones keeps tracked jobs", () => {
+  assert.equal(SETTINGS_ADDED_JOBS_PATH, "/settings/added-jobs");
+  assert.match(REMOVE_UNUSED_TEXT, /not in your Tracker/);
+  assert.match(REMOVE_UNUSED_TEXT, /expired ones too/);
+  assert.equal(removedUnusedNotice(0), "No unused jobs to remove.");
+  assert.equal(removedUnusedNotice(1), "Removed 1 unused job.");
+  assert.equal(removedUnusedNotice(3), "Removed 3 unused jobs.");
+});
+
+test("mergeById appends a further page without repeating a job", () => {
+  const merged = mergeById([{ id: "a" }, { id: "b" }], [{ id: "b" }, { id: "c" }]);
+  assert.deepEqual(merged.map((item) => item.id), ["a", "b", "c"]);
 });
