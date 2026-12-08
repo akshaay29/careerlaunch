@@ -115,7 +115,7 @@ export function acceptingColumns(
 }
 
 /**
- * The column a keyboard drag steps to from `current` (← -1, → +1): the nearest ACCEPTING one
+ * The column a keyboard drag steps to from `current` (â† -1, â†’ +1): the nearest ACCEPTING one
  * in that direction, so a keyboard drag never lands on a refused column; null at the end.
  */
 export function stepColumn(
@@ -142,9 +142,9 @@ export function replaceItem<T extends { id: string }>(items: readonly T[], updat
   return items.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
 }
 
-/** The success toast. */
+/** The success toast: "Moved to Applied" (no full stop, as the spec words it). */
 export function movedMessage(to: ApplicationStatus): string {
-  return `Moved to ${statusLabel(to)}.`;
+  return `Moved to ${statusLabel(to)}`;
 }
 
 /** "Applied", "Applied or Withdrawn", "Interview, Rejected or Withdrawn". */
