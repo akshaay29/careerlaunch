@@ -1,5 +1,6 @@
 "use client";
 
+import { CalendarClock, KanbanSquare, ListChecks, RefreshCw, Sparkles } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, useSyncExternalStore } from "react";
 
@@ -10,6 +11,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { ONBOARDING_PATH } from "@/lib/auth-paths";
 import { greeting, needsOnboarding } from "@/lib/dashboard";
 
+import { CardErrorBoundary } from "./dashboard-card";
 import { DeadlinesCard } from "./deadlines-card";
 import { RefreshCard } from "./refresh-card";
 import { SetupChecklistCard } from "./setup-checklist-card";
@@ -75,13 +77,34 @@ export function DashboardView() {
         </div>
       ) : (
         <div className="grid items-start gap-4 md:grid-cols-2" data-testid="dashboard">
-          <SetupChecklistCard preferences={gate.preferences} />
-          <TopMatchesCard />
+          <CardErrorBoundary
+            title="Finish setting up"
+            icon={ListChecks}
+            testId="dashboard-setup"
+            what="your setup"
+            className="md:col-span-2"
+          >
+            <SetupChecklistCard preferences={gate.preferences} />
+          </CardErrorBoundary>
+          <CardErrorBoundary title="Top matches" icon={Sparkles} testId="dashboard-matches" what="your top matches">
+            <TopMatchesCard />
+          </CardErrorBoundary>
           <div className="flex flex-col gap-4">
-            <RefreshCard />
-            <TrackerSummaryCard />
+            <CardErrorBoundary title="Fresh jobs" icon={RefreshCw} testId="dashboard-refresh" what="your refresh status">
+              <RefreshCard />
+            </CardErrorBoundary>
+            <CardErrorBoundary title="Tracker" icon={KanbanSquare} testId="dashboard-tracker" what="your Tracker summary">
+              <TrackerSummaryCard />
+            </CardErrorBoundary>
           </div>
-          <DeadlinesCard />
+          <CardErrorBoundary
+            title="Upcoming deadlines"
+            icon={CalendarClock}
+            testId="dashboard-deadlines"
+            what="your deadlines"
+          >
+            <DeadlinesCard />
+          </CardErrorBoundary>
         </div>
       )}
     </FeedRefreshProvider>
