@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import {
+  BriefcaseBusiness,
   ChevronRight,
   FileText,
   Files,
@@ -20,6 +21,7 @@ import { SETTINGS_ACCOUNT_PATH } from "@/lib/account-deletion";
 import { FEED_PATH, LISTINGS_PATH, ONBOARDING_PATH, TRACKER_PATH } from "@/lib/auth-paths";
 import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
 import { SETTINGS_DOCUMENTS_PATH } from "@/lib/documents";
+import { SETTINGS_ADDED_JOBS_PATH } from "@/lib/manual-listing";
 import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
 import { SETTINGS_PROVIDER_KEY_PATH } from "@/lib/provider-key";
 import { SETTINGS_RESUMES_PATH } from "@/lib/resumes";
@@ -45,6 +47,12 @@ const PAGES = [
     icon: KanbanSquare,
     title: "My Tracker",
     description: "Your saved Listings, their Status and upcoming deadlines.",
+  },
+  {
+    href: SETTINGS_ADDED_JOBS_PATH,
+    icon: BriefcaseBusiness,
+    title: "Jobs you added",
+    description: "Delete jobs you added from another site that are not in your Tracker.",
   },
   {
     href: SETTINGS_CONSENT_PATH,

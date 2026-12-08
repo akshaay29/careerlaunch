@@ -279,3 +279,24 @@ export const DELETE_MANUAL_LISTING_FAILED = "Could not delete this job. Try agai
 export function manualListingDeletedToast(tracked: boolean | null): string {
   return tracked ? "Job and its Application deleted." : "Job deleted.";
 }
+
+// --------------------------------------------------------------------------- jobs you added
+
+/** The Settings page listing the jobs the Student added (to delete unused ones). */
+export const SETTINGS_ADDED_JOBS_PATH = "/settings/added-jobs";
+
+/** The confirmation for "Remove all unused": only jobs no Application holds go. */
+export const REMOVE_UNUSED_TEXT =
+  "Every job you added that is not in your Tracker will be deleted, expired ones too. Jobs in your Tracker are kept. This cannot be undone.";
+
+/** The notice after "Remove all unused". */
+export function removedUnusedNotice(deleted: number): string {
+  if (deleted === 0) return "No unused jobs to remove.";
+  return deleted === 1 ? "Removed 1 unused job." : `Removed ${deleted} unused jobs.`;
+}
+
+/** Merge a further page into the list (by id: a job already shown is not repeated). */
+export function mergeById<T extends { id: string }>(current: T[], more: T[]): T[] {
+  const seen = new Set(current.map((item) => item.id));
+  return [...current, ...more.filter((item) => !seen.has(item.id))];
+}
