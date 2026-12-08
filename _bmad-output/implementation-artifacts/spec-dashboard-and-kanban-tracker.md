@@ -106,7 +106,7 @@ context:
 
 - **Onboarding finished = Preferences saved.** There is no onboarding flag on the server; Preferences are the last required step (no skip), and `PreferencesOut.saved` already says whether they were ever saved. The dashboard checks it once; a failed read does not redirect (better to show the dashboard than to loop).
 - **Checklist rules** (`lib/dashboard.ts` `setupChecklist`):
-  - Skill Profile: done when its status is `ready` and it has at least one skill (vocabulary or custom).
+  - Skill Profile: done when it has at least one skill (vocabulary or custom), whatever its status: hand-typed skills without a readable Resume leave the status `none` or `unreadable`.
   - Preferences: done when `saved`.
   - Consent: done when `provider_runs` is `granted` (what collection and Refresh now need; pool contribution stays a free choice and is not nagged about).
   - Apify connection (optional): done when a key is stored and does not need re-entry.

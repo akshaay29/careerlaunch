@@ -84,12 +84,17 @@ test("missing required items show the checklist with progress over required item
   assert.equal(showChecklist(items), true);
 });
 
-test("a custom skill counts; a pending or unreadable profile does not", () => {
+test("any skill counts whatever the profile's status; no skill is still to do", () => {
   const custom = setupChecklist({ skillProfile: { status: "ready", skills: [], custom: ["Rust"] } });
   assert.equal(custom[0].state, "done");
+  // Hand-typed skills without a readable Resume leave the status "none" or "unreadable".
+  const handTyped = setupChecklist({ skillProfile: { status: "none", skills: [], custom: ["Go"] } });
+  assert.equal(handTyped[0].state, "done");
   for (const status of ["none", "pending", "unreadable", "failed"] as const) {
-    const items = setupChecklist({ skillProfile: { ...READY, status } });
-    assert.equal(items[0].state, "todo", status);
+    const withSkill = setupChecklist({ skillProfile: { ...READY, status } });
+    assert.equal(withSkill[0].state, "done", status);
+    const empty = setupChecklist({ skillProfile: { status, skills: [], custom: [] } });
+    assert.equal(empty[0].state, "todo", status);
   }
 });
 
