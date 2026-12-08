@@ -12,6 +12,7 @@ import {
   prefersReducedMotion,
   scrollBehavior,
   staggerDelay,
+  startsBelowFold,
 } from "./motion.ts";
 
 test("durations are the three tokens", () => {
@@ -80,4 +81,14 @@ test("prefersReducedMotion reads the media query and survives a missing or broke
 test("scrollBehavior is instant under reduced motion", () => {
   assert.equal(scrollBehavior(true), "auto");
   assert.equal(scrollBehavior(false), "smooth");
+});
+
+test("startsBelowFold: hidden only when the list begins below the viewport", () => {
+  assert.equal(startsBelowFold({ top: 900 }, 800), true);
+  assert.equal(startsBelowFold({ top: 800 }, 800), true); // exactly at the fold
+  assert.equal(startsBelowFold({ top: 799 }, 800), false); // a sliver in view: no flash
+  assert.equal(startsBelowFold({ top: 100 }, 800), false);
+  assert.equal(startsBelowFold({ top: -2000 }, 800), false); // already scrolled past
+  assert.equal(startsBelowFold(null, 800), false);
+  assert.equal(startsBelowFold({ top: Number.NaN }, 800), false);
 });
