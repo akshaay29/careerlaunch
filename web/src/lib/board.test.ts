@@ -126,7 +126,7 @@ test("the server's copy replaces the card, keeping fields it does not carry", ()
 });
 
 test("messages name the Statuses", () => {
-  assert.equal(movedMessage("interview"), "Moved to Interview.");
+  assert.equal(movedMessage("interview"), "Moved to Interview");
   assert.equal(orList([]), "");
   assert.equal(orList(["applied"]), "Applied");
   assert.equal(orList(["applied", "withdrawn"]), "Applied or Withdrawn");
