@@ -20,6 +20,7 @@ from app.modules.tracker.schemas import (
     ApplicationHistory,
     ApplicationOut,
     ApplicationStatus,
+    ApplicationSummary,
     ApplicationUpdate,
     ExternalJobIn,
     SavedListing,
@@ -185,6 +186,18 @@ async def list_upcoming_deadlines(
     today + ``days`` (your time zone), soonest first, at most 20."""
     upcoming = await service.upcoming_deadlines(session, actor.id, days=days)
     return UpcomingDeadlines(items=[UpcomingDeadlineOut.from_upcoming(u) for u in upcoming])
+
+
+@router.get(
+    "/applications/summary",
+    response_model=ApplicationSummary,
+    operation_id="getApplicationSummary",
+    responses=_UNAUTHORIZED,
+)
+async def get_application_summary(actor: CurrentActor, session: Session) -> ApplicationSummary:
+    """How many of your Applications are in each Status, and how many you applied to in the
+    last 7 days (today and the 6 days before it, your time zone)."""
+    return ApplicationSummary.from_summary(await service.summary(session, actor.id))
 
 
 @router.get(

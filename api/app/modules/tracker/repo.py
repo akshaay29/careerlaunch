@@ -241,6 +241,34 @@ async def count(session: AsyncSession, owner_id: uuid.UUID, filters: ListFilters
     return int((await session.execute(stmt)).scalar_one())
 
 
+async def count_by_status(session: AsyncSession, owner_id: uuid.UUID) -> dict[str, int]:
+    """How many of the owner's Applications are in each Status (absent Statuses are left
+    out)."""
+    stmt = (
+        select(Application.status, func.count())
+        .where(Application.owner_id == owner_id)
+        .group_by(Application.status)
+    )
+    return {status: int(n) for status, n in (await session.execute(stmt)).all()}
+
+
+async def count_applied_between(
+    session: AsyncSession, owner_id: uuid.UUID, first: date, last: date
+) -> int:
+    """How many of the owner's Applications have an applied date from ``first`` to ``last``
+    (inclusive), whatever their Status now."""
+    stmt = (
+        select(func.count())
+        .select_from(Application)
+        .where(
+            Application.owner_id == owner_id,
+            Application.applied_on >= first,
+            Application.applied_on <= last,
+        )
+    )
+    return int((await session.execute(stmt)).scalar_one())
+
+
 async def statuses_before_closing(
     session: AsyncSession, owner_id: uuid.UUID, closed: Sequence[tuple[uuid.UUID, str]]
 ) -> dict[uuid.UUID, str | None]:
