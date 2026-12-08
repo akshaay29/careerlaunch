@@ -22,7 +22,14 @@ Runs (Story 2.3), same headers and the same transport mapping:
 
 * ``start_run``: ``POST /v2/acts/<owner>~<name>/runs?maxItems=<n>&maxTotalChargeUsd=<usd>``
   with the input as the JSON body; returns ``data.id``. The run is asynchronous: the call
-  never waits for it to finish.
+  never waits for it to finish. Whenever the POST may have reached Apify and its answer is
+  unusable, it raises :class:`ProviderStartUnknown` (a run may be live, its id unknown): a
+  read/write timeout or transport error after the connection opened, any 5xx (it may come
+  from a proxy in front of a run that started), a 2xx that is not JSON or has no run id, any
+  other status without Apify's own ``error`` body. Plain :class:`ProviderUnavailable` is kept
+  for definite refusals: a connection that never opened (connect error or timeout, pool
+  timeout, proxy error, unusable URL) and Apify's own 4xx/429 error answer. 401/402/403 map
+  as below.
 * ``get_run``: ``GET /v2/actor-runs/<id>``: ``data.status``, ``data.usageTotalUsd`` and
   ``data.defaultDatasetId``. The transitional ``TIMING-OUT`` and ``ABORTING`` read as
   ``RUNNING`` (poll again).
@@ -67,6 +74,7 @@ from app.ports.provider_runner import (
     ProviderKeyInvalid,
     ProviderRejected,
     ProviderResponseTooLarge,
+    ProviderStartUnknown,
     ProviderUnavailable,
     RejectionKind,
     RunState,
@@ -137,9 +145,46 @@ def _data(body: Any, call: str) -> dict[str, Any]:
     return data
 
 
+# Failures before the request could reach Apify: the connection never opened.
+_PRE_SEND_ERRORS: tuple[type[Exception], ...] = (
+    httpx.ConnectError,
+    httpx.ConnectTimeout,
+    httpx.PoolTimeout,
+    httpx.ProxyError,
+    httpx.UnsupportedProtocol,
+    httpx.InvalidURL,
+)
+
+
+class _MaybeSent(ProviderUnavailable):
+    """A transport failure after the connection opened: the request may have reached Apify.
+    For a run start that is :class:`ProviderStartUnknown`; for anything else just
+    :class:`ProviderUnavailable`."""
+
+
 def _check_id(value: str, what: str) -> None:
     if not isinstance(value, str) or not _ID_RE.fullmatch(value):
         raise ValueError(f"{what} is not an Apify id")
+
+
+def _raise_refusal(response: _Reply) -> None:
+    """401 :class:`ProviderKeyInvalid`; 402/403 :class:`ProviderRejected`; else nothing."""
+    status = response.status_code
+    if status == 401:
+        raise ProviderKeyInvalid("Apify rejected the token (401)")
+    if status in (402, 403):
+        error_type = _error_type(response)
+        kind = rejection_kind(status, error_type)
+        logger.warning(
+            "apify_run_refused",
+            extra={"status": status, "error_type": error_type, "kind": kind},
+        )
+        raise ProviderRejected(f"Apify refused the run call ({status})", kind=kind)
+
+
+def _start_unknown(why: str, **extra: Any) -> ProviderStartUnknown:
+    logger.warning("apify_start_unknown", extra={"why": why, **extra})
+    return ProviderStartUnknown(f"Apify start could not be confirmed: {why}")
 
 
 class ApifyProviderRunner:
@@ -202,7 +247,8 @@ class ApifyProviderRunner:
             # base URL raises InvalidURL, which is not an HTTPError.
             # Only the exception type: an httpx message can echo the request.
             logger.warning("apify_request_failed", extra={"exc_type": type(exc).__name__})
-            raise ProviderUnavailable(f"Apify request failed: {type(exc).__name__}") from None
+            error = ProviderUnavailable if isinstance(exc, _PRE_SEND_ERRORS) else _MaybeSent
+            raise error(f"Apify request failed: {type(exc).__name__}") from None
 
     async def _read_capped(self, response: httpx.Response) -> bytes:
         """The body, refused as soon as it is over the cap: first by ``Content-Length``, then
@@ -279,16 +325,7 @@ class ApifyProviderRunner:
             except ValueError:
                 logger.warning("apify_bad_response", extra={"status": status})
                 raise ProviderUnavailable("Apify returned an unreadable response") from None
-        if status == 401:
-            raise ProviderKeyInvalid("Apify rejected the token (401)")
-        if status in (402, 403):
-            error_type = _error_type(response)
-            kind = rejection_kind(status, error_type)
-            logger.warning(
-                "apify_run_refused",
-                extra={"status": status, "error_type": error_type, "kind": kind},
-            )
-            raise ProviderRejected(f"Apify refused the run call ({status})", kind=kind)
+        _raise_refusal(response)
         logger.warning("apify_error_status", extra={"status": status})
         raise ProviderUnavailable(f"Apify returned HTTP {status}")
 
@@ -305,22 +342,38 @@ class ApifyProviderRunner:
             raise ValueError("actor must look like 'owner/name'")
         if max_items < 1 or not (math.isfinite(max_charge_usd) and max_charge_usd > 0):
             raise ValueError("every run needs a positive max_items and max_charge_usd")
-        body = await self._run_call(
-            "POST",
-            f"/v2/acts/{actor.replace('/', '~')}/runs",
-            token,
-            ok=(200, 201),
-            params={
-                "maxItems": str(max_items),
-                "maxTotalChargeUsd": format(Decimal(str(max_charge_usd)), "f"),
-            },
-            json=run_input,
-        )
-        run_id = _data(body, "start_run").get("id")
-        if not isinstance(run_id, str) or not _ID_RE.fullmatch(run_id):
-            logger.warning("apify_bad_response", extra={"call": "start_run"})
-            raise ProviderUnavailable("Apify returned no run id")
-        return run_id
+        try:
+            response = await self._send(
+                "POST",
+                f"/v2/acts/{actor.replace('/', '~')}/runs",
+                token,
+                params={
+                    "maxItems": str(max_items),
+                    "maxTotalChargeUsd": format(Decimal(str(max_charge_usd)), "f"),
+                },
+                json=run_input,
+            )
+        except _MaybeSent:
+            raise _start_unknown("transport") from None
+        except ProviderResponseTooLarge:
+            raise _start_unknown("too_large") from None
+        status = response.status_code
+        if status in (200, 201):
+            try:
+                body = response.json()
+            except ValueError:
+                raise _start_unknown("unreadable", status=status) from None
+            data = body.get("data") if isinstance(body, dict) else None
+            run_id = data.get("id") if isinstance(data, dict) else None
+            if not isinstance(run_id, str) or not _ID_RE.fullmatch(run_id):
+                raise _start_unknown("no_run_id", status=status)
+            return run_id
+        _raise_refusal(response)
+        if 400 <= status < 500 and _error_type(response) is not None:
+            # Apify's own refusal (e.g. 400 invalid input, 404, 429): no run was started.
+            logger.warning("apify_error_status", extra={"status": status})
+            raise ProviderUnavailable(f"Apify returned HTTP {status}")
+        raise _start_unknown("status", status=status)
 
     async def get_run(self, token: SecretStr, run_id: str) -> RunState:
         _check_id(run_id, "run_id")

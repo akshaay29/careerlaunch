@@ -117,6 +117,10 @@ context:
   - In flight means a `running` row, or a `starting` row younger than `STARTING_CRASHED_AFTER` (10 min).
   - Counted toward the cooldown: rows created within 6 h that are `starting`/`running`/`succeeded`, or `failed` with an Apify run id or `start_unknown`. These are the runs that may have spent.
   - `next_allowed_at` is the newest such `created_at` plus 6 h.
+- **Ambiguous starts are `start_unknown`:** whenever the start POST may have reached Apify but its answer is unusable, the run fails as `start_unknown`, which counts toward the cooldown and at its `max_charge_usd` in the month's spend (`repo._MAY_HAVE_RUN`, `repo._SPENT`), with or without an Apify run id.
+  - The runner raises `ProviderStartUnknown` (a `ProviderUnavailable` subclass, so other callers are unchanged) for: a read/write timeout or transport error after the connection opened; any 5xx (it may come from a proxy); a 2xx that is not JSON, has no valid run id or is over the size cap; any other status without Apify's own `error` body (e.g. a proxy's HTML 404, a 3xx).
+  - An unexpected exception raised during the `start_run` call is `start_unknown` too; one before it (building the input) stays `start_error`.
+  - `unavailable` is kept only for definite refusals: the connection never opened (connect error or timeout, pool timeout, proxy error, unusable URL), or Apify's own 4xx/429 error answer.
 - **Manual vs daily refusals:**
   - A manual refusal writes NOTHING: no refused row and no ops event. Each disabled-button click would otherwise add a row.
   - A daily refusal keeps the existing behaviour: a `refused` row with `error_kind` `in_progress`/`cooldown`, or a `_refusal` code. The day is not retried; the next day's run collects.

@@ -15,6 +15,7 @@ from app.ports.provider_runner import (
     ProviderKeyInvalid,
     ProviderRejected,
     ProviderResponseTooLarge,
+    ProviderStartUnknown,
     ProviderUnavailable,
 )
 from app.ports.provider_runner import RunState
@@ -255,6 +256,9 @@ async def test_crash_after_start_is_never_restarted(
         (ProviderKeyInvalid("x"), "key_invalid"),
         (ProviderRejected("x"), "rejected"),
         (ProviderUnavailable("x"), "unavailable"),
+        (ProviderStartUnknown("x"), "start_unknown"),
+        (ProviderResponseTooLarge("x"), "start_unknown"),
+        (RuntimeError("x"), "start_unknown"),
     ],
 )
 async def test_start_error_fails_the_run_without_retry(
@@ -607,19 +611,39 @@ async def test_start_failures_before_apify(
     assert runner.started == []
 
 
-async def test_unexpected_start_error_fails_with_start_error(
+async def test_unexpected_error_during_the_start_call_is_start_unknown(
     accounts: AccountFactory,
     runs_db: RunsDb,
     runner: FakeProviderRunner,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    """Nobody knows whether the run started: counted toward the cooldown and at its cap."""
     owner = await make_student(accounts, runs_db)
-    runner.start_error = RuntimeError(f"boom {TOKEN}")  # type: ignore[assignment]
+    runner.start_error = RuntimeError(f"boom {TOKEN}")
     with caplog.at_level("DEBUG"):
         outcome = await _start(owner)
-    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_error")
-    assert runs_db.run(outcome.run_id)["error_kind"] == "start_error"
+    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_unknown")
+    assert runs_db.run(outcome.run_id)["error_kind"] == "start_unknown"
     assert TOKEN not in caplog.text
+
+
+async def test_unexpected_error_before_the_start_call_is_start_error(
+    accounts: AccountFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.ports import source_adapter as source_adapter_port
+
+    class _Broken(_BadInputSource):
+        def run_input(self, actor: str, query: object) -> dict:
+            raise RuntimeError("bug")
+
+    owner = await make_student(accounts, runs_db)
+    source_adapter_port.install_provider_source(_Broken())
+    outcome = await _start(owner)
+    assert outcome == service.RunOutcome(outcome.run_id, "failed", "start_error")
+    assert runner.started == []
 
 
 async def test_whitespace_role_titles_are_refused(

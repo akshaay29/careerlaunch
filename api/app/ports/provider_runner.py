@@ -38,6 +38,15 @@ class ProviderResponseTooLarge(ProviderUnavailable):
     instead of retrying it."""
 
 
+class ProviderStartUnknown(ProviderUnavailable):
+    """A start request may have reached the provider but its answer is unusable (a read
+    timeout or transport error after sending, a 5xx that could come from a proxy, a 2xx that
+    is not JSON or has no run id, any answer that is not the provider's own refusal). A run
+    may be live and billing with its id unknown: ``listings`` fails the row as
+    ``start_unknown``, which counts toward the cooldown and at its cap in the month's spend.
+    Only :meth:`ProviderRunner.start_run` raises it."""
+
+
 RejectionKind = Literal["credit", "permission", "blocked"]
 
 
@@ -95,7 +104,11 @@ class ProviderRunner(Protocol):
         max_charge_usd: float,
     ) -> str:
         """Start ``actor`` (``owner/name``) asynchronously with ``run_input`` and the caps;
-        returns the provider run id. Never waits for the run."""
+        returns the provider run id. Never waits for the run. Raises
+        :class:`ProviderStartUnknown` when the request may have reached the provider but
+        its answer is unusable, and plain :class:`ProviderUnavailable` only when the run
+        certainly did not start (a connection that never opened, the provider's own 4xx/429
+        error answer)."""
         ...
 
     async def get_run(self, token: SecretStr, run_id: str) -> RunState:

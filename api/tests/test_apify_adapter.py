@@ -22,6 +22,7 @@ from app.ports.provider_runner import (
     ProviderRejected,
     ProviderResponseTooLarge,
     ProviderRunner,
+    ProviderStartUnknown,
     ProviderUnavailable,
     RunState,
     get_provider_runner,
@@ -313,10 +314,107 @@ async def test_run_call_error_mapping(status: int, error: type[Exception]) -> No
         httpx.Response(201, json=[]),
     ],
 )
-async def test_start_run_without_a_run_id_is_unavailable(response: httpx.Response) -> None:
+async def test_start_run_without_a_run_id_is_start_unknown(response: httpx.Response) -> None:
+    """Apify accepted the POST (2xx) but its answer is unusable: a run may be live."""
     runner, _ = runner_with(lambda r: response)
-    with pytest.raises(ProviderUnavailable):
+    with pytest.raises(ProviderStartUnknown):
         await runner.start_run(SecretStr(TOKEN), "a/b", {}, max_items=1, max_charge_usd=1)
+
+
+def _start(runner: ApifyProviderRunner):
+    return runner.start_run(SecretStr(TOKEN), "a/b", {}, max_items=1, max_charge_usd=1)
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        httpx.ReadTimeout("t"),
+        httpx.WriteTimeout("t"),
+        httpx.ReadError("r"),
+        httpx.WriteError("w"),
+        httpx.RemoteProtocolError("p"),
+    ],
+)
+async def test_start_run_transport_error_after_sending_is_start_unknown(
+    error: Exception, caplog: pytest.LogCaptureFixture
+) -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    runner, _ = runner_with(boom)
+    with caplog.at_level(logging.DEBUG), pytest.raises(ProviderStartUnknown) as exc:
+        await _start(runner)
+    assert exc.value.__cause__ is None
+    assert TOKEN not in str(exc.value) and TOKEN not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "error",
+    [httpx.ConnectError("c"), httpx.ConnectTimeout("t"), httpx.PoolTimeout("p")],
+)
+async def test_start_run_connect_error_is_a_definite_unavailable(error: Exception) -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise error
+
+    runner, _ = runner_with(boom)
+    with pytest.raises(ProviderUnavailable) as exc:
+        await _start(runner)
+    assert not isinstance(exc.value, ProviderStartUnknown)
+
+
+async def test_start_run_unusable_base_url_is_a_definite_unavailable() -> None:
+    runner = ApifyProviderRunner("ftp://apify.test", "careerlaunch")
+    with pytest.raises(ProviderUnavailable) as exc:
+        await _start(runner)
+    assert not isinstance(exc.value, ProviderStartUnknown)
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(500, json={"error": {"type": "internal-error"}}),
+        httpx.Response(502, content=b"<html>Bad gateway</html>"),
+        httpx.Response(503),
+        httpx.Response(504, content=b"gateway timeout"),
+        httpx.Response(404, content=b"<html>not found</html>"),  # not Apify's own answer
+        httpx.Response(429, content=b"slow down"),
+        httpx.Response(302, headers={"location": "https://elsewhere.test"}),
+    ],
+)
+async def test_start_run_ambiguous_status_is_start_unknown(response: httpx.Response) -> None:
+    runner, _ = runner_with(lambda r: response)
+    with pytest.raises(ProviderStartUnknown):
+        await _start(runner)
+
+
+@pytest.mark.parametrize("status", [400, 404, 409, 429])
+async def test_start_run_apify_4xx_error_body_is_a_definite_unavailable(status: int) -> None:
+    body = {"error": {"type": "rate-limit-exceeded", "message": "m"}}
+    runner, _ = runner_with(lambda r: httpx.Response(status, json=body))
+    with pytest.raises(ProviderUnavailable) as exc:
+        await _start(runner)
+    assert not isinstance(exc.value, ProviderStartUnknown)
+
+
+async def test_start_run_oversized_answer_is_start_unknown() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, content=b"x" * 64)
+
+    runner = ApifyProviderRunner(
+        BASE, "careerlaunch", transport=httpx.MockTransport(handler), max_response_bytes=10
+    )
+    with pytest.raises(ProviderStartUnknown):
+        await _start(runner)
+
+
+async def test_other_calls_keep_plain_unavailable_on_read_timeout() -> None:
+    def boom(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("t")
+
+    runner, _ = runner_with(boom)
+    with pytest.raises(ProviderUnavailable) as exc:
+        await runner.get_run(SecretStr(TOKEN), "run1")
+    assert not isinstance(exc.value, ProviderStartUnknown)
 
 
 @pytest.mark.parametrize(
