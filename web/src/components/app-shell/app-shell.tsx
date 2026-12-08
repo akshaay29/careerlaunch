@@ -92,7 +92,7 @@ function DesktopLinks({ pathname }: { pathname: string | null }) {
               {/* The active indicator: a bar on the header's bottom border that grows in. */}
               <span
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-x-3 -bottom-3 h-0.5 scale-x-0 rounded-full bg-primary opacity-0 transition-[scale,opacity] duration-(--duration-base) ease-standard group-aria-[current=page]:scale-x-100 group-aria-[current=page]:opacity-100"
+                className="pointer-events-none absolute inset-x-3 -bottom-3 h-0.5 scale-x-0 rounded-full bg-primary opacity-0 motion-safe:transition-[scale,opacity] motion-safe:duration-(--duration-base) motion-safe:ease-standard group-aria-[current=page]:scale-x-100 group-aria-[current=page]:opacity-100"
               />
             </Link>
           </li>
