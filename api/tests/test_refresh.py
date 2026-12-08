@@ -5,16 +5,23 @@ status. The daily run goes through the same gate."""
 import asyncio
 import uuid
 from datetime import datetime, timedelta
+from decimal import Decimal
 
 import pytest
 from httpx import AsyncClient
 
 from app.core.clock import utcnow
 from app.core.config import get_settings
+from app.core.db import get_sessionmaker
 from app.main import create_app
-from app.modules.listings import service, tasks
+from app.modules.listings import repo, service, tasks
 from app.ports import provider_runner as provider_runner_port
-from app.ports.provider_runner import RunState
+from app.ports.provider_runner import (
+    ProviderResponseTooLarge,
+    ProviderStartUnknown,
+    ProviderUnavailable,
+    RunState,
+)
 from tests.conftest import AccountFactory, TokenFactory
 from tests.fakes.provider_runner import FakeProviderRunner
 from tests.listing_fixtures import ListingDb, listing_db  # noqa: F401 (fixture)
@@ -167,6 +174,57 @@ async def test_a_failed_run_that_reached_apify_counts(
     _age(runs_db, run_id, 5)
     res = await client.post(URL, headers=_headers(accounts, tokens, owner))
     assert res.status_code == 429
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        ProviderStartUnknown("read timeout after sending"),
+        ProviderResponseTooLarge("too large"),
+        RuntimeError("unexpected during the call"),
+    ],
+)
+async def test_press_again_after_an_ambiguous_start_is_429_and_it_is_charged(
+    error: Exception,
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    """A start that may have reached Apify (its answer unusable) counts for the cooldown
+    and at its cap in the month's spend, even with no Apify run id."""
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+    runner.start_error = error
+    first = await client.post(URL, headers=headers)
+    assert first.status_code == 202, first.text
+    assert first.json()["state"] == "failed" and first.json()["reason"] == "start_unknown"
+    (row,) = runs_db.runs(owner)
+    assert row["error_kind"] == "start_unknown" and row["apify_run_id"] is None
+    async with get_sessionmaker()() as session:
+        spend = await repo.month_spend(session, service.month_start(utcnow()), owner)
+    assert spend.spent == Decimal("0.25") and spend.committed == Decimal("0.25")
+    runner.start_error = None
+    again = await client.post(URL, headers=headers)
+    assert again.status_code == 429 and again.json()["reason"] == "cooldown"
+    assert len(runner.started) == 1
+
+
+async def test_a_definite_unavailable_start_does_not_block_a_retry(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+    runner.start_error = ProviderUnavailable("connect error")
+    first = await client.post(URL, headers=headers)
+    assert first.json()["reason"] == "unavailable"
+    runner.start_error = None
+    assert (await client.post(URL, headers=headers)).status_code == 202
 
 
 @pytest.mark.parametrize(

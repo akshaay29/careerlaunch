@@ -67,6 +67,7 @@ from app.ports.provider_runner import (
     ProviderRejected,
     ProviderResponseTooLarge,
     ProviderRunner,
+    ProviderStartUnknown,
     ProviderUnavailable,
     get_provider_runner,
 )
@@ -1086,7 +1087,11 @@ async def start_provider_run(
        meanwhile) the started run is an orphan: it is aborted (best effort) and
        ``listings.provider_run_orphaned`` is recorded. A start error marks the row
        ``failed`` with its ``error_kind`` instead (never retried: the next scheduled run
-       collects again); an invalid key or an Apify refusal also pauses the Student.
+       collects again); an invalid key or an Apify refusal also pauses the Student. A
+       start that may have reached Apify with an unusable answer (``ProviderStartUnknown``,
+       an oversized answer, or an unexpected error during the call) is ``start_unknown``:
+       it counts toward the cooldown and at its cap in the month's spend. ``unavailable``
+       is kept for definite refusals before any run existed.
     """
     if purpose not in PURPOSES:
         raise ValueError(f"unknown provider-run purpose {purpose!r}")
@@ -1177,6 +1182,7 @@ async def start_provider_run(
     charge = float(charge_usd)
 
     # 2. No transaction open from here until the result is written.
+    calling = False  # True once the start request may have been sent
     try:
         if token is None:
             if owner_id is None:
@@ -1194,6 +1200,7 @@ async def start_provider_run(
             run_input = get_provider_source().run_input(actor, _query(scope, limit))
         except ValueError:
             return await _fail_run(run_id, owner_id, "bad_input")
+        calling = True
         apify_run_id = await get_provider_runner().start_run(
             token, actor, run_input, max_items=limit, max_charge_usd=charge
         )
@@ -1203,18 +1210,22 @@ async def start_provider_run(
     except ProviderRejected as exc:
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
-    except ProviderResponseTooLarge:
-        # Apify accepted the start (a 2xx) but its answer was too large to read: the run may be
-        # live and billing, its id unknown. Fail it as start_unknown (counted at its cap).
+    except (ProviderStartUnknown, ProviderResponseTooLarge):
+        # The start may have reached Apify but its answer is unusable (e.g. a read timeout
+        # after sending, a 5xx, a 2xx without a run id): the run may be live and billing,
+        # its id unknown. start_unknown counts toward the cooldown and at its cap in spend.
         return await _fail_run(run_id, owner_id, "start_unknown")
     except ProviderUnavailable:
+        # Only a definite refusal before any run: the connection never opened, or Apify's
+        # own 4xx/429 error answer.
         return await _fail_run(run_id, owner_id, "unavailable")
     except ValueError:
         return await _fail_run(run_id, owner_id, "bad_input")
     except Exception as exc:
-        # The class name only: an exception message could carry request details.
+        # The class name only: an exception message could carry request details. Raised
+        # during the start call, nobody knows whether a run started: start_unknown.
         logger.warning("provider_run_start_error", extra={"exc_type": type(exc).__name__})
-        return await _fail_run(run_id, owner_id, "start_error")
+        return await _fail_run(run_id, owner_id, "start_unknown" if calling else "start_error")
 
     # 3. Store the run id and schedule the first poll, unless the row moved on meanwhile.
     async with get_sessionmaker()() as session:
