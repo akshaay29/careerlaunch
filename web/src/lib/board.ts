@@ -160,6 +160,83 @@ export function replaceItem<T extends { id: string }>(items: readonly T[], updat
   return items.map((item) => (item.id === updated.id ? { ...item, ...updated } : item));
 }
 
+// --------------------------------------------------------------------------- reconciling moves
+
+/** The moves in flight: card id → the Status it is optimistically shown in. */
+export type PendingMoves = ReadonlyMap<string, ApplicationStatus>;
+
+/**
+ * A freshly fetched board with every move still in flight re-applied on top (its optimistic
+ * Status, `allowed_next` emptied), so a reload that lands mid-move never snaps a card back.
+ */
+export function withPendingMoves<T extends BoardItem>(fetched: readonly T[], pending: PendingMoves): T[] {
+  if (pending.size === 0) return [...fetched];
+  return fetched.map((item) => {
+    const to = pending.get(item.id);
+    return to === undefined ? item : { ...item, status: to, allowed_next: [] };
+  });
+}
+
+/** How a move's POST ended. `unknown`: a network error or a 5xx, so it may or may not have
+ * happened. */
+export type MoveOutcome = "moved" | "signed-out" | "conflict" | "gone" | "unknown";
+
+export function moveOutcome(hasData: boolean, status: number | undefined): MoveOutcome {
+  if (hasData) return "moved";
+  if (status === 401) return "signed-out";
+  if (status === 409) return "conflict";
+  if (status === 404) return "gone";
+  return "unknown";
+}
+
+/** What a 409 body says: the allowed next Statuses, and the current Status when it names one. */
+export function conflictInfo(error: unknown): {
+  current: ApplicationStatus | null;
+  allowed: ApplicationStatus[];
+} {
+  const body = (error ?? {}) as { allowed?: unknown; current?: unknown; status?: unknown };
+  const isStatus = (v: unknown): v is ApplicationStatus =>
+    typeof v === "string" && (STATUSES as readonly string[]).includes(v);
+  const allowed = Array.isArray(body.allowed) ? body.allowed.filter(isStatus) : [];
+  const current = isStatus(body.current) ? body.current : isStatus(body.status) ? body.status : null;
+  return { current, allowed };
+}
+
+/**
+ * The board after a 409: the card goes back to `previous` with no moves offered
+ * (`allowed_next: []`) until a reload says where it really is, since the server's state is
+ * clearly not what was shown. When the 409 body names the current Status, the card goes there
+ * with the server's `allowed` instead.
+ */
+export function applyConflict<T extends BoardItem>(
+  items: readonly T[],
+  id: string,
+  previous: ApplicationStatus,
+  error: unknown,
+): T[] {
+  const { current, allowed } = conflictInfo(error);
+  return replaceItem(
+    items,
+    (current === null
+      ? { id, status: previous, allowed_next: [] }
+      : { id, status: current, allowed_next: allowed }) as Partial<T> & { id: string },
+  );
+}
+
+/** A reload after successful moves waits this long after the last one settles (so a burst of
+ * moves reloads once); after a refused or unknown move it is immediate. */
+export const REFRESH_DEBOUNCE_MS = 1500;
+
+/** When to reload after a move settles: never while another is in flight (the last one
+ * decides), at once when a move failed or was refused, else after the debounce. */
+export function refreshDelay(pendingCount: number, urgent: boolean): number | null {
+  if (pendingCount > 0) return null;
+  return urgent ? 0 : REFRESH_DEBOUNCE_MS;
+}
+
+/** Shown above the board when a reload failed (what is shown may be out of date). */
+export const BOARD_STALE_MESSAGE = "Could not update your board. What you see may be out of date.";
+
 /** The success toast: "Moved to Applied" (no full stop, as the spec words it). */
 export function movedMessage(to: ApplicationStatus): string {
   return `Moved to ${statusLabel(to)}`;
