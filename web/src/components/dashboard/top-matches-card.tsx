@@ -10,7 +10,13 @@ import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
 import { fetchSavedState } from "@/components/tracker/saved-state";
 import { Button } from "@/components/ui/button";
-import { FEED_PATH, TOP_MATCHES_LIMIT, topMatchesEmptyMessage } from "@/lib/dashboard";
+import {
+  FEED_PATH,
+  TOP_MATCHES_LIMIT,
+  topMatchesEmptyMessage,
+  topMatchesFeedHref,
+  topMatchesNotice,
+} from "@/lib/dashboard";
 import { listingPath } from "@/lib/listings";
 
 import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from "./dashboard-card";
@@ -43,6 +49,8 @@ export function TopMatchesCard() {
   const items = load.kind === "ok" ? load.data.items.slice(0, TOP_MATCHES_LIMIT) : null;
   const saved = useSaved(items ? items.map((i) => i.id) : null);
 
+  const notice = load.kind === "ok" ? topMatchesNotice(load.data) : null;
+
   let body;
   if (load.kind === "loading") body = <CardSkeleton label="Loading your top matches…" rows={5} />;
   else if (load.kind !== "ok") {
@@ -52,7 +60,7 @@ export function TopMatchesCard() {
       <div className="flex flex-col items-start gap-3" data-testid="dashboard-matches-empty">
         <p className="text-sm text-muted-foreground">{topMatchesEmptyMessage(load.data)}</p>
         <Button asChild variant="outline" size="sm">
-          <Link href={FEED_PATH}>
+          <Link href={topMatchesFeedHref(load.data)}>
             Open feed
             <ArrowRight aria-hidden="true" />
           </Link>
@@ -107,6 +115,11 @@ export function TopMatchesCard() {
         </Button>
       }
     >
+      {notice ? (
+        <p role="status" className="text-sm text-muted-foreground" data-testid="dashboard-matches-notice">
+          {notice}
+        </p>
+      ) : null}
       {body}
     </DashboardCard>
   );

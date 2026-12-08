@@ -16,8 +16,10 @@ import {
   summaryLinks,
   timeAgo,
   topMatchesEmptyMessage,
+  topMatchesFeedHref,
+  topMatchesNotice,
 } from "./dashboard.ts";
-import { NOTHING_TO_RANK_MESSAGE, SETUP_NEEDED_MESSAGE } from "./feed.ts";
+import { NOTHING_TO_RANK_MESSAGE, PROVISIONAL_MESSAGE, SETUP_NEEDED_MESSAGE } from "./feed.ts";
 
 const READY = { status: "ready" as const, skills: [{ id: "py", label: "Python", source: "extracted" as const }], custom: [] };
 const GRANTED = [
@@ -153,6 +155,17 @@ test("an empty Top matches card explains why", () => {
     hidden_below_threshold_count: 1,
   });
   assert.match(one, /1 Listing is below it/);
+});
+
+test("Top matches links to the below-threshold feed when everything is below it", () => {
+  assert.equal(topMatchesFeedHref({ hidden_below_threshold: true }), "/feed?below=1");
+  assert.equal(topMatchesFeedHref({ hidden_below_threshold: false }), "/feed");
+});
+
+test("a provisional feed shows the provisional notice on Top matches", () => {
+  assert.equal(topMatchesNotice({ state: "provisional" }), PROVISIONAL_MESSAGE);
+  assert.equal(topMatchesNotice({ state: "ready" }), null);
+  assert.equal(topMatchesNotice({ state: "setup_needed" }), null);
 });
 
 test("summary links point at each board column, in the API's order", () => {
