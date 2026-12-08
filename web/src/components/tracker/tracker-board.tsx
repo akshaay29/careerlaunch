@@ -33,7 +33,12 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { type TrackerItemOut, listApplications, transitionApplication } from "@/api";
+import {
+  type ApplicationOut,
+  type TrackerItemOut,
+  listApplications,
+  transitionApplication,
+} from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -60,6 +65,13 @@ import { useToast } from "@/components/ui/toast";
 import {
   BOARD_INSTRUCTIONS,
   BOARD_MAX_PAGES,
+  BOARD_STALE_MESSAGE,
+  type MoveOutcome,
+  applyConflict,
+  conflictInfo,
+  moveOutcome,
+  refreshDelay,
+  withPendingMoves,
   BOARD_TRUNCATED_MESSAGE,
   acceptingColumns,
   announceCancel,
@@ -118,6 +130,26 @@ async function fetchBoard(filters: TrackerFilters): Promise<BoardLoad> {
   } catch {
     return { kind: "error", message: "API unreachable" };
   }
+}
+
+/** A card waiting on the server: its move is in flight, or a 409 froze it until the reload. */
+type CardBusy = "moving" | "checking";
+
+function withoutKey<V>(record: Record<string, V>, key: string): Record<string, V> {
+  if (!(key in record)) return record;
+  const rest = { ...record };
+  delete rest[key];
+  return rest;
+}
+
+/** After a reload: only the cards still moving stay busy (a 409's freeze is over). */
+function onlyMoving(
+  busy: Record<string, CardBusy>,
+  pending: ReadonlyMap<string, ApplicationStatus>,
+): Record<string, CardBusy> {
+  return Object.fromEntries(
+    Object.entries(busy).filter(([id, state]) => state === "moving" && pending.has(id)),
+  );
 }
 
 const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
@@ -250,10 +282,12 @@ function MoveMenu({
 
 function BoardCard({
   item,
+  busy,
   onMove,
   wasDragged,
 }: {
   item: TrackerItemOut;
+  busy: CardBusy | undefined;
   onMove: (item: TrackerItemOut, to: ApplicationStatus) => void;
   wasDragged: () => boolean;
 }) {
@@ -319,7 +353,14 @@ function BoardCard({
       </div>
       <CardBody item={item} />
       <div className="flex justify-end">
-        <MoveMenu item={item} onMove={onMove} />
+        {busy ? (
+          <span className="inline-flex h-7 items-center gap-1.5 px-2 text-xs text-muted-foreground">
+            <Spinner className="size-3.5" />
+            {busy === "moving" ? "Moving…" : "Checking…"}
+          </span>
+        ) : (
+          <MoveMenu item={item} onMove={onMove} />
+        )}
       </div>
     </article>
   );
@@ -341,12 +382,14 @@ function Column({
   status,
   items,
   active,
+  busy,
   onMove,
   wasDragged,
 }: {
   status: ApplicationStatus;
   items: TrackerItemOut[];
   active: TrackerItemOut | null;
+  busy: Record<string, CardBusy>;
   onMove: (item: TrackerItemOut, to: ApplicationStatus) => void;
   wasDragged: () => boolean;
 }) {
@@ -389,7 +432,7 @@ function Column({
         <ul className="flex flex-col gap-2">
           {items.map((item) => (
             <li key={item.id}>
-              <BoardCard item={item} onMove={onMove} wasDragged={wasDragged} />
+              <BoardCard item={item} busy={busy[item.id]} onMove={onMove} wasDragged={wasDragged} />
             </li>
           ))}
         </ul>
@@ -404,8 +447,10 @@ function Column({
  * The Tracker as a board: one column per Status in lifecycle order. Cards move by drag and drop
  * (mouse, touch after a 250 ms press, or the keyboard from the grip handle) or by their "Move
  * to…" menu, only to a Status in `allowed_next`; the API stays the authority. A move shows at
- * once, is undone with an error toast if the API refuses it, and reloads the board (and calls
- * `onMoved`) once it succeeds. Focus returns to the moved card. `focusColumn` scrolls to and
+ * once; on success the card takes the server's copy (and `onMoved` is called); a 409 freezes
+ * it until a reload; a network error or 5xx undoes it. Once the last move in flight settles the
+ * board reloads (debounced after successes, at once after a failure), re-applying any move
+ * still in flight. Focus returns to the moved card. `focusColumn` scrolls to and
  * focuses one column's heading (the dashboard's count links).
  */
 export function TrackerBoard({
@@ -423,12 +468,22 @@ export function TrackerBoard({
   const [activeId, setActiveId] = useState<string | null>(null);
   const [pendingOffer, setPendingOffer] = useState<{ item: TrackerItemOut; to: ApplicationStatus } | null>(null);
   const [retrying, setRetrying] = useState(false);
+  // Cards with a move in flight ("moving") or frozen by a 409 until the reload ("checking").
+  const [busy, setBusy] = useState<Record<string, CardBusy>>({});
+  // The last reload failed: what is shown may be out of date.
+  const [stale, setStale] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
 
   const mounted = useRef(true);
   const items = load.kind === "ok" ? load.items : [];
   const itemsRef = useRef<TrackerItemOut[]>(items);
-  // A move or reload started after a reload invalidates that reload's answer.
+  // A reload started before a move settled (or before another reload) is out of date.
   const version = useRef(0);
+  // The moves in flight: card id → the Status it is shown in until the server answers.
+  const pending = useRef(new Map<string, ApplicationStatus>());
+  // A move settled badly while others were in flight: reload at once when the last settles.
+  const urgentRefresh = useRef(false);
+  const refreshTimer = useRef<number | null>(null);
   const focusAfterRender = useRef<string | null>(null);
   const dragEndedAt = useRef(0);
   const scrolledTo = useRef<string | null>(null);
@@ -443,6 +498,7 @@ export function TrackerBoard({
     mounted.current = true;
     return () => {
       mounted.current = false;
+      if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
     };
   }, []);
 
@@ -476,13 +532,48 @@ export function TrackerBoard({
     heading?.focus({ preventScroll: true });
   }, [load.kind, focusColumn, reducedMotion]);
 
-  /** The board again, quietly (after a move): what is shown stays until the answer. */
+  /**
+   * The board again, quietly (after moves): what is shown stays until the answer, the moves
+   * still in flight are re-applied on top of it, and cards frozen by a 409 take the server's
+   * state. A failed reload keeps what is shown and says it may be out of date (Try again).
+   */
   const refresh = useCallback(async () => {
+    if (refreshTimer.current !== null) {
+      window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = null;
+    }
     const mine = ++version.current;
+    setRefreshing(true);
     const next = await fetchBoard(filters);
-    if (!mounted.current || version.current !== mine) return;
-    if (next.kind === "ok" || next.kind === "signed-out") setLoad(next);
+    if (!mounted.current) return;
+    setRefreshing(false);
+    if (version.current !== mine) return;
+    if (next.kind === "ok") {
+      setLoad({ ...next, items: withPendingMoves(next.items, pending.current) });
+      setBusy((prev) => onlyMoving(prev, pending.current));
+      setStale(false);
+    } else if (next.kind === "signed-out") {
+      setLoad(next);
+    } else {
+      setStale(true);
+    }
   }, [filters]);
+
+  /** A move's answer is in: a reload started before it is out of date, and once the last
+   * move in flight settles the board reloads once (at once after a failure, else debounced). */
+  function settle(id: string, urgent: boolean) {
+    pending.current.delete(id);
+    version.current += 1;
+    if (urgent) urgentRefresh.current = true;
+    const delay = refreshDelay(pending.current.size, urgentRefresh.current);
+    if (delay === null) return;
+    urgentRefresh.current = false;
+    if (refreshTimer.current !== null) window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(() => {
+      refreshTimer.current = null;
+      void refresh();
+    }, delay);
+  }
 
   async function retry() {
     setRetrying(true);
@@ -498,47 +589,62 @@ export function TrackerBoard({
   }
 
   async function move(item: TrackerItemOut, to: ApplicationStatus) {
-    version.current += 1; // a reload in flight would undo this move
+    pending.current.set(item.id, to);
+    setBusy((prev) => ({ ...prev, [item.id]: "moving" }));
     focusAfterRender.current = item.id;
     setItems((list) => moveItem(list, item.id, to));
     const undo = () =>
       setItems((list) =>
         replaceItem(list, { id: item.id, status: item.status, allowed_next: item.allowed_next }),
       );
+
+    let outcome: MoveOutcome;
+    let data: ApplicationOut | undefined;
+    let error: unknown;
     try {
-      const { data, error, response } = await transitionApplication({
+      const answer = await transitionApplication({
         path: { application_id: item.id },
         body: { status: to },
       });
-      if (!mounted.current) return;
-      if (data) {
-        focusAfterRender.current = item.id;
-        setItems((list) => replaceItem(list, data));
+      data = answer.data;
+      error = answer.error;
+      outcome = moveOutcome(Boolean(answer.data), answer.response?.status);
+    } catch {
+      outcome = "unknown";
+    }
+    if (!mounted.current) return;
+
+    setBusy((prev) => {
+      const rest = withoutKey(prev, item.id);
+      // Refused: frozen ("Checking…") until the reload says where it really is.
+      return outcome === "conflict" ? { ...rest, [item.id]: "checking" } : rest;
+    });
+    focusAfterRender.current = item.id;
+    switch (outcome) {
+      case "moved":
+        if (data) setItems((list) => replaceItem(list, data as Partial<TrackerItemOut> & { id: string }));
         toast(movedMessage(to));
         onMoved();
-        void refresh();
-        return;
-      }
-      focusAfterRender.current = item.id;
-      undo();
-      if (response?.status === 401) {
+        break;
+      case "signed-out":
+        pending.current.delete(item.id);
         setLoad({ kind: "signed-out" });
-      } else if (response?.status === 409) {
-        const allowed = (error as { allowed?: ApplicationStatus[] } | undefined)?.allowed ?? [];
-        toast(invalidTransitionMessage(allowed), "error");
-        void refresh();
-      } else if (response?.status === 404) {
+        return;
+      case "conflict":
+        setItems((list) => applyConflict(list, item.id, item.status, error));
+        toast(invalidTransitionMessage(conflictInfo(error).allowed), "error");
+        break;
+      case "gone":
+        undo();
         toast("This Application no longer exists.", "error");
-        void refresh();
-      } else {
+        break;
+      case "unknown":
+        // It may or may not have happened: show it unmoved and let the reload tell.
+        undo();
         toast(`Could not move ${item.title}. Try again.`, "error");
-      }
-    } catch {
-      if (!mounted.current) return;
-      focusAfterRender.current = item.id;
-      undo();
-      toast(`Could not move ${item.title}. Try again.`, "error");
+        break;
     }
+    settle(item.id, outcome !== "moved");
   }
 
   /** A drop or a menu choice: Offer is final, so it asks first. */
@@ -671,6 +777,17 @@ export function TrackerBoard({
           {boardEmptyMessage(filters)}
         </div>
       ) : null}
+      {stale ? (
+        <Alert variant="warning" data-testid="board-stale">
+          <AlertDescription className="flex flex-wrap items-center gap-3 text-foreground">
+            <span role="alert">{BOARD_STALE_MESSAGE}</span>
+            <Button type="button" variant="outline" size="sm" disabled={refreshing} onClick={() => void refresh()}>
+              {refreshing ? <Spinner /> : <RefreshCw aria-hidden="true" />}
+              {refreshing ? "Loading…" : "Try again"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
       {load.truncated ? (
         <p role="status" className="text-sm text-muted-foreground">
           {BOARD_TRUNCATED_MESSAGE}
@@ -702,6 +819,7 @@ export function TrackerBoard({
               status={status}
               items={columns[status]}
               active={active}
+              busy={busy}
               onMove={requestMove}
               wasDragged={wasDragged}
             />

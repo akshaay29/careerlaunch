@@ -25,6 +25,12 @@ import {
   trackerViewHref,
   boardEmptyMessage,
   filtersForView,
+  REFRESH_DEBOUNCE_MS,
+  applyConflict,
+  conflictInfo,
+  moveOutcome,
+  refreshDelay,
+  withPendingMoves,
 } from "./board.ts";
 import { type ApplicationStatus, EMPTY_FILTERS, STATUSES } from "./tracker.ts";
 
@@ -167,4 +173,43 @@ test("screen-reader announcements use the title and Status names", () => {
   assert.equal(announceEnd(saved, "offer"), "Backend Intern was not moved. It stays in Saved.");
   assert.equal(announceEnd(saved, null), "Backend Intern was not moved. It stays in Saved.");
   assert.equal(announceCancel(saved), "Moving Backend Intern was cancelled. It stays in Saved.");
+});
+
+test("a reload re-applies the moves still in flight on top of what it fetched", () => {
+  const fetched = [saved, applied];
+  assert.deepEqual(withPendingMoves(fetched, new Map()), fetched);
+  const merged = withPendingMoves(fetched, new Map([["a", "applied" as const]]));
+  assert.deepEqual(merged[0], { ...saved, status: "applied", allowed_next: [] });
+  assert.equal(merged[1], applied); // untouched
+  // A pending id the reload no longer has is ignored.
+  assert.deepEqual(withPendingMoves([applied], new Map([["gone", "offer" as const]])), [applied]);
+});
+
+test("a move's answer is classified; network errors and 5xx are unknown", () => {
+  assert.equal(moveOutcome(true, 200), "moved");
+  assert.equal(moveOutcome(false, 401), "signed-out");
+  assert.equal(moveOutcome(false, 409), "conflict");
+  assert.equal(moveOutcome(false, 404), "gone");
+  assert.equal(moveOutcome(false, 500), "unknown");
+  assert.equal(moveOutcome(false, 503), "unknown");
+  assert.equal(moveOutcome(false, undefined), "unknown");
+});
+
+test("a 409 freezes the card where it was until the reload", () => {
+  const moved = moveItem([saved, applied], "a", "applied");
+  const after = applyConflict(moved, "a", "saved", { allowed: ["withdrawn"] });
+  assert.deepEqual(after[0], { ...saved, status: "saved", allowed_next: [] });
+  assert.equal(after[1], moved[1]);
+  // A body naming the current Status puts the card there with the server's allowed moves.
+  const named = applyConflict(moved, "a", "saved", { current: "interview", allowed: ["offer", "bogus"] });
+  assert.deepEqual(named[0], { ...saved, status: "interview", allowed_next: ["offer"] });
+  assert.deepEqual(conflictInfo(undefined), { current: null, allowed: [] });
+  assert.deepEqual(conflictInfo({ allowed: "applied" }), { current: null, allowed: [] });
+});
+
+test("the reload waits for the last move, and is immediate after a failure", () => {
+  assert.equal(refreshDelay(1, false), null);
+  assert.equal(refreshDelay(2, true), null);
+  assert.equal(refreshDelay(0, false), REFRESH_DEBOUNCE_MS);
+  assert.equal(refreshDelay(0, true), 0);
 });
