@@ -22,13 +22,16 @@ import {
  * saved state first: once saved (or when `applicationId` is given) it becomes "Saved · Open",
  * a link to the Application. `applicationId` is read once: remount (key) to change it.
  * Saving shows a success toast; a failure shows an error toast as well as the inline message.
+ * `onChange` is told the Application id once saved (so a parent can keep its own saved state).
  */
 export function SaveListingButton({
   listingId,
   applicationId = null,
+  onChange,
 }: {
   listingId: string;
   applicationId?: string | null;
+  onChange?: (applicationId: string) => void;
 }) {
   const [saved, setSaved] = useState<string | null>(applicationId);
   const [busy, setBusy] = useState(false);
@@ -61,6 +64,7 @@ export function SaveListingButton({
     }
     if (id) toast(SAVED_TOAST);
     else if (message) toast(message, "error");
+    if (id) onChange?.(id);
     if (!mounted.current) return;
     setBusy(false);
     if (id) setSaved(id);
