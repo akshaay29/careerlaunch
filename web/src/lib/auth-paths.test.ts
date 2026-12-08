@@ -8,6 +8,7 @@ import {
   HOME_PATH,
   loginAgainHref,
   safeNextPath,
+  signedInRedirect,
 } from "./auth-paths.ts";
 
 test("unsafe next values fall back to the dashboard", () => {
@@ -95,4 +96,21 @@ test("dashboard, onboarding, settings, listings, feed and tracker pages are prot
 test("a signed-in user's home is the dashboard", () => {
   assert.equal(HOME_PATH, "/dashboard");
   assert.equal(safeNextPath(null), "/dashboard");
+});
+
+test("a signed-in user is sent on from the landing page and the guest-only pages", () => {
+  assert.equal(signedInRedirect("/", ""), HOME_PATH);
+  assert.equal(signedInRedirect("/", "?next=/tracker"), HOME_PATH);
+  assert.equal(signedInRedirect("/login", ""), HOME_PATH);
+  assert.equal(signedInRedirect("/login", "?next=%2Ftracker%3Fview%3Dboard"), "/tracker?view=board");
+  assert.equal(signedInRedirect("/signup", "?next=/settings/skills"), "/settings/skills");
+  // Unsafe or looping destinations go home.
+  assert.equal(signedInRedirect("/login", "?next=https://evil.com"), HOME_PATH);
+  assert.equal(signedInRedirect("/login", "?next=//evil.com"), HOME_PATH);
+  assert.equal(signedInRedirect("/login", "?next=/login"), HOME_PATH);
+  assert.equal(signedInRedirect("/signup", "?next=/login%3Fnext%3D/x"), HOME_PATH);
+  assert.equal(signedInRedirect("/login", "?next=/"), HOME_PATH);
+  // Every other page goes through.
+  assert.equal(signedInRedirect("/dashboard", "?next=/tracker"), null);
+  assert.equal(signedInRedirect("/tracker", ""), null);
 });

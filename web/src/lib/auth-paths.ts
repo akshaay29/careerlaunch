@@ -61,6 +61,21 @@ export function safeNextPath(next: string | null | undefined): string {
   return url.pathname + url.search + url.hash;
 }
 
+/**
+ * Where the proxy sends a SIGNED-IN user, or null to let the request through. The landing page
+ * goes home (the dashboard, which itself sends a Student who has not finished onboarding to
+ * /onboarding); /login and /signup go to their safe `?next=` (so an already signed-in user
+ * following a "log in to continue" link still lands where it pointed), else home.
+ */
+export function signedInRedirect(pathname: string, search: string): string | null {
+  if (pathname === "/") return HOME_PATH;
+  if (!GUEST_ONLY_PATHS.includes(pathname)) return null;
+  const next = safeNextPath(new URLSearchParams(search).get("next"));
+  // Never back to a page that would redirect again (`?next=/login` would loop).
+  const nextPath = new URL(next, PROBE_ORIGIN).pathname;
+  return nextPath === "/" || GUEST_ONLY_PATHS.includes(nextPath) ? HOME_PATH : next;
+}
+
 /** The email OTP types `/auth/confirm` accepts: sign-up confirmation only. */
 export const CONFIRM_OTP_TYPES = ["email", "signup"] as const;
 export type ConfirmOtpType = (typeof CONFIRM_OTP_TYPES)[number];
