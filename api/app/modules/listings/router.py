@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.auth import Actor, current_actor
+from app.core.clock import utcnow
 from app.core.db import get_session
 from app.modules.listings import service
 from app.modules.listings.schemas import (
@@ -61,15 +62,16 @@ async def list_listings(
 async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:
     view = await service.refresh_status(session, owner_id)
     run = view.run
+    now = utcnow()
     return RefreshStatus(
-        state=service.refresh_state(run),  # type: ignore[arg-type]
+        state=service.refresh_state(run, now),  # type: ignore[arg-type]
         trigger=None if run is None else ("manual" if service.is_manual(run.run_key) else "scheduled"),
         run_id=None if run is None else run.id,
         started_at=None if run is None else run.created_at,
         finished_at=None if run is None else run.finished_at,
         found=None if run is None else run.items,
         added=None if run is None else run.ingested,
-        reason=None if run is None else run.error_kind,
+        reason=service.refresh_reason(run, now),
         can_refresh=view.blocking_reason is None,
         blocking_reason=view.blocking_reason,
         next_allowed_at=view.next_allowed_at,
