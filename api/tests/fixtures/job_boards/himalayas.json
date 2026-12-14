@@ -1,0 +1,159 @@
+{
+ "comments": "Search results come 20 to a page. Pass ?page=2, ?page=3 and so on for more; there is no cursor on search. Cursor pagination (nextCursor) is only on /jobs/api, the browse feed. 13/03/2026: The API has been updated to include the companySlug field in the response.",
+ "updatedAt": 1797220868,
+ "offset": 0,
+ "limit": 20,
+ "totalCount": 7738,
+ "jobs": [
+  {
+   "title": "Fan Chat Specialist — Creator Subscription Platforms (18+)",
+   "excerpt": "We’re hiring Fan Chat Specialists to chat with subscribers on behalf of creators on subscription platforms such as OnlyFans.",
+   "companyName": "VBuzz Marketing",
+   "companySlug": "vbuzz-marketing",
+   "companyLogo": "https://cdn-images.himalayas.app/m9limnnqqmc8uweye82i8u6yztwu",
+   "employmentType": "Full Time",
+   "minSalary": 1200,
+   "maxSalary": 5000,
+   "salaryPeriod": "monthly",
+   "seniority": [
+    "Mid-level",
+    "Entry-level"
+   ],
+   "currency": "USD",
+   "locationRestrictions": [],
+   "timezoneRestrictions": [
+    -11,
+    -10,
+    -9.5,
+    -9,
+    -8,
+    -7,
+    -6,
+    -5,
+    -4,
+    -3.5,
+    -3,
+    -2,
+    -1,
+    0,
+    1,
+    2,
+    3,
+    3.5,
+    4,
+    4.5,
+    5,
+    5.5,
+    5.75,
+    6,
+    6.5,
+    7,
+    8,
+    8.75,
+    9,
+    9.5,
+    10,
+    10.5,
+    11,
+    12,
+    12.75,
+    13,
+    14
+   ],
+   "categories": [
+    "Chat-Support-Specialist",
+    "Chat-Support-Agent",
+    "Chat-Support-Associate",
+    "Chat-and-Text-Support-Specialist",
+    "Chat-Support-Representative",
+    "Live-Chat-Support-Agent",
+    "Live-Chat-Specialist",
+    "Digital-Support-Specialist",
+    "Social-Media-Customer-Support-Specialist",
+    "Customer-Service",
+    "Customer-Support-Specialist",
+    "Customer-Support-Agent"
+   ],
+   "parentCategories": [
+    "Customer Service"
+   ],
+   "description": "<p>We’re hiring Fan Chat Specialists to chat with subscribers on behalf of creators on subscription platforms such as OnlyFans. Some creators post adult (18+) content, so you must be 18 or over and comfortable working with it.</p><p>Responsibilities</p><p>Chat with subscribers on behalf of creators ",
+   "pubDate": 1796167736,
+   "expiryDate": 1798095360,
+   "applicationLink": "https://himalayas.app/companies/vbuzz-marketing/jobs/chat-support-specialist-digital-media-brands?utm_source=api",
+   "guid": "https://himalayas.app/companies/vbuzz-marketing/jobs/chat-support-specialist-digital-media-brands"
+  },
+  {
+   "title": "Audit Senior",
+   "excerpt": "Audit Senior (IFRS / Statutory Audit), Supporting a European Audit Firm | Remote, India Working hours: [e.",
+   "companyName": "Xfactor Talent",
+   "companySlug": "xfactor-talent",
+   "companyLogo": "https://cdn-images.himalayas.app/0trvvp3jxjqt2ciyj3nlfnswg6eq",
+   "employmentType": "Full Time",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "India"
+   ],
+   "timezoneRestrictions": [
+    5.5
+   ],
+   "categories": [
+    "Auditor",
+    "Audit",
+    "Statutory-Auditor",
+    "External-Auditor",
+    "Financial-Auditor"
+   ],
+   "parentCategories": [
+    "Finance"
+   ],
+   "description": "<h3>Audit Senior (IFRS / Statutory Audit), Supporting a European Audit Firm | Remote, India</h3><p><strong>Working hours:</strong> [e.g. 12:30 PM – 9:30 PM IST], aligned to Central European Time. You may need extended hours during busy season (Jan–May)</p><h3>About us</h3><p>XFactor Solutions provid",
+   "pubDate": 1797220868,
+   "expiryDate": 1802404867,
+   "applicationLink": "https://himalayas.app/companies/xfactor-talent/jobs/audit-senior?utm_source=api",
+   "guid": "https://himalayas.app/companies/xfactor-talent/jobs/audit-senior"
+  },
+  {
+   "title": "Sr Demand Generation Rep",
+   "excerpt": "KEY RESPONSIBILITIES Strategic Business Growth • Design and implement breakthrough vertical sales strategies to capture emerging markets, achieving double-digit growth and exceeding annual revenue targets.",
+   "companyName": "Honeywell International Inc.",
+   "companySlug": "honeywell-international-inc",
+   "companyLogo": "https://cdn-images.himalayas.app/6ul6v39fgshu6n09offglaxcuquf",
+   "employmentType": "Full Time",
+   "minSalary": null,
+   "maxSalary": null,
+   "salaryPeriod": "annual",
+   "seniority": [
+    "Senior"
+   ],
+   "currency": null,
+   "locationRestrictions": [
+    "India"
+   ],
+   "timezoneRestrictions": [
+    5.5
+   ],
+   "categories": [
+    "Demand-Generation-Representative",
+    "Demand-Generation-Sales-Manager",
+    "Sales-Development-Representative",
+    "Business-Development-Manager",
+    "Account-Executive"
+   ],
+   "parentCategories": [
+    "Sales"
+   ],
+   "description": "<h3>KEY RESPONSIBILITIES</h3><h3>Strategic Business Growth</h3><ul> <li>Design and implement breakthrough vertical sales strategies to capture emerging markets, achieving double-digit growth and exceeding annual revenue targets.</li> <li>Accelerate incremental growth in the Hospitality vertical in I",
+   "pubDate": 1797219408,
+   "expiryDate": 1802403407,
+   "applicationLink": "https://himalayas.app/companies/honeywell-international-inc/jobs/sr-demand-generation-rep?utm_source=api",
+   "guid": "https://himalayas.app/companies/honeywell-international-inc/jobs/sr-demand-generation-rep"
+  }
+ ]
+}
