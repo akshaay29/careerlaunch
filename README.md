@@ -473,7 +473,7 @@ Besides LinkedIn (on each Student's own Apify key), the System collects **free p
 |---|---|---|---|
 | `greenhouse`, `lever`, `ashby`, `smartrecruiters`, `workable` | Company career boards from the registry (639 boards verified on 2026-12-14: big tech, startups and AI labs, Indian companies, remote-first) | The ATS's public job-board API (no key) | Read politely: a `CareerLaunchBot/1.0` User-Agent, at most 3 boards at once, Workable calls 10 s apart, one pass a day. The Apply link is the company's own posting. |
 | `remoteok` | Remote OK's latest jobs | `GET remoteok.com/api` | Name Remote OK as the source, and give a **followed** link (no `nofollow`) to the job on Remote OK. Its logo is never used. |
-| `himalayas` | Remote jobs open to India, plus worldwide entry-level remote jobs | `GET himalayas.app/jobs/api/search` | Apply uses `applicationLink` unchanged, with a visible link to Himalayas. Jobs are shown only on our site, never re-syndicated (no JobPosting markup). Jobs are removed once they expire. |
+| `himalayas` | Remote jobs open to India, plus worldwide entry-level remote jobs | `GET himalayas.app/jobs/api/search` | Apply ("Apply on company site") uses `applicationLink` unchanged; "via Himalayas" is a visible, followed link to the job's page on himalayas.app (`attribution_url`). Jobs are shown only on our site, never re-syndicated (no JobPosting markup). Jobs are removed once they expire. |
 | `jobicy` | Remote engineering and data jobs for India, APAC and anywhere | `GET jobicy.com/api/jobs` | Credit Jobicy with a direct link. Apply goes to the URL in the feed. |
 
 **Not used:**
@@ -493,7 +493,7 @@ The UI shows every pool Listing with its source:
 - **Counts:** rejections are counted per reason (`not_tech`, `too_senior`, `location`) in the run's ops event.
 
 **Jobs:**
-- **`listings.collect_boards`** runs daily at 00:30 UTC. One job reads at most `BOARD_BATCH_SIZE` (40) boards and starts no new board after `BOARD_JOB_BUDGET_SECONDS` (90 s), well inside the 240 s drain. It then re-enqueues itself with a cursor, and the pass takes about 16 drains.
+- **`listings.collect_boards`** runs daily at 00:30 UTC. One job reads at most `BOARD_BATCH_SIZE` (40) boards, each under a 40 s timeout (details included), and starts no new chunk after `BOARD_JOB_BUDGET_SECONDS` (90 s) or once what is left of the drain gets short, so it always ends inside the 240 s drain. Each chunk commits its results. It then re-enqueues itself with a cursor, and the pass takes about 16 drains. A retried or repeated job counts nothing twice.
 - **`listings.collect_aggregators`** runs every 12 h.
 - **Ops events:**
   - `listings.boards_collected` per job: boards ok, failed and disabled; postings fetched and kept; rejections by reason; duplicates; Listings ingested.
@@ -506,7 +506,7 @@ The UI shows every pool Listing with its source:
 - **Lower copy arrives:** it only keeps the existing Listing alive.
 - **No synonym folding:** "SDE I" and "Software Development Engineer 1" stay two Listings, because a false merge would hide a real job.
 
-**Expiry.** A board Listing expires when it has not been seen for `BOARD_UNSEEN_DAYS` (4) days and its Source has had `BOARD_UNSEEN_PASSES` (2) **succeeded** passes since. A pass succeeds for a Source when at least one board was read and failures are not the majority. Aggregator Listings use `LISTING_UNSEEN_DAYS` / `LISTING_UNSEEN_RUNS`. A failed pass never expires anything. The pool cap and eviction are unchanged: lowest relevance first, then the stalest `last_seen_at`, whatever the source, and pinned Listings are never evicted. The filter keeps these sources at a few thousand Listings against the 30k cap.
+**Expiry.** A board Listing expires when it has not been seen for `BOARD_UNSEEN_DAYS` (4) days, its Source has had `BOARD_UNSEEN_PASSES` (2) **succeeded** passes since, and its own board was read completely after that (a failing or page-capped board keeps its Listings). A pass succeeds for a Source when at least one board was read and failures are not the majority. Aggregator Listings use `LISTING_UNSEEN_DAYS` / `LISTING_UNSEEN_RUNS`. A failed pass never expires anything. The pool cap and eviction are unchanged: lowest relevance first, then the stalest `last_seen_at`, whatever the source, and pinned Listings are never evicted. The filter keeps these sources at a few thousand Listings against the 30k cap.
 
 **Add a company board.** The command below reads the board live, prints its job count and how many jobs pass the filter, then adds it to `app.company_boards` (or re-enables it). `--json` also adds it to the registry that seeds new databases. Writing to a non-local database needs `--yes-prod`.
 
@@ -517,7 +517,7 @@ uv run python scripts/add_company_board.py --ats lever --slug Sprinto --name Spr
 
 SmartRecruiters and Workable answer an unknown company with an empty board, so for them the script requires at least one open job. Lever slugs are case-sensitive.
 
-A board that fails `BOARD_DISABLE_AFTER_FAILURES` (5) passes in a row is disabled. Its `last_error` says why (`http_404`, `timeout`, `too_large`...). To retry it, run the script again.
+A board that fails `BOARD_DISABLE_AFTER_FAILURES` (5) passes in a row is disabled when its Source's pass succeeds (a whole-Source outage does not count, nor do `rate_limited` and `timeout`). Its `last_error` says why (`http_404`, `redirect`, `too_large`...). To retry it, run the script again. For SmartRecruiters, the script also checks that the board reports the company name given in `--name`.
 
 **Dry run against the real APIs (no database writes):**
 

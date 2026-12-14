@@ -161,14 +161,16 @@ Table `app.company_boards` (owned by `listings`, global, with RLS):
 
 ## Code Map
 
-- `api/app/ports/job_board.py` -- NEW port: `Board`, `Posting` (draft + remote flag + entry-level hint), `BoardFetchError(kind)`, the `JobBoardClient` protocol, and the `install_job_board_client` / `get_job_board_client` wiring.
-- `api/app/adapters/job_boards/` -- NEW: `http.py` (capped, retried GET), `greenhouse.py`, `lever.py`, `ashby.py`, `smartrecruiters.py`, `workable.py`, `aggregators.py` (remoteok, himalayas, jobicy), `client.py` (`HttpJobBoardClient`), `text.py` (HTML to text, caps).
-- `api/app/modules/listings/relevance.py` -- NEW: keyword constants, `classify(posting) -> reason | None`, `job_type_hint`.
-- `api/app/modules/listings/fingerprint.py` -- NEW: `normalize_company`, `normalize_title`, `location_bucket`, `fingerprint`, `SOURCE_PRECEDENCE`.
+- `api/app/ports/job_board.py` -- NEW port: `Board` (with the registry `category`), `Posting` (draft + remote flag + entry-level hint + `needs_detail`), `BoardPage` (a possibly partial board read: `complete`, the board's own `company_name`), `BoardFetchError(kind)`, `TRANSIENT_ERRORS`, the `JobBoardClient` protocol, and the `install_job_board_client` / `get_job_board_client` wiring.
+- `api/app/adapters/job_boards/` -- NEW: `http.py` (capped, retried, same-host-redirect-only JSON fetch and the `BodyGate` that reads a large body alone), `ats.py` (Greenhouse, Lever, Ashby, SmartRecruiters and Workable URL builders and mappers), `aggregators.py` (remoteok, himalayas, jobicy), `client.py` (`HttpJobBoardClient`, `from_settings`), `text.py` (HTML to text, caps).
+- `api/app/modules/listings/places.py` -- NEW: Indian cities (aliases to one canonical name) and states, shared by relevance and fingerprint.
+- `api/app/modules/listings/relevance.py` -- NEW: keyword constants and `rejection(title, location, *, remote, entry_level, india_board) -> reason | None`.
+- `api/app/modules/listings/fingerprint.py` -- NEW: `normalize_company`, `normalize_title`, `location_bucket`, `fingerprint`, `SOURCE_PRECEDENCE`, `precedence`.
 - `api/app/modules/listings/collection.py` -- NEW: board passes and the aggregator run; it calls `service.ingest_drafts`.
-- `api/app/modules/listings/{models,repo,service,tasks,router,schemas}.py` -- `CompanyBoard` and `SourcePass` models; fingerprint dedupe in `_upsert`; the expiry extension; new tasks `listings.collect_boards` and `listings.collect_aggregators`; `GET /api/v1/listings/sources`.
+- `api/app/modules/listings/{models,repo,service,tasks,router,schemas}.py` -- `CompanyBoard` and `SourcePass` models; fingerprint dedupe in `_upsert`; the expiry extension; new tasks `listings.collect_boards` and `listings.collect_aggregators`; `GET /api/v1/listings/sources`; `ListingOut.attribution_url`.
+- `api/app/core/jobs.py` -- `drain_time_left()`: what is left of the running drain, so the board job sizes its budget to fit.
 - `api/app/modules/matching/{router,service,repo}.py` -- the feed's repeatable `source` filter.
-- `api/migrations/versions/0022_multi_source.py` -- the `sources` rows, `company_boards` (seeded from the JSON), `source_passes`, the `listings.fingerprint` column and index, and two global schedules.
+- `api/migrations/versions/0022_multi_source.py` -- the `sources` rows, `company_boards` (seeded from the frozen snapshot `api/migrations/data/0022_company_boards.json`), `source_passes`, the `listings.fingerprint` column and index, and two global schedules.
 - `api/scripts/add_company_board.py`, `api/scripts/dry_run_sources.py` -- admin and dry run.
 - `web/` -- source badge (feed card, listing detail, dashboard top matches), the Source filter chips (`src`), helpers and tests.
 - `README.md` -- Sources, terms and attribution, adding a board, kill switches.
@@ -204,32 +206,37 @@ Table `app.company_boards` (owned by `listings`, global, with RLS):
 - **Seniority, rejected** when the title has any of: `senior, sr, sr., staff, principal, lead, manager, director, head, vp, vice president, chief, architect, distinguished, fellow, expert`, or a level `ii, iii, iv, 2, 3, 4, l4+, level 3+`.
   - Junior markers keep a title even when it also says "lead" in a team name: `intern, internship, graduate, new grad, junior, jr, entry, associate, trainee, fresher, apprentice, early career, campus, i, 1, level 1`.
   - A title with no marker is kept, because "Software Engineer" at an India office is often new-grad eligible. Documented decision: precision over recall is applied to the senior side only.
-- **Location kept** when either holds:
-  - The text names India or a major Indian city (word-bounded, so "Indiana" and "Indianapolis" do not match).
-  - The posting is remote (flag or text) and the text has no country or region restriction other than worldwide, anywhere, global, APAC, Asia or India. Bare "Remote" counts as unrestricted: a documented risk, because some US companies mean US-only.
-  - "Remote – US/USA/United States/Canada/UK/EU/Europe/EMEA/LATAM/Americas/<country>" is rejected unless India or APAC is also named.
+- **Location kept** when one holds, checked in this order:
+  - The location or title names India, an Indian city (with old names: Bombay, Madras, Calcutta, Bangalore...) or an Indian state (word-bounded, so "Indiana" and "Indianapolis" do not match).
+  - The location is blank and the board's registry category is `indian`.
+  - The posting is remote (flag or text) and the location names an India-including region (APAC, Asia, South Asia, IST, UTC+5:30).
+  - Otherwise a remote posting is rejected when it names a restricted region (countries, US states, "Raleigh, NC"-style state codes, US/UK/EU and time-zone codes, but not "(PT)" in a title, which is part-time) or any other concrete place ("Remote; Lisbon"). Worldwide words (worldwide, anywhere, global) are read from the location only and only after this check, so "Remote - Anywhere in the US" is rejected. Bare "Remote" counts as unrestricted: a documented risk, because some US companies mean US-only.
+- **Not tech, refined:** role titles (`sales engineer`, `support engineer`, `recruiter`, `security guard`, `ai trainer`...) always fail; business domains (`finance`, `sales`, `marketing`, `legal`...) fail only when the title has no strong role word (`engineer`, `developer`, `sde`, `swe`, `sdet`, `programmer`), so "Software Engineer, Financial Systems" is kept.
+- **Seniority, refined:** a decimal number is not a level ("Web 3.0"); "lead"/"leader" give way to a junior marker or the source's entry-level metadata; "manager", "architect" and other soft words give way only to "intern"; bare "I"/"1" are not junior markers.
 
 ### Fingerprint (`listings/fingerprint.py`)
 
 A conservative, exact key, `company|title|bucket`:
 - **Company:** NFKD with accents stripped, case-folded, punctuation turned into spaces, and trailing legal suffixes dropped (`inc, incorporated, llc, ltd, limited, pvt, private, corp, corporation, co, company, gmbh, plc, sa, bv, ag, technologies pvt` is NOT dropped, only the legal tokens).
 - **Title:** the same folding. A parenthetical *location or work-mode* suffix (`(remote)`, `- remote`, `(india)`, `(bengaluru)`) is dropped.
-- **Bucket:** `remote`, `in` (India), or the first location segment, normalized.
+- **Bucket:** `remote`; the canonical Indian city (`bangalore` = `bengaluru`, `gurgaon` = `gurugram`); `in` (India with no city); or the first location segment, normalized.
 
 There is no synonym folding ("SDE I" ≠ "Software Development Engineer 1"): a false merge would hide a real job. An empty company or title gives no fingerprint, so there is no dedupe. Old Listings get a fingerprint when they are next upserted; nothing is backfilled.
 
 ### Precedence
 
 ATS sources (3) > `remoteok`/`himalayas`/`jobicy` (2) > `linkedin` (1). `manual` is excluded.
-- A draft whose fingerprint matches an active pool Listing of *another* source with precedence ≥ its own is a duplicate: that Listing's `last_seen_at` is touched, its id is included in the ingested set, and nothing is inserted.
-- When the new draft has higher precedence, it is upserted, and other-source active, unpinned pool Listings with the same fingerprint and lower precedence are expired (superseded).
+- A draft whose fingerprint matches an active pool Listing of *another* source with precedence ≥ its own is a duplicate: nothing is inserted, the winner's id is in the ingested set, and the winner is NOT touched (only its own Source keeps it seen). The draft's own active, unpinned row (e.g. a LinkedIn row stored before fingerprints, with a NULL fingerprint) is superseded. A pinned own row is upserted as usual, so its `last_seen_at` keeps moving.
+- When the new draft has higher precedence, it is upserted, and other-source active, unpinned pool Listings with the same fingerprint and LOWER precedence are expired (superseded).
 
 ### Passes and expiry
 
-- `app.source_passes` (`id uuid`, `pass_id uuid`, `source`, `started_at`, `finished_at`, `ok` int, `failed` int, `succeeded` bool NULL) is unique on `(pass_id, source)`.
-- A board pass is `succeeded` for a Source when `ok ≥ 1` and `failed ≤ ok`. An aggregator run is succeeded when its fetch succeeded.
+- `app.source_passes` (`id uuid`, `pass_id uuid`, `source`, `started_at`, `finished_at`, `ok` int, `failed` int, `succeeded` bool NULL, `last_board_id` bigint) is unique on `(pass_id, source)`. `pass_add` counts only board ids above `last_board_id`, so a repeated job (at-least-once delivery) never counts a board twice; an aggregator counts as board 1.
+- The scheduled first board job's `pass_id` is `uuid5` of the UTC date, and the aggregator pass is `uuid5` of the 12-hour slot, so a retried job joins its pass. An aggregator read under 11.5 h ago is skipped.
+- A board pass is `succeeded` for a Source when `ok ≥ 1` and `failed ≤ ok`. An aggregator run is succeeded when its fetch succeeded. A continuation that finds collection switched off still closes its pass; the aggregator job always closes its pass.
+- **Auto-disable:** a failure counts at most once per pass per board (`company_boards.last_failed_pass_id`), and `rate_limited` / `timeout` never count. When the pass closes, a succeeded Source disables its boards at `BOARD_DISABLE_AFTER_FAILURES` (`enabled = false` only where enabled: an admin's disable is never undone); a failed Source (an outage: failed > ok) takes this pass's failures back.
 - Expiry joins on the Mth most recent succeeded pass's `started_at` per source:
-  - ATS: `BOARD_UNSEEN_DAYS` = 4, `BOARD_UNSEEN_PASSES` = 2.
+  - ATS: `BOARD_UNSEEN_DAYS` = 4, `BOARD_UNSEEN_PASSES` = 2, AND the Listing's own board (`company_boards` on `ats = source`, `slug = split_part(source_job_id, ':', 1)`) must have been read completely after that cutoff (`last_ok_at > cutoff`). A failing board, or a page-capped one (SmartRecruiters), never expires its Listings as unseen.
   - Aggregators: the existing `LISTING_UNSEEN_DAYS` / `LISTING_UNSEEN_RUNS` (14/3), because aggregator windows lag.
 - Pass rows older than 90 days are deleted by `listings.purge`.
 
@@ -238,6 +245,7 @@ ATS sources (3) > `remoteok`/`himalayas`/`jobicy` (2) > `linkedin` (1). `manual`
 - `listings.collect_boards` runs daily at 00:30 UTC (06:00 IST), so a pass is done before Students' morning.
 - `listings.collect_aggregators` runs every 12 h from 00:45 UTC.
 - The drain runs every 5 min. A board pass of 639 boards / 40 is about 16 jobs, or about 80 min of drains, each job at most about 90 s on a concurrency-1 worker. Priority jobs still go first, because the drain works the priority queue before default.
+- **Wall-clock bounds:** each board read, details included, runs under `asyncio.timeout(40 s)` (a `timeout` failure); details stop 5 s before that. The job starts no chunk after `min(BOARD_JOB_BUDGET_SECONDS, what is left of the drain - 40 s - 15 s)`, so it ends inside the drain even when it starts late. Each chunk commits its board status, pass counts and ingest together, so a cancelled job loses at most one chunk.
 
 ### Eviction order
 
@@ -245,7 +253,7 @@ Unchanged and source-agnostic: lowest `relevance`, then oldest `last_seen_at`; p
 
 ### Memory
 
-Greenhouse and SmartRecruiters lists are fetched without descriptions, and details are fetched only for kept jobs: at most `BOARD_DETAIL_MAX` (15) per board. Lever and Ashby lists include descriptions, so they are capped at 20 MiB and parsed one board at a time per worker slot (3 slots).
+Greenhouse and SmartRecruiters lists are fetched without descriptions, and details are fetched only for kept jobs: at most `BOARD_DETAIL_MAX` (15) per board. Lever and Ashby lists include descriptions. Every body is read into one `bytearray` (capped at 20 MiB) that is emptied right after parsing. A body over 6 MiB (declared, or found while streaming) waits until no other body is in flight and holds the others back until it is parsed (`BodyGate`). The posting list is emptied after filtering, so only kept drafts survive, and they are ingested per chunk.
 
 ### Decisions made during implementation
 
@@ -253,7 +261,18 @@ Greenhouse and SmartRecruiters lists are fetched without descriptions, and detai
 - **Attribution and links:**
   - ATS: "via Greenhouse · Stripe careers"; Apply reads "Apply on company site".
   - Aggregator: "via Remote OK", shown as a link back to the job on the aggregator.
-  - Aggregator links use only `rel="noopener"`, because Remote OK's terms require a followed link. Every other outbound link keeps `noopener noreferrer nofollow`.
+  - The aggregator's own link (`ListingOut.attribution_url`: Himalayas' job page rebuilt from its id, Remote OK's and Jobicy's `url`) uses only `rel="noopener"`, because their terms require a followed link. Every other outbound link keeps `noopener noreferrer nofollow`, including Himalayas' Apply link, which goes to the company's site and reads "Apply on company site".
+- **All Source chips selected sends no filter** (the same as none).
+- **Redirects:** only a same-host https redirect is followed (at most 3); anything else is the `redirect` error kind.
+- **`httpx` stays in adapters:** an import-linter contract forbids direct `httpx` imports in core, ports, modules and `app.main` (indirect, via the adapters app wiring installs, is allowed).
+- **Seed snapshot:** migration 0022 seeds from `api/migrations/data/0022_company_boards.json`, frozen; the live registry JSON keeps growing through the admin script. The downgrade refuses while a Listing of the new sources is pinned or tracked.
+- **Admin script:** a SmartRecruiters board must report the same company name as `--name` (slugs are easy to mistype into another company's board).
+
+### Known risks
+
+- **SmartRecruiters page cap.** A board is read up to 10 pages of 100 (1000 postings). A bigger board is marked partial (no `last_ok_at`, so no unseen expiry), but postings past the cap are not collected. Accepted: no registry board is near the cap today.
+- **Unknown `source` ids on the feed are a 422,** not ignored. Kept: the web only sends known ids, and a 422 surfaces a stale client rather than silently widening the feed.
+- **Web component test:** the web has no React test runner (`node --test` on `.ts` only), so the badge and Apply anchors render from one pure helper, `outboundLinks`, and that helper is what the tests check.
 - **Dedupe compares a draft only with other sources.** Cross-source dedupe looks only at active shared-pool Listings of *other* Sources, so a Source's own fixtures and collections behave exactly as before.
 - **`listings.ingested` counts `duplicates` only when there are any**, so existing exact-count assertions are unchanged.
 - **Remote OK has no usable tag filter** (`?tag=dev` returned the same unfiltered set), so it is one `GET /api` every 12 h. Most of its latest 100 jobs are non-tech or US-only. That is expected, and the filter rejects them.
