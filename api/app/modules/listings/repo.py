@@ -877,7 +877,16 @@ _EXPIRE_BATCH = text(
                      AND c.cutoff IS NOT NULL
                      AND c.cutoff >= now() - make_interval(days => c.days)
                      AND l.last_seen_at < c.cutoff
-                     AND l.last_seen_at < now() - make_interval(days => c.days)))
+                     AND l.last_seen_at < now() - make_interval(days => c.days)
+                     -- A board Listing also needs ITS board read completely after the
+                     -- cutoff: a board that keeps failing (or is page-capped) while the rest
+                     -- of its Source succeeds never expires its Listings as unseen.
+                     AND (NOT (l.source = ANY(CAST(:ats_sources AS text[])))
+                          OR EXISTS (
+                              SELECT 1 FROM company_boards b
+                              WHERE b.ats = l.source
+                                AND b.slug = split_part(l.source_job_id, ':', 1)
+                                AND b.last_ok_at > c.cutoff))))
         ORDER BY l.id
         LIMIT :batch
         FOR UPDATE OF l SKIP LOCKED
@@ -1284,12 +1293,25 @@ async def pool_copies(session: AsyncSession, *, fingerprint: str, source: str) -
     return [PoolCopy(r.id, r.source, r.pin_count) for r in rows]
 
 
-async def touch_seen(session: AsyncSession, listing_id: uuid.UUID) -> None:
-    await session.execute(
-        update(Listing)
-        .where(Listing.id == listing_id)
-        .values(last_seen_at=func.clock_timestamp())
-    )
+@dataclass(frozen=True)
+class OwnRow:
+    listing_id: uuid.UUID
+    pin_count: int
+    visibility_owner_id: uuid.UUID | None
+
+
+async def own_row(session: AsyncSession, *, source: str, source_job_id: str) -> OwnRow | None:
+    """The active Listing a draft would upsert into (its own ``(source, source_job_id)``)."""
+    row = (
+        await session.execute(
+            select(Listing.id, Listing.pin_count, Listing.visibility_owner_id).where(
+                Listing.source == source,
+                Listing.source_job_id == source_job_id,
+                Listing.expired_at.is_(None),
+            )
+        )
+    ).first()
+    return OwnRow(row.id, row.pin_count, row.visibility_owner_id) if row else None
 
 
 async def supersede(session: AsyncSession, listing_ids: list[uuid.UUID]) -> int:
@@ -1327,70 +1349,148 @@ async def boards_after(
     return list((await session.execute(stmt)).scalars())
 
 
-async def board_ok(session: AsyncSession, board_id: int) -> None:
+async def board_ok(session: AsyncSession, board_id: int, *, complete: bool = True) -> None:
+    """A board was read. Only a complete read moves ``last_ok_at`` (a page-capped read must
+    not let its unseen Listings expire)."""
+    values: dict[str, Any] = {"consecutive_failures": 0, "last_error": None}
+    if complete:
+        values["last_ok_at"] = func.now()
     await session.execute(
-        update(CompanyBoard)
-        .where(CompanyBoard.id == board_id)
-        .values(last_ok_at=func.now(), consecutive_failures=0, last_error=None)
+        update(CompanyBoard).where(CompanyBoard.id == board_id).values(**values)
     )
 
 
 async def board_failed(
-    session: AsyncSession, board_id: int, *, error: str, disable_after: int
-) -> bool:
-    """Count one failure; disables the board at ``disable_after`` in a row. Returns whether
-    this failure disabled it."""
-    row = (
-        await session.execute(
-            update(CompanyBoard)
-            .where(CompanyBoard.id == board_id)
-            .values(
-                consecutive_failures=CompanyBoard.consecutive_failures + 1,
-                last_error=error[:200],
-                enabled=CompanyBoard.consecutive_failures + 1 < disable_after,
-            )
-            .returning(CompanyBoard.enabled)
+    session: AsyncSession, board_id: int, *, pass_id: uuid.UUID, error: str, counts: bool
+) -> None:
+    """Record a failed read. When ``counts`` (not a transient kind), it adds one failure,
+    at most once per pass however often the job is repeated. Never disables: that is
+    :func:`finish_pass`, once the Source's pass is known to have succeeded."""
+    values: dict[str, Any] = {"last_error": error[:200]}
+    if counts:
+        values["consecutive_failures"] = CompanyBoard.consecutive_failures + case(
+            (CompanyBoard.last_failed_pass_id.is_distinct_from(pass_id), 1), else_=0
         )
-    ).first()
-    return row is not None and not row.enabled
+        values["last_failed_pass_id"] = pass_id
+    await session.execute(
+        update(CompanyBoard).where(CompanyBoard.id == board_id).values(**values)
+    )
 
 
+# Counts only board ids above the row's ``last_board_id``: a repeated job (at-least-once
+# delivery) re-reads boards it already counted and adds nothing.
 _PASS_ADD = text(
     """
-    INSERT INTO source_passes (id, pass_id, source, ok, failed)
-    VALUES (:id, :pass_id, :source, :ok, :failed)
+    INSERT INTO source_passes AS p (id, pass_id, source, ok, failed, last_board_id)
+    VALUES (:id, :pass_id, :source,
+            cardinality(CAST(:ok_ids AS bigint[])),
+            cardinality(CAST(:failed_ids AS bigint[])),
+            (SELECT coalesce(max(i), 0)
+             FROM unnest(CAST(:ok_ids AS bigint[]) || CAST(:failed_ids AS bigint[])) AS i))
     ON CONFLICT ON CONSTRAINT source_passes_pass_source_key DO UPDATE
-    SET ok = source_passes.ok + EXCLUDED.ok, failed = source_passes.failed + EXCLUDED.failed
-    WHERE source_passes.finished_at IS NULL
+    SET ok = p.ok + (SELECT count(*) FROM unnest(CAST(:ok_ids AS bigint[])) AS i
+                     WHERE i > p.last_board_id),
+        failed = p.failed + (SELECT count(*) FROM unnest(CAST(:failed_ids AS bigint[])) AS i
+                             WHERE i > p.last_board_id),
+        last_board_id = greatest(p.last_board_id, EXCLUDED.last_board_id)
+    WHERE p.finished_at IS NULL
     """
 )
 
 
 async def pass_add(
-    session: AsyncSession, *, pass_id: uuid.UUID, source: str, ok: int, failed: int
+    session: AsyncSession,
+    *,
+    pass_id: uuid.UUID,
+    source: str,
+    ok_ids: Sequence[int] = (),
+    failed_ids: Sequence[int] = (),
 ) -> None:
-    """Add board counts to the open pass row of ``source`` (created on first use)."""
+    """Count boards read ok / failed in the open pass row of ``source`` (created on first
+    use). Board ids must rise from call to call (the cursor order); an aggregator, which has
+    no board, counts as board 1."""
     await session.execute(
         _PASS_ADD,
-        {"id": uuid.uuid7(), "pass_id": pass_id, "source": source, "ok": ok, "failed": failed},
+        {
+            "id": uuid.uuid7(),
+            "pass_id": pass_id,
+            "source": source,
+            "ok_ids": list(ok_ids),
+            "failed_ids": list(failed_ids),
+        },
     )
 
 
-async def finish_pass(session: AsyncSession, pass_id: uuid.UUID) -> list[SourcePass]:
-    """Close every open row of the pass: succeeded when at least one board was read and
-    failures are not the majority. Returns the closed rows."""
-    rows = (
+async def last_pass_start(session: AsyncSession, source: str) -> datetime | None:
+    """When the most recent pass of ``source`` started (any outcome), or None."""
+    return (
         await session.execute(
-            update(SourcePass)
-            .where(SourcePass.pass_id == pass_id, SourcePass.finished_at.is_(None))
-            .values(
-                finished_at=func.now(),
-                succeeded=and_(SourcePass.ok >= 1, SourcePass.failed <= SourcePass.ok),
-            )
-            .returning(SourcePass)
+            select(func.max(SourcePass.started_at)).where(SourcePass.source == source)
         )
-    ).scalars()
-    return list(rows)
+    ).scalar()
+
+
+@dataclass(frozen=True)
+class FinishedPass:
+    rows: list[SourcePass]
+    disabled: int
+
+
+async def finish_pass(
+    session: AsyncSession, pass_id: uuid.UUID, *, disable_after: int | None = None
+) -> FinishedPass:
+    """Close every open row of the pass: succeeded when at least one board was read and
+    failures are not the majority.
+
+    With ``disable_after``, the boards that failed in this pass are then settled: on a
+    succeeded Source, a board at ``disable_after`` failures in a row is disabled (``enabled =
+    enabled AND ...``, so an admin's disable is never undone); on a failed Source (an outage,
+    not the boards), this pass's failure is taken back. Only rows closed by this call are
+    settled, so a repeated finish changes nothing."""
+    rows = list(
+        (
+            await session.execute(
+                update(SourcePass)
+                .where(SourcePass.pass_id == pass_id, SourcePass.finished_at.is_(None))
+                .values(
+                    finished_at=func.now(),
+                    succeeded=and_(SourcePass.ok >= 1, SourcePass.failed <= SourcePass.ok),
+                )
+                .returning(SourcePass)
+            )
+        ).scalars()
+    )
+    disabled = 0
+    if disable_after is not None:
+        good = [r.source for r in rows if r.succeeded]
+        bad = [r.source for r in rows if not r.succeeded]
+        if good:
+            disabled = len(
+                (
+                    await session.execute(
+                        update(CompanyBoard)
+                        .where(
+                            CompanyBoard.ats.in_(good),
+                            CompanyBoard.last_failed_pass_id == pass_id,
+                            CompanyBoard.enabled.is_(True),
+                            CompanyBoard.consecutive_failures >= disable_after,
+                        )
+                        .values(enabled=False)
+                        .returning(CompanyBoard.id)
+                    )
+                ).all()
+            )
+        if bad:
+            await session.execute(
+                update(CompanyBoard)
+                .where(
+                    CompanyBoard.ats.in_(bad),
+                    CompanyBoard.last_failed_pass_id == pass_id,
+                    CompanyBoard.consecutive_failures > 0,
+                )
+                .values(consecutive_failures=CompanyBoard.consecutive_failures - 1)
+            )
+    return FinishedPass(rows, disabled)
 
 
 async def purge_passes(session: AsyncSession, *, older_than_days: int) -> int:

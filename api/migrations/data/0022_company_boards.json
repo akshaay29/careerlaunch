@@ -1,0 +1,3836 @@
+[
+  {
+    "ats": "ashby",
+    "slug": "0x",
+    "company_name": "0x",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "1password",
+    "company_name": "1Password",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "1x",
+    "company_name": "1X",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "abridge",
+    "company_name": "Abridge",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "aiprise",
+    "company_name": "AiPrise",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "airbyte",
+    "company_name": "Airbyte",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "airwallex",
+    "company_name": "Airwallex",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "alan",
+    "company_name": "Alan",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "alchemy",
+    "company_name": "Alchemy",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "alephalpha",
+    "company_name": "Aleph Alpha",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "amplitude",
+    "company_name": "Amplitude",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "andela",
+    "company_name": "Andela",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "anyscale",
+    "company_name": "Anyscale",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "apify",
+    "company_name": "Apify",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "apollo",
+    "company_name": "Apollo.io",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "apollo-graphql",
+    "company_name": "Apollo GraphQL",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "aspora",
+    "company_name": "Aspora",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "astronomer",
+    "company_name": "Astronomer",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "atlan",
+    "company_name": "Atlan",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "atlys",
+    "company_name": "Atlys",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "attio",
+    "company_name": "Attio",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "backmarket",
+    "company_name": "Back Market",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "baseten",
+    "company_name": "Baseten",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "benchling",
+    "company_name": "Benchling",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "black-forest-labs",
+    "company_name": "Black Forest Labs",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "blacksmith",
+    "company_name": "Blacksmith",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "blockstream",
+    "company_name": "Blockstream",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "bolna",
+    "company_name": "Bolna",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "boomi",
+    "company_name": "Boomi",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "braintrust",
+    "company_name": "Braintrust",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "bubble",
+    "company_name": "Bubble",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "buffer",
+    "company_name": "Buffer",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "bureau",
+    "company_name": "Bureau",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cartesia",
+    "company_name": "Cartesia",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cerebras",
+    "company_name": "Cerebras",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "character",
+    "company_name": "Character.AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "checkly",
+    "company_name": "Checkly",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "chilipiper",
+    "company_name": "Chili Piper",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "clerk",
+    "company_name": "Clerk",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "clickhouse",
+    "company_name": "ClickHouse",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "clickup",
+    "company_name": "ClickUp",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "close",
+    "company_name": "Close",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "clueso",
+    "company_name": "Clueso",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "coder",
+    "company_name": "Coder",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "coderabbit",
+    "company_name": "CodeRabbit",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cognition",
+    "company_name": "Cognition",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cohere",
+    "company_name": "Cohere",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "composio",
+    "company_name": "Composio",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "confluent",
+    "company_name": "Confluent",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cribl",
+    "company_name": "Cribl",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "crusoe",
+    "company_name": "Crusoe",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "cynlr",
+    "company_name": "CynLr",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "d-matrix",
+    "company_name": "d-Matrix",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "decagon",
+    "company_name": "Decagon",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "deel",
+    "company_name": "Deel",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "deepgram",
+    "company_name": "Deepgram",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "deepl",
+    "company_name": "DeepL",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "deepnote",
+    "company_name": "Deepnote",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "depot",
+    "company_name": "Depot",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "docker",
+    "company_name": "Docker",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "doctolib",
+    "company_name": "Doctolib",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "doppler",
+    "company_name": "Doppler",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "drata",
+    "company_name": "Drata",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "dune",
+    "company_name": "Dune",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "dust",
+    "company_name": "Dust",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "eigen-labs",
+    "company_name": "Eigen Labs",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "elevenlabs",
+    "company_name": "ElevenLabs",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "elliptic",
+    "company_name": "Elliptic",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ema",
+    "company_name": "Ema",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "etched",
+    "company_name": "Etched",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ethereum-foundation",
+    "company_name": "Ethereum Foundation",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "exa",
+    "company_name": "Exa",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "expensify",
+    "company_name": "Expensify",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "factory",
+    "company_name": "Factory",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "firecrawl",
+    "company_name": "Firecrawl",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "fireworks",
+    "company_name": "Fireworks",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "forethought",
+    "company_name": "Forethought",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "fullstory",
+    "company_name": "FullStory",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "g2i",
+    "company_name": "G2i",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "gainsight",
+    "company_name": "Gainsight",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "gamma",
+    "company_name": "Gamma",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "gigaml",
+    "company_name": "Giga",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "gitbook",
+    "company_name": "GitBook",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "goodrx",
+    "company_name": "GoodRx",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "gorgias",
+    "company_name": "Gorgias",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "granola",
+    "company_name": "Granola",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "greptile",
+    "company_name": "Greptile",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hackerone",
+    "company_name": "HackerOne",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "handshake",
+    "company_name": "Handshake",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "harvey",
+    "company_name": "Harvey",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "headout",
+    "company_name": "Headout",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "headway",
+    "company_name": "Headway",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "helius",
+    "company_name": "Helius",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "helpscout",
+    "company_name": "Help Scout",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hex",
+    "company_name": "Hex",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hightouch",
+    "company_name": "Hightouch",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hostinger",
+    "company_name": "Hostinger",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hubstaff",
+    "company_name": "Hubstaff",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hume-ai",
+    "company_name": "Hume AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "hyperscience",
+    "company_name": "Hyperscience",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ideogram",
+    "company_name": "Ideogram",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "incident",
+    "company_name": "Incident.io",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "infisical",
+    "company_name": "Infisical",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "influxdata",
+    "company_name": "InfluxData",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "inngest",
+    "company_name": "Inngest",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "insitro",
+    "company_name": "Insitro",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "interview-kickstart",
+    "company_name": "Interview Kickstart",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "iterable",
+    "company_name": "Iterable",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "kit",
+    "company_name": "Kit",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "knock",
+    "company_name": "Knock",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "kong",
+    "company_name": "Kong",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "kraken.com",
+    "company_name": "Kraken",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "krea",
+    "company_name": "Krea",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "kustomer",
+    "company_name": "Kustomer",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lambda",
+    "company_name": "Lambda",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "langchain",
+    "company_name": "LangChain",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ledger",
+    "company_name": "Ledger",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lemon-io",
+    "company_name": "Lemon.io",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "letta",
+    "company_name": "Letta",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lightdash",
+    "company_name": "Lightdash",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "linear",
+    "company_name": "Linear",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "livekit",
+    "company_name": "LiveKit",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "llamaindex",
+    "company_name": "LlamaIndex",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "loadshare",
+    "company_name": "LoadShare",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lovable",
+    "company_name": "Lovable",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lumaai",
+    "company_name": "Luma AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "lyzr",
+    "company_name": "Lyzr",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "magiceden",
+    "company_name": "Magic Eden",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "materialize",
+    "company_name": "Materialize",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "materialsecurity",
+    "company_name": "Material Security",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "matter-labs",
+    "company_name": "Matter Labs",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "matx",
+    "company_name": "MatX",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mem0",
+    "company_name": "Mem0",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mercor",
+    "company_name": "Mercor",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mintlify",
+    "company_name": "Mintlify",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "miro",
+    "company_name": "Miro",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "modal",
+    "company_name": "Modal",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "montecarlodata",
+    "company_name": "Monte Carlo",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "morpho",
+    "company_name": "Morpho",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "motherduck",
+    "company_name": "MotherDuck",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mural",
+    "company_name": "Mural",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mux",
+    "company_name": "Mux",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "mystenlabs",
+    "company_name": "Mysten Labs",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "n8n",
+    "company_name": "n8n",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "namespace",
+    "company_name": "Namespace",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "nanonets",
+    "company_name": "Nanonets",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "nansen",
+    "company_name": "Nansen",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "niantic",
+    "company_name": "Niantic",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "nomic",
+    "company_name": "Nomic",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "nord-security",
+    "company_name": "Nord Security",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "notion",
+    "company_name": "Notion",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "oaknorth",
+    "company_name": "OakNorth",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ollama",
+    "company_name": "Ollama",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "openai",
+    "company_name": "OpenAI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "opensea",
+    "company_name": "OpenSea",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "oplabs",
+    "company_name": "OP Labs (Optimism)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "oyster",
+    "company_name": "Oyster",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "paddle",
+    "company_name": "Paddle",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "pandadoc",
+    "company_name": "PandaDoc",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "paradigm",
+    "company_name": "Paradigm",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "parity",
+    "company_name": "Parity",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "patreon",
+    "company_name": "Patreon",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "percona",
+    "company_name": "Percona",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "perplexity",
+    "company_name": "Perplexity",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "persona",
+    "company_name": "Persona",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "pesto",
+    "company_name": "Pesto Tech",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "phantom",
+    "company_name": "Phantom",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "physicalintelligence",
+    "company_name": "Physical Intelligence",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "pinecone",
+    "company_name": "Pinecone",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "plaid",
+    "company_name": "Plaid",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "plane",
+    "company_name": "Plane",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "pleo",
+    "company_name": "Pleo",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "poolside",
+    "company_name": "Poolside",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "posthog",
+    "company_name": "PostHog",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "prefect",
+    "company_name": "Prefect",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "qonto",
+    "company_name": "Qonto",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "quicknode",
+    "company_name": "QuickNode",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "quora",
+    "company_name": "Quora",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "railway",
+    "company_name": "Railway",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ramp",
+    "company_name": "Ramp",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "rasa",
+    "company_name": "Rasa",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "raycast",
+    "company_name": "Raycast",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "redis",
+    "company_name": "Redis",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "reducto",
+    "company_name": "Reducto",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "reka",
+    "company_name": "Reka",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "relevanceai",
+    "company_name": "Relevance AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "render",
+    "company_name": "Render",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "replit",
+    "company_name": "Replit",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "resend",
+    "company_name": "Resend",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "retell-ai",
+    "company_name": "Retell AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "rev",
+    "company_name": "Rev",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "revenuecat",
+    "company_name": "RevenueCat",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "river",
+    "company_name": "River",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "runpod",
+    "company_name": "RunPod",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "runway",
+    "company_name": "Runway",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sanity",
+    "company_name": "Sanity",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sardine",
+    "company_name": "Sardine",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "saronic",
+    "company_name": "Saronic",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sarvam",
+    "company_name": "Sarvam AI",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "satoshilabs",
+    "company_name": "SatoshiLabs (Trezor)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "secureframe",
+    "company_name": "Secureframe",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "semgrep",
+    "company_name": "Semgrep",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sentry",
+    "company_name": "Sentry",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sfcompute",
+    "company_name": "SF Compute",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "shield",
+    "company_name": "Shield AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sierra",
+    "company_name": "Sierra",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "signoz",
+    "company_name": "SigNoz",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "singular",
+    "company_name": "Singular",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "skydio",
+    "company_name": "Skydio",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "smallest",
+    "company_name": "Smallest.ai",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "snowflake",
+    "company_name": "Snowflake",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "snyk",
+    "company_name": "Snyk",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "socure",
+    "company_name": "Socure",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "solanalabs",
+    "company_name": "Solana Labs",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sorare",
+    "company_name": "Sorare",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "speakeasy",
+    "company_name": "Speakeasy",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "speechmatics",
+    "company_name": "Speechmatics",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "spendesk",
+    "company_name": "Spendesk",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "spotdraft",
+    "company_name": "SpotDraft",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "strava",
+    "company_name": "Strava",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "stream",
+    "company_name": "Stream",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "stytch",
+    "company_name": "Stytch",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "substack",
+    "company_name": "Substack",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "suno",
+    "company_name": "Suno",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "sunsama",
+    "company_name": "Sunsama",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "supabase",
+    "company_name": "Supabase",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "supercell",
+    "company_name": "Supercell",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "surfshark",
+    "company_name": "Surfshark",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "surge-ai",
+    "company_name": "Surge AI",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "surveymonkey",
+    "company_name": "SurveyMonkey",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "synthesia",
+    "company_name": "Synthesia",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "talkdesk",
+    "company_name": "Talkdesk",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "tavus",
+    "company_name": "Tavus",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "tekion",
+    "company_name": "Tekion",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "temporal",
+    "company_name": "Temporal",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "thinkific",
+    "company_name": "Thinkific",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "thought-machine",
+    "company_name": "Thought Machine",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "thoughtworks",
+    "company_name": "Thoughtworks",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "thumbtack",
+    "company_name": "Thumbtack",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "tldraw",
+    "company_name": "tldraw",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "triggerdev",
+    "company_name": "Trigger.dev",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "trm-labs",
+    "company_name": "TRM Labs",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "tsenta",
+    "company_name": "Tsenta",
+    "category": "indian"
+  },
+  {
+    "ats": "ashby",
+    "slug": "turnkey",
+    "company_name": "Turnkey",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "uipath",
+    "company_name": "UiPath",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "uniswap",
+    "company_name": "Uniswap",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "unstructured",
+    "company_name": "Unstructured",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "vanta",
+    "company_name": "Vanta",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "vapi",
+    "company_name": "Vapi",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "vastai",
+    "company_name": "Vast.ai",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "vultr",
+    "company_name": "Vultr",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "weaviate",
+    "company_name": "Weaviate",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "webflow",
+    "company_name": "Webflow",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "whoop",
+    "company_name": "Whoop",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "workos",
+    "company_name": "WorkOS",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "writer",
+    "company_name": "Writer",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "xero",
+    "company_name": "Xero",
+    "category": "big"
+  },
+  {
+    "ats": "ashby",
+    "slug": "ycombinator",
+    "company_name": "Y Combinator",
+    "category": "startup"
+  },
+  {
+    "ats": "ashby",
+    "slug": "zapier",
+    "company_name": "Zapier",
+    "category": "remote_first"
+  },
+  {
+    "ats": "ashby",
+    "slug": "zilliz",
+    "company_name": "Zilliz",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "addepar1",
+    "company_name": "Addepar",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "adyen",
+    "company_name": "Adyen",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "affirm",
+    "company_name": "Affirm",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "agoda",
+    "company_name": "Agoda",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "airbnb",
+    "company_name": "Airbnb",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "airship",
+    "company_name": "Airship",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "airtable",
+    "company_name": "Airtable",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "akunacapital",
+    "company_name": "Akuna Capital",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "algolia",
+    "company_name": "Algolia",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "alloy",
+    "company_name": "Alloy",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "anaplan",
+    "company_name": "Anaplan",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "anthropic",
+    "company_name": "Anthropic",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "appen",
+    "company_name": "Appen",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "appsflyer",
+    "company_name": "AppsFlyer",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "aptoslabs",
+    "company_name": "Aptos",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "arizeai",
+    "company_name": "Arize",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "asana",
+    "company_name": "Asana",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "assemblyai",
+    "company_name": "AssemblyAI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "astranis",
+    "company_name": "Astranis",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "attentive",
+    "company_name": "Attentive",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "backblaze",
+    "company_name": "Backblaze",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "billcom",
+    "company_name": "Bill.com",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "binance",
+    "company_name": "Binance",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bitgo",
+    "company_name": "BitGo",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bitmex",
+    "company_name": "BitMEX",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bitpanda",
+    "company_name": "Bitpanda",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bitwarden",
+    "company_name": "Bitwarden",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "block",
+    "company_name": "Block",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bloomreach",
+    "company_name": "Bloomreach",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "brave",
+    "company_name": "Brave",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "braze",
+    "company_name": "Braze",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "brex",
+    "company_name": "Brex",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "britive",
+    "company_name": "Britive",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bugcrowd",
+    "company_name": "Bugcrowd",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "buildkite",
+    "company_name": "Buildkite",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "bybit",
+    "company_name": "Bybit",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "c3iot",
+    "company_name": "C3.ai",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "calendly",
+    "company_name": "Calendly",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "calm",
+    "company_name": "Calm",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "canonical",
+    "company_name": "Canonical",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "careem",
+    "company_name": "Careem",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "carta",
+    "company_name": "Carta",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "carvana",
+    "company_name": "Carvana",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "celigo",
+    "company_name": "Celigo",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "celonis",
+    "company_name": "Celonis",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "chainguard",
+    "company_name": "Chainguard",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "checkr",
+    "company_name": "Checkr",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "chime",
+    "company_name": "Chime",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "circleci",
+    "company_name": "CircleCI",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "cloudflare",
+    "company_name": "Cloudflare",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "cloudsek",
+    "company_name": "CloudSEK",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "cockroachlabs",
+    "company_name": "Cockroach Labs",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "coinbase",
+    "company_name": "Coinbase",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "collibra",
+    "company_name": "Collibra",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "commerceiq",
+    "company_name": "CommerceIQ",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "commvault",
+    "company_name": "Commvault",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "consensys",
+    "company_name": "Consensys (MetaMask)",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "contentful",
+    "company_name": "Contentful",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "contentstack",
+    "company_name": "Contentstack",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "coreweave",
+    "company_name": "CoreWeave",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "coursera",
+    "company_name": "Coursera",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "cresta",
+    "company_name": "Cresta",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "cultureamp",
+    "company_name": "Culture Amp",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "customerio",
+    "company_name": "Customer.io",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "dagsterlabs",
+    "company_name": "Dagster",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "dashlane",
+    "company_name": "Dashlane",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "databricks",
+    "company_name": "Databricks",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "datacamp",
+    "company_name": "DataCamp",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "datadog",
+    "company_name": "Datadog",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "dataiku",
+    "company_name": "Dataiku",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "deliveroo",
+    "company_name": "Deliveroo",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "descript",
+    "company_name": "Descript",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "devrev",
+    "company_name": "DevRev",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "dialpad",
+    "company_name": "Dialpad",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "discord",
+    "company_name": "Discord",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "doordashusa",
+    "company_name": "DoorDash",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "dropbox",
+    "company_name": "Dropbox",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "druva",
+    "company_name": "Druva",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "duolingo",
+    "company_name": "Duolingo",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "edb",
+    "company_name": "EDB",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "elastic",
+    "company_name": "Elastic",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "endorlabs",
+    "company_name": "Endor Labs",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "epicgames",
+    "company_name": "Epic Games",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "expel",
+    "company_name": "Expel",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "faire",
+    "company_name": "Faire",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "fastly",
+    "company_name": "Fastly",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "fastspring",
+    "company_name": "FastSpring",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "figma",
+    "company_name": "Figma",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "figureai",
+    "company_name": "Figure AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "filecoinfoundation",
+    "company_name": "Filecoin Foundation",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "fireblocks",
+    "company_name": "Fireblocks",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "five9",
+    "company_name": "Five9",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "fivetran",
+    "company_name": "Fivetran",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "flatironhealth",
+    "company_name": "Flatiron Health",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "flexport",
+    "company_name": "Flexport",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "flipside",
+    "company_name": "Flipside",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "flyzipline",
+    "company_name": "Zipline",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "formlabs",
+    "company_name": "Formlabs",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "foundit",
+    "company_name": "foundit",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "ginkgobioworks",
+    "company_name": "Ginkgo Bioworks",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gitlab",
+    "company_name": "GitLab",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "glance",
+    "company_name": "Glance",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gleanwork",
+    "company_name": "Glean",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gocardless",
+    "company_name": "GoCardless",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gomotive",
+    "company_name": "Motive",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gongio",
+    "company_name": "Gong",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "grafanalabs",
+    "company_name": "Grafana Labs",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gravitonresearchcapital",
+    "company_name": "Graviton Research Capital",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "groww",
+    "company_name": "Groww",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "gusto",
+    "company_name": "Gusto",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "hackerrank",
+    "company_name": "HackerRank",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "harnessinc",
+    "company_name": "Harness",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "hellofresh",
+    "company_name": "HelloFresh",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "heygen",
+    "company_name": "HeyGen",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "highradius",
+    "company_name": "HighRadius",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "honeycomb",
+    "company_name": "Honeycomb",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "hootsuite",
+    "company_name": "Hootsuite",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "hubspotjobs",
+    "company_name": "HubSpot",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "huntress",
+    "company_name": "Huntress",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "imbue",
+    "company_name": "Imbue",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "imc",
+    "company_name": "IMC Trading",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "imply",
+    "company_name": "Imply",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "inmobi",
+    "company_name": "InMobi",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "instacart",
+    "company_name": "Instacart",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "intercom",
+    "company_name": "Intercom (Fin)",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "island",
+    "company_name": "Island",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "isomorphiclabs",
+    "company_name": "Isomorphic Labs",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "janestreet",
+    "company_name": "Jane Street",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "jetbrains",
+    "company_name": "JetBrains",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "jfrog",
+    "company_name": "JFrog",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "jumpcrypto",
+    "company_name": "Jump Crypto",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "jumptrading",
+    "company_name": "Jump Trading",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "justworks",
+    "company_name": "Justworks",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "karat",
+    "company_name": "Karat",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "khanacademy",
+    "company_name": "Khan Academy",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "klaviyo",
+    "company_name": "Klaviyo",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "komodohealth",
+    "company_name": "Komodo Health",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "labelbox",
+    "company_name": "Labelbox",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "later",
+    "company_name": "Later",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lattice",
+    "company_name": "Lattice",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "launchdarkly",
+    "company_name": "LaunchDarkly",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lightmatter",
+    "company_name": "Lightmatter",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lightningai",
+    "company_name": "Lightning AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lightricks",
+    "company_name": "Lightricks",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lucidsoftware",
+    "company_name": "Lucid",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "lyft",
+    "company_name": "Lyft",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "make",
+    "company_name": "Make",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mattermost",
+    "company_name": "Mattermost",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "medium",
+    "company_name": "Medium",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mercari",
+    "company_name": "Mercari",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mercury",
+    "company_name": "Mercury",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "messari",
+    "company_name": "Messari",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mightynetworks",
+    "company_name": "Mighty Networks",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mirakl",
+    "company_name": "Mirakl",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mixpanel",
+    "company_name": "Mixpanel",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mongodb",
+    "company_name": "MongoDB",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "monzo",
+    "company_name": "Monzo",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "mozilla",
+    "company_name": "Mozilla",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "n26",
+    "company_name": "N26",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "nasdaq",
+    "company_name": "Nasdaq",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "nearfoundation",
+    "company_name": "Near",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "neo4j",
+    "company_name": "Neo4j",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "netlify",
+    "company_name": "Netlify",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "netradyne",
+    "company_name": "Netradyne",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "netskope",
+    "company_name": "Netskope",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "newrelic",
+    "company_name": "New Relic",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "nextdoor",
+    "company_name": "Nextdoor",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "nuro",
+    "company_name": "Nuro",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "observeai",
+    "company_name": "Observe.AI",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "okta",
+    "company_name": "Okta",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "okx",
+    "company_name": "OKX",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "openzeppelin",
+    "company_name": "OpenZeppelin",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "optiver",
+    "company_name": "Optiver",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "orcasecurity",
+    "company_name": "Orca Security",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "oscar",
+    "company_name": "Oscar Health",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "otterai",
+    "company_name": "Otter.ai",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "oura",
+    "company_name": "Oura",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pagerduty",
+    "company_name": "PagerDuty",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pantheon",
+    "company_name": "Pantheon",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "peloton",
+    "company_name": "Peloton",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pendo",
+    "company_name": "Pendo",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pingcap",
+    "company_name": "PingCAP (TiDB)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pinterest",
+    "company_name": "Pinterest",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "planetlabs",
+    "company_name": "Planet",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "planetscale",
+    "company_name": "PlanetScale",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "platformsh",
+    "company_name": "Upsun (Platform.sh)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "postscript",
+    "company_name": "Postscript",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "prolific",
+    "company_name": "Prolific",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "prophecysimpledatalabs",
+    "company_name": "Prophecy",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "proton",
+    "company_name": "Proton",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "pubnub",
+    "company_name": "PubNub",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "purestorage",
+    "company_name": "Pure Storage (Everpure)",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "qualtrics",
+    "company_name": "Qualtrics",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "razorpaysoftwareprivatelimited",
+    "company_name": "Razorpay",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "reddit",
+    "company_name": "Reddit",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "remotecom",
+    "company_name": "Remote",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "riotgames",
+    "company_name": "Riot Games",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "ripple",
+    "company_name": "Ripple",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "robinhood",
+    "company_name": "Robinhood",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "roblox",
+    "company_name": "Roblox",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "rocketchat",
+    "company_name": "Rocket.Chat",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "rubrik",
+    "company_name": "Rubrik",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "salesloft",
+    "company_name": "Salesloft",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sambanovasystems",
+    "company_name": "SambaNova",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "samsara",
+    "company_name": "Samsara",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "scaleai",
+    "company_name": "Scale AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "scopely",
+    "company_name": "Scopely",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sendbird",
+    "company_name": "Sendbird",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sigmacomputing",
+    "company_name": "Sigma Computing",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sigmoid",
+    "company_name": "Sigmoid",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "singlestore",
+    "company_name": "SingleStore",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "smartsheet",
+    "company_name": "Smartsheet",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "snorkelai",
+    "company_name": "Snorkel AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sofi",
+    "company_name": "SoFi",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "spacex",
+    "company_name": "SpaceX",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sproutsocial",
+    "company_name": "Sprout Social",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "squarepointcapital",
+    "company_name": "Squarepoint",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "squarespace",
+    "company_name": "Squarespace",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "stabilityai",
+    "company_name": "Stability AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "stackblitz",
+    "company_name": "StackBlitz (Bolt.new)",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "starburst",
+    "company_name": "Starburst",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "startree",
+    "company_name": "StarTree",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "storyblok",
+    "company_name": "Storyblok",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "stripe",
+    "company_name": "Stripe",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "sumologic",
+    "company_name": "Sumo Logic",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "synack",
+    "company_name": "Synack",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tailscale",
+    "company_name": "Tailscale",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tanium",
+    "company_name": "Tanium",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tavily",
+    "company_name": "Tavily",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tenstorrent",
+    "company_name": "Tenstorrent",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tide",
+    "company_name": "Tide",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "tines",
+    "company_name": "Tines",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "toast",
+    "company_name": "Toast",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "togetherai",
+    "company_name": "Together AI",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "torq",
+    "company_name": "Torq",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "towerresearchcapital",
+    "company_name": "Tower Research Capital",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "trivago",
+    "company_name": "Trivago",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "truecaller",
+    "company_name": "Truecaller",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "truefoundry",
+    "company_name": "TrueFoundry",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "trufflesecurity",
+    "company_name": "Truffle Security",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "turing",
+    "company_name": "Turing",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "twilio",
+    "company_name": "Twilio",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "twitch",
+    "company_name": "Twitch",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "typeface",
+    "company_name": "Typeface",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "typeform",
+    "company_name": "Typeform",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "uberfreight",
+    "company_name": "Uber Freight",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "upwork",
+    "company_name": "Upwork",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "vercel",
+    "company_name": "Vercel",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "veriff",
+    "company_name": "Veriff",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "verkada",
+    "company_name": "Verkada",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "vonage",
+    "company_name": "Vonage",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "wasabi",
+    "company_name": "Wasabi",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "waymo",
+    "company_name": "Waymo",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "wikimedia",
+    "company_name": "Wikimedia",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "wizinc",
+    "company_name": "Wiz",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "wolt",
+    "company_name": "Wolt",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "workato",
+    "company_name": "Workato",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "worldquant",
+    "company_name": "WorldQuant",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "wrike",
+    "company_name": "Wrike",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "xendit",
+    "company_name": "Xendit",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "yotpo",
+    "company_name": "Yotpo",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "youcom",
+    "company_name": "You.com",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "yugabyte",
+    "company_name": "Yugabyte",
+    "category": "remote_first"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zenoti",
+    "company_name": "Zenoti",
+    "category": "indian"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zetaglobal",
+    "company_name": "Zeta Global",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zinier",
+    "company_name": "Zinier",
+    "category": "startup"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zinnia",
+    "company_name": "Zinnia",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zscaler",
+    "company_name": "Zscaler",
+    "category": "big"
+  },
+  {
+    "ats": "greenhouse",
+    "slug": "zuora",
+    "company_name": "Zuora",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "100ms",
+    "company_name": "100ms",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "1inch",
+    "company_name": "1inch",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "Simfluent",
+    "company_name": "Simfluent",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "Sprinto",
+    "company_name": "Sprinto",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "acceldata",
+    "company_name": "Acceldata",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "activecampaign",
+    "company_name": "ActiveCampaign",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "alltrails",
+    "company_name": "AllTrails",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "ambergroup",
+    "company_name": "Amber Group",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "anchorage",
+    "company_name": "Anchorage",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "angellist",
+    "company_name": "AngelList",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "arcadia",
+    "company_name": "Arcadia",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "articulate",
+    "company_name": "Articulate",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "blablacar",
+    "company_name": "BlaBlaCar",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "brevo",
+    "company_name": "Brevo",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "brilliant",
+    "company_name": "Brilliant",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "celestia",
+    "company_name": "Celestia",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "certik",
+    "company_name": "CertiK",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "cloudinary",
+    "company_name": "Cloudinary",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "contentsquare",
+    "company_name": "Contentsquare",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "coupa",
+    "company_name": "Coupa",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "cred",
+    "company_name": "CRED",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "crypto",
+    "company_name": "Crypto.com",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "dexcarehealth",
+    "company_name": "DexCare",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "doxel",
+    "company_name": "Doxel",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "dozee",
+    "company_name": "Dozee",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "educative",
+    "company_name": "Educative",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "epifi",
+    "company_name": "Fi Money (epiFi)",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "ethena",
+    "company_name": "Ethena",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "fampay",
+    "company_name": "FamPay",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "gate",
+    "company_name": "Gate.io",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "gohighlevel",
+    "company_name": "HighLevel",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "gushwork",
+    "company_name": "Gushwork",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "hevodata",
+    "company_name": "Hevo Data",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "highspot",
+    "company_name": "Highspot",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "jito",
+    "company_name": "Jito",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "kenko",
+    "company_name": "Kenko",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "keyloop",
+    "company_name": "Keyloop",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "kinsta",
+    "company_name": "Kinsta",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "klearnow",
+    "company_name": "KlearNow",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "levelai",
+    "company_name": "Level AI",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "logrocket",
+    "company_name": "LogRocket",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "lyrahealth",
+    "company_name": "Lyra Health",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "meesho",
+    "company_name": "Meesho",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "metabase",
+    "company_name": "Metabase",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "mindtickle",
+    "company_name": "Mindtickle",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "netomi",
+    "company_name": "Netomi",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "nielsen",
+    "company_name": "Nielsen",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "ninjavan",
+    "company_name": "Ninja Van",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "nium",
+    "company_name": "Nium",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "offchainlabs",
+    "company_name": "Offchain Labs (Arbitrum)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "okendo",
+    "company_name": "Okendo",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "omnisend",
+    "company_name": "Omnisend",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "onit",
+    "company_name": "Onit",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "outreach",
+    "company_name": "Outreach",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "palantir",
+    "company_name": "Palantir",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "paytm",
+    "company_name": "Paytm",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "pipedream",
+    "company_name": "Pipedream",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "pipedrive",
+    "company_name": "Pipedrive",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "pocketfm",
+    "company_name": "Pocket FM",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "revefi",
+    "company_name": "Revefi",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "safe",
+    "company_name": "Safe Security",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "saviynt",
+    "company_name": "Saviynt",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "scaleway",
+    "company_name": "Scaleway",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "smart-working-solutions",
+    "company_name": "Smart Working Solutions",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "snaplogic",
+    "company_name": "SnapLogic",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "sonarsource",
+    "company_name": "SonarSource",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "sonatype",
+    "company_name": "Sonatype",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "spotify",
+    "company_name": "Spotify",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "swile",
+    "company_name": "Swile",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "tala",
+    "company_name": "Tala",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "tecton",
+    "company_name": "Tecton",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "text",
+    "company_name": "Text (LiveChat)",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "tinybird",
+    "company_name": "Tinybird",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "toptal",
+    "company_name": "Toptal",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "valgenesis",
+    "company_name": "ValGenesis",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "veeva",
+    "company_name": "Veeva",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "wealthfront",
+    "company_name": "Wealthfront",
+    "category": "big"
+  },
+  {
+    "ats": "lever",
+    "slug": "whereby",
+    "company_name": "Whereby",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "zaimler",
+    "company_name": "Zaimler",
+    "category": "startup"
+  },
+  {
+    "ats": "lever",
+    "slug": "zerion",
+    "company_name": "Zerion",
+    "category": "remote_first"
+  },
+  {
+    "ats": "lever",
+    "slug": "zeta",
+    "company_name": "Zeta",
+    "category": "indian"
+  },
+  {
+    "ats": "lever",
+    "slug": "zoox",
+    "company_name": "Zoox",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "BoschGroup",
+    "company_name": "Bosch",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "Freshworks",
+    "company_name": "Freshworks",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "NielsenIQ",
+    "company_name": "NielsenIQ",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "Ubisoft2",
+    "company_name": "Ubisoft",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "WesternDigital",
+    "company_name": "Western Digital",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "canva",
+    "company_name": "Canva",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "captainfresh",
+    "company_name": "Captain Fresh",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "cloudfactory",
+    "company_name": "CloudFactory",
+    "category": "startup"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "deliveryhero",
+    "company_name": "Delivery Hero",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "grab",
+    "company_name": "Grab",
+    "category": "big"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "invisibletechnologies",
+    "company_name": "Invisible Technologies",
+    "category": "startup"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "ixigo",
+    "company_name": "ixigo",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "kredx",
+    "company_name": "KredX",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "lokal",
+    "company_name": "Lokal",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "optimizely",
+    "company_name": "Optimizely",
+    "category": "startup"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "phonepelimited",
+    "company_name": "PhonePe",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "shipsy",
+    "company_name": "Shipsy",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "swiggy",
+    "company_name": "Swiggy",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "timedoctor",
+    "company_name": "Time Doctor",
+    "category": "remote_first"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "vegrow",
+    "company_name": "Vegrow",
+    "category": "indian"
+  },
+  {
+    "ats": "smartrecruiters",
+    "slug": "wise",
+    "company_name": "Wise",
+    "category": "big"
+  },
+  {
+    "ats": "workable",
+    "slug": "blueground",
+    "company_name": "Blueground",
+    "category": "startup"
+  },
+  {
+    "ats": "workable",
+    "slug": "epignosis",
+    "company_name": "Epignosis",
+    "category": "remote_first"
+  },
+  {
+    "ats": "workable",
+    "slug": "huggingface",
+    "company_name": "Hugging Face",
+    "category": "startup"
+  },
+  {
+    "ats": "workable",
+    "slug": "orfium",
+    "company_name": "Orfium",
+    "category": "remote_first"
+  },
+  {
+    "ats": "workable",
+    "slug": "persado",
+    "company_name": "Persado",
+    "category": "startup"
+  },
+  {
+    "ats": "workable",
+    "slug": "skroutz",
+    "company_name": "Skroutz",
+    "category": "startup"
+  },
+  {
+    "ats": "workable",
+    "slug": "upstream",
+    "company_name": "Upstream",
+    "category": "startup"
+  }
+]

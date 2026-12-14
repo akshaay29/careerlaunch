@@ -5,14 +5,17 @@ System (``collected_by`` None).
 
 * :func:`collect_boards` (the ``listings.collect_boards`` job): one slice of a board pass. It
   reads at most ``BOARD_BATCH_SIZE`` enabled boards after the ``after_id`` cursor,
-  ``BOARD_CONCURRENCY`` at a time, and starts no new slice of boards after
-  ``BOARD_JOB_BUDGET_SECONDS``. Board status is committed per slice. The kept drafts are
-  ingested in one call, so one ``ListingsIngested`` per job. While boards remain, it
-  re-enqueues itself as ``listings.collect_boards:pass:<pass_id>:<cursor>``; the last job
-  closes the pass (``source_passes``). A repeat (at-least-once delivery) re-reads the same
-  boards, and the upsert makes that a no-op.
+  ``BOARD_CONCURRENCY`` at a time, each under ``BOARD_READ_TIMEOUT_SECONDS`` (details
+  included). It starts no new chunk after its budget: ``BOARD_JOB_BUDGET_SECONDS``, cut to
+  what is left of the running drain. Each chunk commits its board status, pass counts and
+  ingest together. While boards remain, it re-enqueues itself as
+  ``listings.collect_boards:pass:<pass_id>:<cursor>``; the last job closes the pass
+  (``source_passes``) and settles auto-disable. The scheduled first job's ``pass_id`` is
+  derived from the UTC date, so a retried first job joins the same pass. A repeated job
+  (at-least-once delivery) re-reads the same boards and counts nothing twice.
 * :func:`collect_aggregators` (``listings.collect_aggregators``, every 12 h): each enabled
-  aggregator once, with its own pass row.
+  aggregator once, with its own pass row; an aggregator read less than
+  ``AGGREGATOR_MIN_INTERVAL`` ago is skipped (a retried job does not hit it again).
 
 Ops counts: ``listings.boards_collected`` per board job, ``listings.board_pass_finished`` per
 pass, and ``listings.aggregators_collected`` per aggregator. They hold boards ok/failed/
@@ -27,10 +30,13 @@ import time
 import uuid
 from collections import Counter
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
-from app.core.jobs import enqueue
+from app.core.jobs import drain_time_left, enqueue
 from app.core.ops import record_event
 from app.modules.listings import relevance, repo
 from app.modules.listings.models import CompanyBoard
@@ -38,11 +44,13 @@ from app.modules.listings.tasks import COLLECT_BOARDS
 from app.ports.job_board import (
     AGGREGATOR_SOURCES,
     ATS_SOURCES,
+    TRANSIENT_ERRORS,
     Board,
     BoardFetchError,
     JobBoardClient,
     Posting,
     get_job_board_client,
+    is_complete,
 )
 from app.ports.source_adapter import ListingDraft
 
@@ -53,6 +61,16 @@ BOARDS_EVENT = "listings.boards_collected"
 PASS_FINISHED_EVENT = "listings.board_pass_finished"
 AGGREGATORS_EVENT = "listings.aggregators_collected"
 
+# One board read, its detail calls included, never takes longer than this.
+BOARD_READ_TIMEOUT_SECONDS = 40.0
+# Details stop this long before the read's timeout, so a slow detail never loses the list.
+DETAIL_MARGIN_SECONDS = 5.0
+# Left of the drain after the last chunk: its ingest, commit and the continuation.
+DRAIN_MARGIN_SECONDS = 15.0
+# An aggregator read more recently than this is skipped (the job runs every 12 h).
+AGGREGATOR_MIN_INTERVAL = timedelta(hours=11, minutes=30)
+_PASS_NAMESPACE = uuid.UUID("0193a6c0-0000-7000-8000-000000000022")
+
 
 @dataclass
 class Tally:
@@ -62,28 +80,46 @@ class Tally:
     kept: list[ListingDraft] = field(default_factory=list)
     rejected: Counter[str] = field(default_factory=Counter)
     details: int = 0
+    complete: bool = True
 
 
 async def filter_postings(
-    client: JobBoardClient, board: Board | None, postings: list[Posting], *, detail_max: int
+    client: JobBoardClient,
+    board: Board | None,
+    postings: list[Posting],
+    *,
+    detail_max: int,
+    deadline: float | None = None,
 ) -> Tally:
     """Keep the relevant postings (see ``relevance``), with descriptions fetched for at most
-    ``detail_max`` kept postings whose list had none."""
-    tally = Tally(fetched=len(postings))
+    ``detail_max`` kept postings whose list had none, and none after ``deadline``
+    (``time.monotonic()``). A detail that fails in any way keeps the posting as it was. The
+    postings list is emptied afterwards, so the rejected ones (and their descriptions) can be
+    freed at once."""
+    tally = Tally(fetched=len(postings), complete=is_complete(postings))
+    india_board = board is not None and board.category == "indian"
     for posting in postings:
         draft = posting.draft
         reason = relevance.rejection(
             draft.title, draft.location_raw, remote=posting.remote,
-            entry_level=posting.entry_level,
-            india_board=board is not None and board.category == "indian",
+            entry_level=posting.entry_level, india_board=india_board,
         )
         if reason is not None:
             tally.rejected[reason] += 1
             continue
-        if posting.needs_detail and board is not None and tally.details < detail_max:
+        if (
+            posting.needs_detail
+            and board is not None
+            and tally.details < detail_max
+            and (deadline is None or time.monotonic() < deadline)
+        ):
             tally.details += 1
-            posting = await client.describe(board, posting)
+            try:
+                posting = await client.describe(board, posting)
+            except Exception:  # describe never raises by contract; an adapter bug still won't
+                logger.warning("board_detail_crashed", extra={"ats": board.ats})
         tally.kept.append(posting.draft)
+    postings.clear()
     return tally
 
 
@@ -105,6 +141,26 @@ def _board(row: CompanyBoard) -> Board:
     )
 
 
+def scheduled_pass_id(now: datetime | None = None) -> uuid.UUID:
+    """The pass id of the scheduled (first) board job: one per UTC day, so a retried first
+    job joins the same pass instead of starting another."""
+    day = (now or datetime.now(UTC)).astimezone(UTC).date().isoformat()
+    return uuid.uuid5(_PASS_NAMESPACE, f"boards:{day}")
+
+
+def _job_deadline(started: float, budget: float) -> float:
+    """When the job starts no new chunk: its own budget, cut so the last chunk (at most one
+    board timeout) and the wrap-up still end inside the running drain."""
+    deadline = started + budget
+    left = drain_time_left()
+    if left is not None:
+        deadline = min(
+            deadline,
+            time.monotonic() + left - BOARD_READ_TIMEOUT_SECONDS - DRAIN_MARGIN_SECONDS,
+        )
+    return deadline
+
+
 @dataclass
 class BoardJobResult:
     boards: int = 0
@@ -120,14 +176,57 @@ class BoardJobResult:
 async def _read_board(
     client: JobBoardClient, board: Board, detail_max: int
 ) -> Tally | BoardFetchError:
+    started = time.monotonic()
     try:
-        postings = await client.list_board(board)
+        async with asyncio.timeout(BOARD_READ_TIMEOUT_SECONDS):
+            postings = await client.list_board(board)
+            return await filter_postings(
+                client,
+                board,
+                postings,
+                detail_max=detail_max,
+                deadline=started + BOARD_READ_TIMEOUT_SECONDS - DETAIL_MARGIN_SECONDS,
+            )
+    except TimeoutError:
+        return BoardFetchError("timeout")
     except BoardFetchError as exc:
         return exc
     except Exception:  # an adapter bug must not stop the pass; count it as a bad payload
         logger.exception("board_read_crashed", extra={"ats": board.ats})
         return BoardFetchError("bad_payload")
-    return await filter_postings(client, board, postings, detail_max=detail_max)
+
+
+async def _close_pass(
+    session: AsyncSession, pass_id: uuid.UUID, disable_after: int
+) -> repo.FinishedPass:
+    finished = await repo.finish_pass(session, pass_id, disable_after=disable_after)
+    if finished.rows:
+        await record_event(
+            session,
+            PASS_FINISHED_EVENT,
+            entity_type="boards",
+            entity_id=pass_id,
+            counts={
+                "sources": len(finished.rows),
+                "succeeded": sum(1 for p in finished.rows if p.succeeded),
+                "boards_ok": sum(p.ok for p in finished.rows),
+                "boards_failed": sum(p.failed for p in finished.rows),
+                "boards_disabled": finished.disabled,
+            },
+        )
+    if finished.disabled:
+        logger.warning("boards_disabled", extra={"count": finished.disabled})
+    return finished
+
+
+async def _stop_continuation(pass_id: uuid.UUID | None, reason: str) -> None:
+    """Collection was switched off mid-pass: close the pass so it does not hang open."""
+    await _skip(reason, "boards")
+    if pass_id is None:
+        return
+    async with get_sessionmaker()() as session:
+        await _close_pass(session, pass_id, get_settings().board_disable_after_failures)
+        await session.commit()
 
 
 async def collect_boards(
@@ -136,77 +235,88 @@ async def collect_boards(
     """One board job (see the module doc). Returns None when collection is switched off."""
     settings = get_settings()
     if not settings.board_collection_enabled:
-        await _skip("disabled", "boards")
+        await _stop_continuation(pass_id, "disabled")
         return None
     ats = await _enabled_sources(ATS_SOURCES)
     if not ats:
-        await _skip("source_disabled", "boards")
+        await _stop_continuation(pass_id, "source_disabled")
         return None
-    pass_id = pass_id or uuid.uuid7()
+    pass_id = pass_id or scheduled_pass_id()
     async with get_sessionmaker()() as session:
         rows = await repo.boards_after(
             session, after_id=after_id, limit=settings.board_batch_size, ats=ats
         )
+    # Imported here: service imports tasks, and collection is imported by tasks.
+    from app.modules.listings import service
+
     result = BoardJobResult(cursor=after_id)
     rejected: Counter[str] = Counter()
-    fetched = details = 0
-    kept: list[ListingDraft] = []
+    fetched = details = kept = duplicates = created = refused = 0
     started = time.monotonic()
+    deadline = _job_deadline(started, settings.board_job_budget_seconds)
     client = get_job_board_client()
     stopped_early = False
     try:
         step = settings.board_concurrency
         for start in range(0, len(rows), step):
-            if time.monotonic() - started >= settings.board_job_budget_seconds:
+            if time.monotonic() >= deadline:
                 stopped_early = True
                 break
             chunk = rows[start : start + step]
             reads = await asyncio.gather(
-                *(_read_board(client, _board(r), settings.board_detail_max) for r in chunk)
+                *(_read_board(client, _board(r), settings.board_detail_max) for r in chunk),
+                return_exceptions=True,
             )
-            per_source: dict[str, list[int]] = {}
+            ids: dict[str, tuple[list[int], list[int]]] = {}
+            drafts: list[ListingDraft] = []
             async with get_sessionmaker()() as session:
                 for row, read in zip(chunk, reads, strict=True):
-                    counts = per_source.setdefault(row.ats, [0, 0])
+                    ok_ids, failed_ids = ids.setdefault(row.ats, ([], []))
+                    if isinstance(read, BaseException) and not isinstance(read, BoardFetchError):
+                        read = BoardFetchError("bad_payload")
                     if isinstance(read, BoardFetchError):
-                        counts[1] += 1
+                        failed_ids.append(row.id)
                         result.failed += 1
-                        if await repo.board_failed(
+                        await repo.board_failed(
                             session,
                             row.id,
+                            pass_id=pass_id,
                             error=read.kind,
-                            disable_after=settings.board_disable_after_failures,
-                        ):
-                            result.disabled += 1
-                            logger.warning(
-                                "board_disabled", extra={"ats": row.ats, "board_id": row.id}
-                            )
+                            counts=read.kind not in TRANSIENT_ERRORS,
+                        )
                         continue
-                    counts[0] += 1
+                    ok_ids.append(row.id)
                     result.ok += 1
-                    await repo.board_ok(session, row.id)
+                    await repo.board_ok(session, row.id, complete=read.complete)
                     fetched += read.fetched
                     details += read.details
                     rejected.update(read.rejected)
-                    kept.extend(read.kept)
-                for source, (ok, failed) in per_source.items():
+                    drafts.extend(read.kept)
+                for source, (ok_ids, failed_ids) in ids.items():
                     await repo.pass_add(
-                        session, pass_id=pass_id, source=source, ok=ok, failed=failed
+                        session,
+                        pass_id=pass_id,
+                        source=source,
+                        ok_ids=ok_ids,
+                        failed_ids=failed_ids,
                     )
+                if drafts:
+                    counts = await service.ingest_drafts(session, drafts, collected_by=None)
+                    result.ingested += counts.listings
+                    created += counts.created
+                    refused += counts.rejected
+                    duplicates += counts.duplicates
+                    kept += len(drafts)
                 await session.commit()
+            del drafts, reads
             result.boards += len(chunk)
             result.cursor = chunk[-1].id
     finally:
         await client.aclose()
 
-    # Imported here: service imports tasks, and collection is imported by tasks.
-    from app.modules.listings import service
-
     more = stopped_early or len(rows) == settings.board_batch_size
     async with get_sessionmaker()() as session:
-        counts = await service.ingest_drafts(session, kept, collected_by=None)
-        result.ingested = counts.listings
-        if more and result.boards > 0:
+        if more:
             await enqueue(
                 session,
                 COLLECT_BOARDS,
@@ -216,20 +326,11 @@ async def collect_boards(
             )
             result.continued = True
         else:
-            closed = await repo.finish_pass(session, pass_id)
-            result.finished_pass = True
-            await record_event(
-                session,
-                PASS_FINISHED_EVENT,
-                entity_type="boards",
-                entity_id=pass_id,
-                counts={
-                    "sources": len(closed),
-                    "succeeded": sum(1 for p in closed if p.succeeded),
-                    "boards_ok": sum(p.ok for p in closed),
-                    "boards_failed": sum(p.failed for p in closed),
-                },
+            finished = await _close_pass(
+                session, pass_id, settings.board_disable_after_failures
             )
+            result.finished_pass = True
+            result.disabled = finished.disabled
         await record_event(
             session,
             BOARDS_EVENT,
@@ -241,15 +342,15 @@ async def collect_boards(
                 "boards_failed": result.failed,
                 "boards_disabled": result.disabled,
                 "fetched": fetched,
-                "kept": len(kept),
+                "kept": kept,
                 "not_tech": rejected["not_tech"],
                 "too_senior": rejected["too_senior"],
                 "location": rejected["location"],
                 "details": details,
-                "duplicates": counts.duplicates,
-                "ingested": counts.listings,
-                "created": counts.created,
-                "rejected": counts.rejected,
+                "duplicates": duplicates,
+                "ingested": result.ingested,
+                "created": created,
+                "rejected": refused,
                 "cursor": result.cursor,
                 "elapsed_ms": int((time.monotonic() - started) * 1000),
             },
@@ -267,9 +368,68 @@ class AggregatorResult:
     ingested: int = 0
 
 
+def aggregator_pass_id(now: datetime | None = None) -> uuid.UUID:
+    """One aggregator pass per 12-hour UTC slot (a retried job joins the same pass)."""
+    moment = (now or datetime.now(UTC)).astimezone(UTC)
+    return uuid.uuid5(_PASS_NAMESPACE, f"aggregators:{moment.date().isoformat()}:{moment.hour // 12}")
+
+
+async def _collect_aggregator(
+    client: JobBoardClient, source: str, pass_id: uuid.UUID
+) -> AggregatorResult:
+    from app.modules.listings import service
+
+    started = time.monotonic()
+    error: str | None = None
+    try:
+        tally = await filter_postings(
+            client, None, await client.list_aggregator(source), detail_max=0
+        )
+    except BoardFetchError as exc:
+        error, tally = exc.kind, Tally()
+    except Exception:
+        logger.exception("aggregator_read_crashed", extra={"source": source})
+        error, tally = "bad_payload", Tally()
+    if error is not None:
+        logger.warning("aggregator_failed", extra={"source": source, "kind": error})
+    async with get_sessionmaker()() as session:
+        # An aggregator has no board: it counts as board 1 of its pass row.
+        await repo.pass_add(
+            session,
+            pass_id=pass_id,
+            source=source,
+            ok_ids=[1] if error is None else [],
+            failed_ids=[1] if error is not None else [],
+        )
+        counts = await service.ingest_drafts(session, tally.kept, collected_by=None)
+        await record_event(
+            session,
+            AGGREGATORS_EVENT,
+            entity_type=source,
+            entity_id=pass_id,
+            counts={
+                "ok": int(error is None),
+                "fetched": tally.fetched,
+                "kept": len(tally.kept),
+                "not_tech": tally.rejected["not_tech"],
+                "too_senior": tally.rejected["too_senior"],
+                "location": tally.rejected["location"],
+                "duplicates": counts.duplicates,
+                "ingested": counts.listings,
+                "created": counts.created,
+                "rejected": counts.rejected,
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            },
+        )
+        await session.commit()
+    return AggregatorResult(source, error is None, tally.fetched, len(tally.kept), counts.listings)
+
+
 async def collect_aggregators() -> list[AggregatorResult] | None:
     """Each enabled aggregator once (the ``listings.collect_aggregators`` job). One failing
-    aggregator never stops the others; its pass row is not succeeded."""
+    aggregator never stops the others; its pass row is not succeeded. An aggregator whose
+    last pass started under ``AGGREGATOR_MIN_INTERVAL`` ago is skipped. The pass is always
+    closed, whatever happened."""
     settings = get_settings()
     if not settings.aggregator_collection_enabled:
         await _skip("disabled", "aggregators")
@@ -278,63 +438,26 @@ async def collect_aggregators() -> list[AggregatorResult] | None:
     if not sources:
         await _skip("source_disabled", "aggregators")
         return None
-    from app.modules.listings import service
-
-    pass_id = uuid.uuid7()
+    pass_id = aggregator_pass_id()
     results: list[AggregatorResult] = []
     client = get_job_board_client()
     try:
         for source in sources:
-            started = time.monotonic()
-            error: str | None = None
-            try:
-                tally = await filter_postings(
-                    client, None, await client.list_aggregator(source), detail_max=0
-                )
-            except BoardFetchError as exc:
-                error, tally = exc.kind, Tally()
-            except Exception:
-                logger.exception("aggregator_read_crashed", extra={"source": source})
-                error, tally = "bad_payload", Tally()
-            if error is not None:
-                logger.warning("aggregator_failed", extra={"source": source, "kind": error})
             async with get_sessionmaker()() as session:
-                await repo.pass_add(
-                    session,
-                    pass_id=pass_id,
-                    source=source,
-                    ok=int(error is None),
-                    failed=int(error is not None),
-                )
-                counts = await service.ingest_drafts(session, tally.kept, collected_by=None)
-                await record_event(
-                    session,
-                    AGGREGATORS_EVENT,
-                    entity_type=source,
-                    entity_id=pass_id,
-                    counts={
-                        "ok": int(error is None),
-                        "fetched": tally.fetched,
-                        "kept": len(tally.kept),
-                        "not_tech": tally.rejected["not_tech"],
-                        "too_senior": tally.rejected["too_senior"],
-                        "location": tally.rejected["location"],
-                        "duplicates": counts.duplicates,
-                        "ingested": counts.listings,
-                        "created": counts.created,
-                        "rejected": counts.rejected,
-                        "elapsed_ms": int((time.monotonic() - started) * 1000),
-                    },
-                )
-                await session.commit()
-            results.append(
-                AggregatorResult(
-                    source, error is None, tally.fetched, len(tally.kept), counts.listings
-                )
-            )
+                last = await repo.last_pass_start(session, source)
+            if last is not None and datetime.now(UTC) - last < AGGREGATOR_MIN_INTERVAL:
+                logger.info("aggregator_recent", extra={"source": source})
+                continue
+            try:
+                results.append(await _collect_aggregator(client, source, pass_id))
+            except Exception:  # e.g. the database refused the batch: the others still run
+                logger.exception("aggregator_collect_failed", extra={"source": source})
+                results.append(AggregatorResult(source, False))
     finally:
-        await client.aclose()
-    async with get_sessionmaker()() as session:
-        await repo.finish_pass(session, pass_id)
-        await session.commit()
+        try:
+            await client.aclose()
+        finally:
+            async with get_sessionmaker()() as session:
+                await repo.finish_pass(session, pass_id)
+                await session.commit()
     return results

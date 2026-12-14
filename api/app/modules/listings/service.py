@@ -182,11 +182,21 @@ async def _upsert(
             raise ListingBlockedError
         key, copies = await _pool_copies(session, draft)
         rank = fingerprints.precedence(draft.source) or 0
-        for copy in copies:
-            if (fingerprints.precedence(copy.source) or 0) >= rank:
-                # Another Source's copy wins (ATS > aggregator > LinkedIn): keep it alive.
-                await repo.touch_seen(session, copy.listing_id)
-                return repo.UpsertResult(copy.listing_id, False, None, duplicate=True)
+        winner = next(
+            (c for c in copies if (fingerprints.precedence(c.source) or 0) >= rank), None
+        )
+        if winner is not None:
+            # Another Source's copy wins (ATS > aggregator > LinkedIn). The winner is never
+            # touched (only its own Source keeps it alive). This draft's own row, e.g. a
+            # LinkedIn row stored before fingerprints existed, leaves the pool, unless it is
+            # pinned: then it is upserted as usual so its ``last_seen_at`` keeps moving.
+            own = await repo.own_row(
+                session, source=draft.source, source_job_id=draft.source_job_id
+            )
+            if own is None or own.pin_count == 0:
+                if own is not None and own.visibility_owner_id is None:
+                    await repo.supersede(session, [own.listing_id])
+                return repo.UpsertResult(winner.listing_id, False, None, duplicate=True)
         result = await repo.upsert_listing(
             session,
             source=draft.source,
@@ -206,9 +216,10 @@ async def _upsert(
             contributes_to_pool=contributes_to_pool,
             fingerprint=key,
         )
-        if copies and result.visibility_owner_id is None:
+        lower = [c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank]
+        if lower and result.visibility_owner_id is None:
             # This copy outranks the others: they leave the feed (a pinned one stays).
-            await repo.supersede(session, [c.listing_id for c in copies])
+            await repo.supersede(session, lower)
         return result
     except DBAPIError as exc:
         # ``from None``: the DBAPIError's text includes the bind parameters.
