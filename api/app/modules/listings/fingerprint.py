@@ -53,7 +53,7 @@ _INDIA_PLACES = (
 # A trailing "(Remote)", "- Remote", ", Bengaluru", "(Hybrid - Pune)" qualifier.
 _TITLE_QUALIFIER = re.compile(
     rf"\s*(?:[\(\[]\s*(?:{_WORK_MODE}|{_INDIA_PLACES})[^\)\]]*[\)\]]"
-    rf"|\s[-–—|,]\s*(?:{_WORK_MODE}|{_INDIA_PLACES})\b.*)\s*$",
+    rf"|\s*[-–—|,]\s*(?:{_WORK_MODE}|{_INDIA_PLACES})\b.*)\s*$",
     re.IGNORECASE,
 )
 _INDIA = re.compile(rf"\b(?:{_INDIA_PLACES})\b", re.IGNORECASE)

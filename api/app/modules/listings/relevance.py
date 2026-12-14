@@ -29,10 +29,11 @@ NOT_TECH_PHRASES: tuple[str, ...] = (
     "sales engineer", "solutions engineer", "solution engineer", "support engineer",
     "customer engineer", "field engineer", "pre-sales", "presales", "civil", "mechanical",
     "electrical", "hvac", "recruiter", "recruiting", "talent", "account executive",
-    "account manager", "marketing", "sales", "business development", "customer success",
-    "legal", "counsel", "finance", "accountant", "hr ", "human resources", "designer",
-    "content", "writer", "copywriter", "data entry", "annotat", "tutor", "trainer",
-    "ai training", "evaluator", "rater", "transcription",
+    "account manager", "marketing", "marketer", "sales", "business development",
+    "customer success", "legal", "counsel", "finance", "financial", "accountant",
+    "accounting", "hr", "human resources", "designer", "content", "writer", "copywriter",
+    "data entry", "annotation", "annotator", "tutor", "trainer", "ai training", "evaluator",
+    "rater", "transcription", "video editor", "compliance", "interpreter", "translator",
 )
 # A title whose only tech word is "data" must also be one of these roles.
 DATA_ROLE_WORDS: tuple[str, ...] = (
@@ -93,7 +94,7 @@ def _pattern(words: tuple[str, ...]) -> re.Pattern[str]:
 
 
 _TECH = _pattern(TECH_KEYWORDS)
-_NOT_TECH = re.compile("|".join(re.escape(p) for p in NOT_TECH_PHRASES), re.IGNORECASE)
+_NOT_TECH = _pattern(NOT_TECH_PHRASES)
 _DATA_ROLE = _pattern(DATA_ROLE_WORDS)
 _SENIOR = _pattern(SENIOR_KEYWORDS)
 _JUNIOR = _pattern(JUNIOR_KEYWORDS)
