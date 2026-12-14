@@ -311,7 +311,8 @@ async def _check_schedules(db: MaintenanceDb) -> None:
 
     db.execute(
         "UPDATE app.schedules SET next_run_at = now() - interval '1 minute' "
-        "WHERE kind LIKE 'listings.%'"
+        "WHERE kind = ANY(%s)",
+        (KINDS,),
     )
     assert await jobs.scheduler_tick() == 4
     queued = {
