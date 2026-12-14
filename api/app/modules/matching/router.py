@@ -9,6 +9,8 @@ Student's first feed open queues their first recompute.
 import uuid
 from typing import Annotated, Literal
 
+from pydantic import StringConstraints
+
 from fastapi import APIRouter, BackgroundTasks, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -136,6 +138,9 @@ async def get_feed(
     location: Annotated[str | None, Query(min_length=1, max_length=100)] = None,
     remote: bool = False,
     sort: Literal["score", "newest"] = "score",
+    source: Annotated[
+        list[Annotated[str, StringConstraints(max_length=32)]] | None, Query(max_length=20)
+    ] = None,
 ) -> Feed:
     """My Listings ranked by Match Score, best first. Only Listings I can see that have not
     expired; those under my threshold only with ``show_below_threshold``. Before my scores are
@@ -145,7 +150,9 @@ async def get_feed(
     with no job type matches only when none is given), ``location`` (a case-insensitive
     substring of the location; surrounding whitespace is ignored, blank or with control
     characters is a 422) and ``remote`` (a heuristic: the location or title mentions
-    "remote", "work from home", "work-from-home" or "WFH"). ``sort``: ``score`` (best first) or ``newest`` (newest
+    "remote", "work from home", "work-from-home" or "WFH"), and ``source`` (repeatable, any of; a Source id such as
+    ``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown
+    one is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest
     ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
     came from."""
     page = await service.feed(
@@ -158,6 +165,7 @@ async def get_feed(
             job_types=tuple(dict.fromkeys(job_type or [])),
             location=service.feed_location(location),
             remote=remote,
+            sources=await service.feed_sources(session, source),
         ),
         sort=sort,
     )

@@ -60,6 +60,23 @@ class ListingOut(BaseModel):
         )
 
 
+class SourceOut(BaseModel):
+    """One Source of Listings. ``kind``: ``ats`` (a company's own career board, through its
+    job-board API), ``aggregator`` (a remote-job board: show "via <label>" with a followed
+    link to the Listing's ``url``, as its terms require), ``linkedin`` or ``manual``.
+    ``home_url``: the Source's site, for attribution (None for ``manual``)."""
+
+    id: str
+    label: str
+    kind: Literal["ats", "aggregator", "linkedin", "manual"]
+    enabled: bool
+    home_url: str | None
+
+
+class SourceList(BaseModel):
+    items: list[SourceOut]
+
+
 class ListingList(BaseModel):
     """Newest first. Pass ``next_cursor`` as ``cursor`` to get the next page (null = done)."""
 

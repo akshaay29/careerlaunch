@@ -496,6 +496,46 @@ async def search(
     return SearchPage([BrowseItem(listing, label) for listing, label in page], next_offset)
 
 
+SourceKind = str  # "ats" | "aggregator" | "linkedin" | "manual"
+# Attribution: each Source's own site (spec-multi-source-collection).
+SOURCE_HOME_URLS: dict[str, str] = {
+    "linkedin": "https://www.linkedin.com/jobs/",
+    "greenhouse": "https://www.greenhouse.com/",
+    "lever": "https://www.lever.co/",
+    "ashby": "https://www.ashbyhq.com/",
+    "smartrecruiters": "https://www.smartrecruiters.com/",
+    "workable": "https://www.workable.com/",
+    "remoteok": "https://remoteok.com/",
+    "himalayas": "https://himalayas.app/",
+    "jobicy": "https://jobicy.com/",
+}
+
+
+@dataclass(frozen=True)
+class SourceInfo:
+    id: str
+    label: str
+    kind: SourceKind
+    enabled: bool
+    home_url: str | None
+
+
+def source_kind(source_id: str) -> SourceKind:
+    if source_id in ATS_SOURCES:
+        return "ats"
+    if source_id in AGGREGATOR_SOURCES:
+        return "aggregator"
+    return "manual" if source_id == MANUAL_SOURCE else "linkedin"
+
+
+async def list_sources(session: AsyncSession) -> list[SourceInfo]:
+    """Every Source, by id, with its kind and attribution URL."""
+    return [
+        SourceInfo(s.id, s.label, source_kind(s.id), s.enabled, SOURCE_HOME_URLS.get(s.id))
+        for s in await repo.source_labels(session)
+    ]
+
+
 async def ensure_source(session: AsyncSession, source_id: str, label: str) -> None:
     """Create the Source (enabled) or refresh its label (used by the local seed)."""
     await repo.upsert_source(session, source_id, label)

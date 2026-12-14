@@ -513,6 +513,19 @@ FeedSort = repo.FeedSort
 NO_FILTERS = repo.NO_FILTERS
 
 INVALID_LOCATION = "must not be blank or contain control characters"
+INVALID_SOURCE = "is not a known Source"
+
+
+async def feed_sources(session: AsyncSession, values: list[str] | None) -> tuple[str, ...]:
+    """The feed's repeatable ``source`` filter, de-duplicated in order. A value that is not
+    a Source id is :class:`InvalidInputError` (422)."""
+    if not values:
+        return ()
+    known = {s.id for s in await listings_service.list_sources(session)}
+    unknown = [v for v in values if v not in known]
+    if unknown:
+        raise InvalidInputError(["query", "source"], INVALID_SOURCE)
+    return tuple(dict.fromkeys(values))
 
 
 def feed_location(value: str | None) -> str | None:
@@ -601,6 +614,8 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
     if filters.job_types and listing.job_type not in filters.job_types:
         return False
     if filters.location and not _contains(listing.location, filters.location):
+        return False
+    if filters.sources and listing.source not in filters.sources:
         return False
     return not filters.remote or any(
         _contains(text, word)
