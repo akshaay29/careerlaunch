@@ -75,6 +75,7 @@ async def filter_postings(
         reason = relevance.rejection(
             draft.title, draft.location_raw, remote=posting.remote,
             entry_level=posting.entry_level,
+            india_board=board is not None and board.category == "indian",
         )
         if reason is not None:
             tally.rejected[reason] += 1
@@ -99,7 +100,9 @@ async def _skip(reason: str, entity_type: str) -> None:
 
 
 def _board(row: CompanyBoard) -> Board:
-    return Board(ats=row.ats, slug=row.slug, company_name=row.company_name)
+    return Board(
+        ats=row.ats, slug=row.slug, company_name=row.company_name, category=row.category
+    )
 
 
 @dataclass

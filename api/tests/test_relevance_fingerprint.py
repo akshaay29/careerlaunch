@@ -24,6 +24,23 @@ KEPT = [
     ("Graduate Engineer Trainee", "Mumbai, Maharashtra", False),
     ("Software Lead Intern", "Pune", False),  # a junior marker wins over "lead"
     ("Applied AI Application Engineer", "Remote (Anywhere)", True),
+    ("Software Engineer, Financial Systems", "Bengaluru", False),  # a strong role word wins
+    ("Backend Engineer - Sales Platform", "Remote (Worldwide)", True),
+    ("Web 3.0 Developer", "Pune", False),  # a version number is not a level
+    ("Software Engineer Intern (PT)", "Remote", True),  # (PT) is part-time
+    ("Software Engineer", "Bombay", False),
+    ("Software Engineer", "Madras", False),
+    ("Software Engineer", "Calcutta", False),
+    ("Software Engineer", "Secunderabad", False),
+    ("Software Engineer", "Bhopal", False),
+    ("Software Engineer", "Mangaluru", False),
+    ("Software Engineer", "GIFT City, Gujarat", False),
+    ("Software Engineer", "Karnataka", False),
+    ("Software Engineer", "Tamil Nadu", False),
+    ("Engineering Manager Intern", "Pune", False),  # intern wins over manager
+    ("Platform Tech Lead Intern", "Remote (Worldwide)", True),
+    ("Software Engineer", "Remote - Anywhere", True),
+    ("Software Engineer", "Remote (IST)", True),
 ]
 
 REJECTED = [
@@ -50,6 +67,19 @@ REJECTED = [
     ("Open-Source ML Engineer - EMEA Remote", "Remote; Paris, France", True, "location"),
     ("Software Engineer", "Indianapolis, IN", False, "location"),
     ("Software Engineer", "Berlin", False, "location"),
+    ("Software Engineer", "Remote - United States", True, "location"),
+    ("Software Engineer", "Remote - Anywhere in the US", True, "location"),
+    ("Software Engineer", "Remote; Raleigh, NC", True, "location"),
+    ("Software Engineer", "Remote - California", True, "location"),
+    ("Software Engineer", "Remote (Worldwide); Texas", True, "location"),
+    ("Software Engineer", "Remote, Lisbon", True, "location"),
+    ("Junior Engineering Manager", "Pune", False, "too_senior"),  # manager: only intern wins
+    ("Associate Engineering Manager", "Remote", True, "too_senior"),
+    ("Engineer I Manager", "Pune", False, "too_senior"),  # bare "I" is not junior
+    ("Security Guard", "Bengaluru", False, "not_tech"),
+    ("Finance Data Analyst", "Pune", False, "not_tech"),
+    ("Sales Development Representative", "Remote", True, "not_tech"),
+    ("Software Engineer - AI Trainer", "Remote (Worldwide)", True, "not_tech"),
 ]
 
 
@@ -68,6 +98,18 @@ def test_entry_level_metadata_overrides_soft_senior_words() -> None:
     assert relevance.rejection("Lead Generation Engineer", "Pune", entry_level=True) is None
     assert relevance.rejection("Lead Generation Engineer", "Pune") == "too_senior"
     assert relevance.rejection("Senior Engineer", "Pune", entry_level=True) == "too_senior"
+
+
+def test_blank_location_on_an_indian_board_counts_as_india() -> None:
+    assert relevance.rejection("Software Engineer", "", india_board=True) is None
+    assert relevance.rejection("Software Engineer", "") == "location"
+    # Only a blank location: a named foreign city still fails.
+    assert relevance.rejection("Software Engineer", "Berlin", india_board=True) == "location"
+
+
+def test_soft_lead_needs_a_junior_marker_or_metadata() -> None:
+    assert relevance.rejection("Junior Team Lead Engineer", "Pune") is None
+    assert relevance.rejection("Team Lead Engineer", "Pune") == "too_senior"
 
 
 def test_internship_months_are_not_a_level() -> None:
@@ -102,6 +144,8 @@ def test_company_keeps_meaningful_words() -> None:
         ("Software Engineer - Bengaluru", "Software Engineer"),
         ("Backend Developer, Pune", "Backend Developer"),
         ("SDE-1", "sde 1"),
+        ("Software Engineer (Bombay)", "Software Engineer"),
+        ("Software Engineer - Karnataka", "Software Engineer"),
     ],
 )
 def test_title_normalization(a: str, b: str) -> None:
@@ -120,8 +164,12 @@ def test_titles_are_never_synonym_folded() -> None:
     [
         ("Remote (Worldwide)", "remote"),
         ("Remote; Bengaluru; India", "remote"),
-        ("Bengaluru, Karnataka, India", "in"),
-        ("Gurugram", "in"),
+        ("Bengaluru, Karnataka, India", "bengaluru"),
+        ("Bangalore", "bengaluru"),
+        ("Bombay, India", "mumbai"),
+        ("Gurgaon, Haryana", "gurugram"),
+        ("India", "in"),
+        ("Karnataka, India", "in"),
         ("San Francisco, CA", "san francisco"),
         ("", ""),
     ],
@@ -135,6 +183,9 @@ def test_fingerprint_matches_across_sources_and_needs_company_and_title() -> Non
     ats = fp.fingerprint("Stripe, Inc.", "Software Engineer, Intern", "Bengaluru")
     assert linkedin == ats and linkedin is not None
     assert fp.fingerprint("Stripe", "Software Engineer, Intern", "Remote") != linkedin
+    # India buckets by city: Bengaluru and Pune are different jobs; Bangalore is Bengaluru.
+    assert fp.fingerprint("Stripe", "Software Engineer, Intern", "Pune") != linkedin
+    assert fp.fingerprint("Stripe", "Software Engineer, Intern", "Bangalore, IN") == linkedin
     assert fp.fingerprint("", "Engineer", "Pune") is None
     assert fp.fingerprint("Acme", "  ", "Pune") is None
     assert len(fp.fingerprint("A" * 300, "B" * 300, "C") or "") <= fp.MAX_FINGERPRINT_CHARS
