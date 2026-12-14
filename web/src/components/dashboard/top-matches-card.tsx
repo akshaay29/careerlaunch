@@ -17,6 +17,7 @@ import {
   topMatchesFeedHref,
   topMatchesNotice,
 } from "@/lib/dashboard";
+import { SourceBadge } from "@/components/listings/listing-attribution";
 import { listingPath } from "@/lib/listings";
 import { enterDelayStyle, staggerDelay } from "@/lib/motion";
 
@@ -87,6 +88,11 @@ export function TopMatchesCard() {
               <p className="text-sm text-muted-foreground break-words">
                 {[item.company, item.location].filter(Boolean).join(" · ")}
               </p>
+              <SourceBadge
+                listing={item}
+                className="text-xs text-muted-foreground"
+                testId="top-match-source"
+              />
               <div>
                 {saved === null ? (
                   <SaveListingButton key="pending" listingId={item.id} />

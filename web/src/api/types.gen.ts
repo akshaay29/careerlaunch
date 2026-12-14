@@ -1411,6 +1411,47 @@ export type SkillRef = {
 };
 
 /**
+ * SourceList
+ */
+export type SourceList = {
+    /**
+     * Items
+     */
+    items: Array<SourceOut>;
+};
+
+/**
+ * SourceOut
+ *
+ * One Source of Listings. ``kind``: ``ats`` (a company's own career board, through its
+ * job-board API), ``aggregator`` (a remote-job board: show "via <label>" with a followed
+ * link to the Listing's ``url``, as its terms require), ``linkedin`` or ``manual``.
+ * ``home_url``: the Source's site, for attribution (None for ``manual``).
+ */
+export type SourceOut = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Kind
+     */
+    kind: 'ats' | 'aggregator' | 'linkedin' | 'manual';
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Home Url
+     */
+    home_url: string | null;
+};
+
+/**
  * SpendCapsInput
  *
  * New caps in USD: per-run 0.05 to 2.00, monthly 0.25 to 100, and monthly at least the
@@ -2413,6 +2454,22 @@ export type ListListingsResponses = {
 
 export type ListListingsResponse = ListListingsResponses[keyof ListListingsResponses];
 
+export type ListSourcesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/listings/sources';
+};
+
+export type ListSourcesResponses = {
+    /**
+     * Successful Response
+     */
+    200: SourceList;
+};
+
+export type ListSourcesResponse = ListSourcesResponses[keyof ListSourcesResponses];
+
 export type GetRefreshStatusData = {
     body?: never;
     path?: never;
@@ -2756,6 +2813,10 @@ export type GetFeedData = {
          * Sort
          */
         sort?: 'score' | 'newest';
+        /**
+         * Source
+         */
+        source?: Array<string> | null;
     };
     url: '/api/v1/feed';
 };

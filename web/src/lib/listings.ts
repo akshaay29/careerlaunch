@@ -15,24 +15,76 @@ export const LISTINGS_EMPTY_MESSAGE = "No Listings yet — new ones arrive as co
 /** The Source of Listings a Student added by hand (Epic 4): no job board to credit. */
 export const MANUAL_SOURCE = "manual";
 
-/** "via LinkedIn" attribution for a Listing's Source; null for a manual Listing. */
-export function sourceAttribution(
-  listing: Pick<ListingOut, "source" | "source_label">,
-): string | null {
-  return listing.source === MANUAL_SOURCE ? null : `via ${listing.source_label}`;
+/** Company career boards read through their ATS's public job-board API (the API's
+ * `kind: "ats"` Sources). */
+export const ATS_SOURCES: readonly string[] = [
+  "greenhouse",
+  "lever",
+  "ashby",
+  "smartrecruiters",
+  "workable",
+];
+/** Remote-job aggregators (`kind: "aggregator"`): their terms ask for a visible, followed
+ * link back to the job on their site, and for their name as the source. */
+export const AGGREGATOR_SOURCES: readonly string[] = ["remoteok", "himalayas", "jobicy"];
+
+export type SourceKind = "ats" | "aggregator" | "linkedin" | "manual";
+
+export function sourceKind(source: string): SourceKind {
+  if (ATS_SOURCES.includes(source)) return "ats";
+  if (AGGREGATOR_SOURCES.includes(source)) return "aggregator";
+  return source === MANUAL_SOURCE ? "manual" : "linkedin";
+}
+
+type Attributed = Pick<ListingOut, "source" | "source_label"> & {
+  company?: ListingOut["company"];
+};
+
+/**
+ * "via LinkedIn" attribution for a Listing's Source; "via Greenhouse · Stripe careers" for a
+ * company career board; null for a manual Listing.
+ */
+export function sourceAttribution(listing: Attributed): string | null {
+  if (listing.source === MANUAL_SOURCE) return null;
+  const company = listing.company?.trim();
+  if (sourceKind(listing.source) === "ats" && company) {
+    return `via ${listing.source_label} · ${company} careers`;
+  }
+  return `via ${listing.source_label}`;
+}
+
+/**
+ * The attribution link of an aggregator Listing: its own page on the aggregator (Remote OK,
+ * Himalayas, Jobicy require a visible link back). Null for every other Source.
+ */
+export function attributionHref(listing: Pick<ListingOut, "source" | "url">): string | null {
+  return sourceKind(listing.source) === "aggregator" ? safeExternalUrl(listing.url) : null;
+}
+
+/**
+ * The `rel` of a Listing's outbound links. Aggregators require a FOLLOWED link back (Remote
+ * OK: "with follow, and without nofollow"), so theirs is only `noopener`; every other job
+ * board gets `noopener noreferrer nofollow`.
+ */
+export function outboundRel(listing: Pick<ListingOut, "source">): string {
+  return sourceKind(listing.source) === "aggregator" ? "noopener" : "noopener noreferrer nofollow";
 }
 
 /** Shown instead of "via <Source>" on a job the Student added from another site (Story 4.3). */
 export const ADDED_BY_YOU = "Added by you";
 
 /** The Source line of a Listing: "via LinkedIn", or "Added by you" for a manual Listing. */
-export function sourceLine(listing: Pick<ListingOut, "source" | "source_label">): string {
+export function sourceLine(listing: Attributed): string {
   return sourceAttribution(listing) ?? ADDED_BY_YOU;
 }
 
-/** "Apply on LinkedIn", or plain "Apply" for a manual Listing. */
+/** "Apply on LinkedIn", "Apply on company site" for a career board, or plain "Apply" for a
+ * manual Listing. */
 export function applyLabel(listing: Pick<ListingOut, "source" | "source_label">): string {
-  return listing.source === MANUAL_SOURCE ? "Apply" : `Apply on ${listing.source_label}`;
+  const kind = sourceKind(listing.source);
+  if (kind === "manual") return "Apply";
+  if (kind === "ats") return "Apply on company site";
+  return `Apply on ${listing.source_label}`;
 }
 
 /** Company · location · job type, skipping the parts the Source did not give. */
