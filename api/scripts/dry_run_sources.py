@@ -22,6 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.adapters import job_boards  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
+from app.modules.listings.collection import _read_board as read_board  # noqa: E402
 from app.modules.listings.collection import filter_postings  # noqa: E402
 from app.ports.job_board import AGGREGATOR_SOURCES, Board, BoardFetchError  # noqa: E402
 
@@ -57,7 +58,11 @@ def _sample(rows: list[dict], count: int, ats: str | None) -> list[dict]:
 async def run(args: argparse.Namespace) -> None:
     settings = get_settings()
     rows = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    boards = rows if args.all else _sample(rows, args.boards, args.ats)
+    if args.only:
+        wanted = {tuple(x.split("/", 1)) for x in args.only.split(",")}
+        boards = [r for r in rows if (r["ats"], r["slug"]) in wanted]
+    else:
+        boards = rows if args.all else _sample(rows, args.boards, args.ats)
     client = job_boards.from_settings()
     tracemalloc.start()
     totals: Counter[str] = Counter()
@@ -73,17 +78,14 @@ async def run(args: argparse.Namespace) -> None:
             t0 = time.monotonic()
 
             async def one(row: dict) -> None:
-                board = Board(row["ats"], row["slug"], row["company_name"])
+                board = Board(row["ats"], row["slug"], row["company_name"], row["category"])
                 t1 = time.monotonic()
-                try:
-                    postings = await client.list_board(board)
-                except BoardFetchError as exc:
-                    errors[f"{row['ats']}:{exc.kind}"] += 1
-                    print(f"  FAIL {row['ats']}/{row['slug']}: {exc.kind}")
+                # The same read as the board job: per-board timeout, detail deadline.
+                tally = await read_board(client, board, settings.board_detail_max)
+                if isinstance(tally, BoardFetchError):
+                    errors[f"{row['ats']}:{tally.kind}"] += 1
+                    print(f"  FAIL {row['ats']}/{row['slug']}: {tally.kind}")
                     return
-                tally = await filter_postings(
-                    client, board, postings, detail_max=settings.board_detail_max
-                )
                 totals["boards_ok"] += 1
                 totals["fetched"] += tally.fetched
                 totals["kept"] += len(tally.kept)
@@ -144,6 +146,7 @@ def main() -> None:
     parser.add_argument("--ats", choices=["greenhouse", "lever", "ashby", "smartrecruiters",
                                           "workable"])
     parser.add_argument("--all", action="store_true")
+    parser.add_argument("--only", help="comma-separated ats/slug boards, e.g. ashby/openai")
     parser.add_argument("--aggregators", action="store_true")
     parser.add_argument("--show", type=int, default=40)
     args = parser.parse_args()

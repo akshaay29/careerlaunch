@@ -5,12 +5,16 @@
   lever, ashby, smartrecruiters, workable) and three remote-job aggregators (remoteok,
   himalayas, jobicy).
 * ``company_boards`` (owned by ``listings``, global, RLS): the registry of public company
-  career boards, seeded from the checked-in ``app/modules/listings/data/company_boards.json``
-  (639 boards verified live on 2026-12-14). ``id`` is the board job's cursor;
-  ``consecutive_failures`` reaching ``BOARD_DISABLE_AFTER_FAILURES`` disables the board.
+  career boards, seeded from ``migrations/data/0022_company_boards.json``, a frozen snapshot
+  of the registry (639 boards verified live on 2026-12-14; later additions to
+  ``app/modules/listings/data/company_boards.json`` go in with the admin script, never by
+  editing this snapshot). ``id`` is the board job's cursor; ``consecutive_failures`` (at
+  most one per pass, ``last_failed_pass_id``) reaching ``BOARD_DISABLE_AFTER_FAILURES``
+  disables the board when its Source's pass succeeds.
 * ``source_passes`` (owned by ``listings``, global, RLS): one row per collection pass and
-  Source, with board counts; ``succeeded`` set when the pass ends. Unseen expiry of board and
-  aggregator Listings counts only succeeded passes.
+  Source, with board counts; ``succeeded`` set when the pass ends. ``last_board_id`` is the
+  highest board id counted, so a repeated job never counts a board twice. Unseen expiry of
+  board and aggregator Listings counts only succeeded passes.
 * ``listings.fingerprint``: the cross-source duplicate key (company|title|location bucket),
   indexed where the Listing is active. Existing rows get one on their next upsert.
 * Two global (``owner_id`` NULL) ``schedules`` rows: ``listings.collect_boards`` daily at
@@ -47,10 +51,7 @@ NEW_SOURCES = (
 )
 ATS = ("greenhouse", "lever", "ashby", "smartrecruiters", "workable")
 CATEGORIES = ("big", "startup", "indian", "remote_first")
-REGISTRY = (
-    Path(__file__).resolve().parents[2] / "app" / "modules" / "listings" / "data"
-    / "company_boards.json"
-)
+REGISTRY = Path(__file__).resolve().parents[1] / "data" / "0022_company_boards.json"
 
 # (task, schedule id, first slot after midnight UTC, interval)
 SCHEDULES = (
@@ -103,6 +104,7 @@ def upgrade() -> None:
             last_ok_at timestamptz,
             last_error text,
             consecutive_failures integer NOT NULL DEFAULT 0,
+            last_failed_pass_id uuid,
             created_at timestamptz NOT NULL DEFAULT now(),
             CONSTRAINT company_boards_ats_fkey FOREIGN KEY (ats)
                 REFERENCES app.sources (id) ON DELETE RESTRICT,
@@ -141,6 +143,7 @@ def upgrade() -> None:
             ok integer NOT NULL DEFAULT 0,
             failed integer NOT NULL DEFAULT 0,
             succeeded boolean,
+            last_board_id bigint NOT NULL DEFAULT 0,
             CONSTRAINT source_passes_source_fkey FOREIGN KEY (source)
                 REFERENCES app.sources (id) ON DELETE CASCADE,
             CONSTRAINT source_passes_counts_check CHECK (ok >= 0 AND failed >= 0),
@@ -186,6 +189,19 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    sources = ", ".join(f"'{source}'" for source, _ in NEW_SOURCES)
+    # Never silently drop a Listing a Student pinned or tracks.
+    op.execute(
+        f"""
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM app.listings
+                       WHERE source IN ({sources}) AND pin_count > 0) THEN
+                RAISE EXCEPTION 'downgrade 0022: pinned or tracked Listings of the new sources exist';
+            END IF;
+        END $$
+        """
+    )
     for task, _, _, _ in SCHEDULES:
         op.execute(f"DELETE FROM app.schedules WHERE kind = '{task}' AND owner_id IS NULL")
     op.execute("DROP INDEX IF EXISTS app.listings_source_last_seen_idx")
@@ -194,7 +210,6 @@ def downgrade() -> None:
     op.execute("ALTER TABLE app.listings DROP COLUMN IF EXISTS fingerprint")
     op.execute("DROP TABLE IF EXISTS app.source_passes")
     op.execute("DROP TABLE IF EXISTS app.company_boards")
-    sources = ", ".join(f"'{source}'" for source, _ in NEW_SOURCES)
     # Listings of these sources reference them (ON DELETE RESTRICT): remove them first.
     op.execute(f"DELETE FROM app.listings WHERE source IN ({sources})")
     op.execute(f"DELETE FROM app.sources WHERE id IN ({sources})")

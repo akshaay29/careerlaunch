@@ -118,7 +118,9 @@ class ListingBlock(Base):
 class CompanyBoard(Base):
     """One public company career board on an ATS job-board API (0022). ``id`` orders the
     board pass (its cursor). A board failing ``BOARD_DISABLE_AFTER_FAILURES`` passes in a row
-    is disabled; ``last_error`` is a short, body-free error kind."""
+    is disabled when its Source's pass succeeds; ``last_failed_pass_id`` makes a failure count
+    at most once per pass. ``last_error`` is a short, body-free error kind. ``last_ok_at`` is
+    the last COMPLETE read (unseen expiry of its Listings needs one after the cutoff)."""
 
     __tablename__ = "company_boards"
 
@@ -131,6 +133,7 @@ class CompanyBoard(Base):
     last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_error: Mapped[str | None] = mapped_column(Text)
     consecutive_failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_failed_pass_id: Mapped[uuid.UUID | None] = mapped_column()
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
@@ -152,3 +155,5 @@ class SourcePass(Base):
     ok: Mapped[int] = mapped_column(Integer, server_default="0")
     failed: Mapped[int] = mapped_column(Integer, server_default="0")
     succeeded: Mapped[bool | None] = mapped_column(Boolean)
+    # The highest board id counted so far: a repeated job never counts a board twice.
+    last_board_id: Mapped[int] = mapped_column(BigInteger, server_default="0")
