@@ -1,7 +1,9 @@
 """``HttpJobBoardClient``: the JobBoardClient port over httpx (no vendor SDK).
 
 One client per job run (``from_settings`` is the factory app wiring installs). Workable
-requests are serialized and spaced ``workable_spacing`` seconds apart (it rate-limits hard).
+requests are serialized and spaced ``workable_spacing`` seconds apart, retries included (it
+rate-limits hard). One :class:`BodyGate` per client keeps a large board's body alone in
+memory.
 """
 
 import asyncio
@@ -14,9 +16,21 @@ import httpx
 
 from app.adapters.job_boards import aggregators as agg
 from app.adapters.job_boards import ats
-from app.adapters.job_boards.http import DEFAULT_MAX_BYTES, fetch_json, make_client
+from app.adapters.job_boards.http import (
+    DEFAULT_MAX_BYTES,
+    LARGE_BODY_BYTES,
+    BodyGate,
+    fetch_json,
+    make_client,
+)
 from app.core.config import get_settings
-from app.ports.job_board import AGGREGATOR_SOURCES, Board, BoardFetchError, Posting
+from app.ports.job_board import (
+    AGGREGATOR_SOURCES,
+    Board,
+    BoardFetchError,
+    BoardPage,
+    Posting,
+)
 
 logger = logging.getLogger("app.adapters.job_boards")
 
@@ -28,18 +42,28 @@ class HttpJobBoardClient:
         transport: httpx.AsyncBaseTransport | None = None,
         max_bytes: int = DEFAULT_MAX_BYTES,
         workable_spacing: float = 10.0,
+        large_bytes: int = LARGE_BODY_BYTES,
         sleep: Callable[[float], Awaitable[Any]] = asyncio.sleep,
     ) -> None:
         self._client = make_client(transport)
+        self._gate = BodyGate(large_bytes)
         self._max_bytes = max_bytes
         self._workable_spacing = workable_spacing
         self._workable_lock = asyncio.Lock()
         self._workable_last = 0.0
         self._sleep = sleep
 
-    async def _get(self, url: str, params: dict[str, Any] | None = None) -> Any:
+    async def _get(
+        self, url: str, params: dict[str, Any] | None = None, *, min_retry_wait: float = 0.0
+    ) -> Any:
         return await fetch_json(
-            self._client, url, params=params, max_bytes=self._max_bytes, sleep=self._sleep
+            self._client,
+            url,
+            params=params,
+            max_bytes=self._max_bytes,
+            min_retry_wait=min_retry_wait,
+            gate=self._gate,
+            sleep=self._sleep,
         )
 
     async def list_board(self, board: Board) -> list[Posting]:
@@ -63,16 +87,21 @@ class HttpJobBoardClient:
                     if wait > 0:
                         await self._sleep(wait)
                     try:
-                        payload = await self._get(ats.workable_url(board), {"details": "true"})
+                        payload = await self._get(
+                            ats.workable_url(board),
+                            {"details": "true"},
+                            min_retry_wait=self._workable_spacing,
+                        )
                     finally:
                         self._workable_last = time.monotonic()
                 return ats.map_workable(board, payload)
-        except ValueError:
+        except (ValueError, TypeError, AttributeError, KeyError):
             raise BoardFetchError("bad_payload") from None
         raise BoardFetchError("bad_payload", f"unknown ats {board.ats!r}")
 
-    async def _smartrecruiters(self, board: Board) -> list[Posting]:
+    async def _smartrecruiters(self, board: Board) -> BoardPage:
         items: list[Any] = []
+        complete = False
         for page in range(ats.SMARTRECRUITERS_MAX_PAGES):
             payload = await self._get(
                 ats.smartrecruiters_url(board),
@@ -81,8 +110,14 @@ class HttpJobBoardClient:
             content, total = ats.smartrecruiters_page(payload)
             items.extend(content)
             if not content or len(items) >= total:
+                complete = True
                 break
-        return ats.map_smartrecruiters(board, items)
+        # Stopped at the page cap: a posting beyond it may still be open (no unseen expiry).
+        return BoardPage(
+            ats.map_smartrecruiters(board, items),
+            complete=complete,
+            company_name=ats.smartrecruiters_company(items),
+        )
 
     async def describe(self, board: Board, posting: Posting) -> Posting:
         if not posting.needs_detail:
@@ -103,6 +138,9 @@ class HttpJobBoardClient:
         except BoardFetchError as exc:
             logger.info("board_detail_failed", extra={"ats": board.ats, "kind": exc.kind})
             return posting
+        except Exception:  # a malformed detail never loses the posting
+            logger.info("board_detail_failed", extra={"ats": board.ats, "kind": "bad_payload"})
+            return posting
         updates: dict[str, Any] = {"description": description}
         if url:
             updates["url"] = url
@@ -110,7 +148,7 @@ class HttpJobBoardClient:
             draft = posting.draft.model_copy(update=updates)
             # model_copy skips validation: re-validate the changed fields.
             draft = type(posting.draft).model_validate(draft.model_dump())
-        except ValueError:
+        except Exception:
             return posting
         return Posting(
             draft=draft, remote=posting.remote, entry_level=posting.entry_level,
@@ -126,7 +164,7 @@ class HttpJobBoardClient:
             if source == "himalayas":
                 return await self._himalayas()
             return await self._jobicy()
-        except ValueError:
+        except (ValueError, TypeError, AttributeError, KeyError):
             raise BoardFetchError("bad_payload") from None
 
     async def _himalayas(self) -> list[Posting]:

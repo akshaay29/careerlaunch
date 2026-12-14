@@ -292,6 +292,16 @@ def map_smartrecruiters(board: Board, items: list[Any]) -> list[Posting]:
     return _mapped(items, one)
 
 
+def smartrecruiters_company(items: list[Any]) -> str | None:
+    """The company name SmartRecruiters reports for a board (its first posting's)."""
+    for job in items:
+        company = job.get("company") if isinstance(job, dict) else None
+        name = company.get("name") if isinstance(company, dict) else None
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+    return None
+
+
 def smartrecruiters_detail(payload: Any) -> tuple[str, str | None]:
     """``(description, posting_url)`` of a posting detail."""
     if not isinstance(payload, dict):

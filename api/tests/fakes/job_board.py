@@ -1,9 +1,10 @@
 """In-memory JobBoardClient (spec-multi-source-collection): canned postings or errors per board
-and per aggregator; records every call."""
+and per aggregator, an optional delay per board; records every call."""
 
+import asyncio
 from typing import Any
 
-from app.ports.job_board import Board, BoardFetchError, Posting
+from app.ports.job_board import Board, BoardPage, Posting
 from app.ports.source_adapter import ListingDraft
 
 
@@ -39,10 +40,12 @@ def posting(
 class FakeJobBoardClient:
     def __init__(
         self,
-        boards: dict[tuple[str, str], list[Posting] | BoardFetchError] | None = None,
-        aggregators: dict[str, list[Posting] | BoardFetchError] | None = None,
+        boards: dict[tuple[str, str], list[Posting] | Exception] | None = None,
+        aggregators: dict[str, list[Posting] | Exception] | None = None,
+        delays: dict[tuple[str, str], float] | None = None,
     ) -> None:
         self.boards = boards or {}
+        self.delays = delays or {}
         self.aggregators = aggregators or {}
         self.board_calls: list[tuple[str, str]] = []
         self.aggregator_calls: list[str] = []
@@ -51,9 +54,14 @@ class FakeJobBoardClient:
 
     async def list_board(self, board: Board) -> list[Posting]:
         self.board_calls.append((board.ats, board.slug))
+        delay = self.delays.get((board.ats, board.slug))
+        if delay:
+            await asyncio.sleep(delay)
         answer = self.boards.get((board.ats, board.slug), [])
-        if isinstance(answer, BoardFetchError):
+        if isinstance(answer, Exception):
             raise answer
+        if isinstance(answer, BoardPage):
+            return BoardPage(list(answer), complete=answer.complete)
         return list(answer)
 
     async def describe(self, board: Board, posting: Posting) -> Posting:
@@ -66,7 +74,7 @@ class FakeJobBoardClient:
     async def list_aggregator(self, source: str) -> list[Posting]:
         self.aggregator_calls.append(source)
         answer = self.aggregators.get(source, [])
-        if isinstance(answer, BoardFetchError):
+        if isinstance(answer, Exception):
             raise answer
         return list(answer)
 

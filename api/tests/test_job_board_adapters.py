@@ -2,6 +2,7 @@
 (captured 2026-12-14, trimmed, in ``tests/fixtures/job_boards``) maps to drafts, and the HTTP
 helper's caps, retries and error kinds. No network: httpx.MockTransport."""
 
+import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,17 @@ import pytest
 from app.adapters.job_boards import HttpJobBoardClient
 from app.adapters.job_boards import text as t
 from app.adapters.job_boards.ats import employment_job_type
-from app.adapters.job_boards.http import USER_AGENT, fetch_json, make_client
-from app.ports.job_board import Board, BoardFetchError, JobBoardClient
+from app.adapters.job_boards import ats as ats_module
+from app.adapters.job_boards.http import (
+    MAX_RETRY_AFTER,
+    USER_AGENT,
+    BodyGate,
+    fetch_json,
+    make_client,
+)
+from app.modules.listings.collection import filter_postings
+from app.ports.job_board import Board, BoardFetchError, JobBoardClient, is_complete
+from tests.fakes.job_board import FakeJobBoardClient, posting
 
 FIXTURES = Path(__file__).parent / "fixtures" / "job_boards"
 
@@ -303,6 +313,162 @@ async def test_describe_failure_returns_posting_unchanged() -> None:
     assert await client.describe(board, posting) == posting
 
 
+async def test_retry_after_is_clamped_and_garbage_falls_back_to_backoff() -> None:
+    answers = [
+        httpx.Response(503, headers={"Retry-After": "9999"}),
+        httpx.Response(429, headers={"Retry-After": "soon"}),
+        httpx.Response(200, json={"ok": 1}),
+    ]
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    async with make_client(httpx.MockTransport(lambda _: answers.pop(0))) as http:
+        assert await fetch_json(http, "https://x.test/", sleep=sleep) == {"ok": 1}
+    assert waits == [MAX_RETRY_AFTER, 1.5**2]
+
+
+async def test_workable_spacing_also_applies_between_retries() -> None:
+    answers = [httpx.Response(429, headers={"Retry-After": "1"}), httpx.Response(200, json={})]
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    async with make_client(httpx.MockTransport(lambda _: answers.pop(0))) as http:
+        await fetch_json(http, "https://x.test/", min_retry_wait=10.0, sleep=sleep)
+    assert waits == [10.0]
+
+
+async def test_network_errors_are_retried_then_reported() -> None:
+    calls: list[int] = []
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        calls.append(1)
+        raise httpx.ConnectError("refused", request=request)
+
+    async with make_client(httpx.MockTransport(refuse)) as http:
+        with pytest.raises(BoardFetchError) as caught:
+            await fetch_json(http, "https://x.test/", sleep=no_sleep)
+    assert caught.value.kind == "network" and len(calls) == 3
+
+
+async def test_a_streamed_body_without_length_is_cut_at_the_cap() -> None:
+    sent: list[int] = []
+
+    async def chunks():  # noqa: ANN202
+        for n in range(1000):
+            sent.append(n)
+            yield b"x" * 1024
+
+    def answer(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=chunks())
+
+    async with make_client(httpx.MockTransport(answer)) as http:
+        with pytest.raises(BoardFetchError) as caught:
+            await fetch_json(http, "https://x.test/", max_bytes=8 * 1024, sleep=no_sleep)
+    assert caught.value.kind == "too_large"
+    assert len(sent) < 20  # aborted while streaming, never read whole
+
+
+async def test_only_same_host_https_redirects_are_followed() -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/old":
+            return httpx.Response(301, headers={"Location": "/new"})
+        if request.url.path == "/new":
+            return httpx.Response(200, json={"moved": True})
+        if request.url.path == "/away":
+            return httpx.Response(302, headers={"Location": "https://evil.test/x"})
+        if request.url.path == "/plain":
+            return httpx.Response(302, headers={"Location": "http://x.test/new"})
+        return httpx.Response(302, headers={"Location": "/loop"})
+
+    async with make_client(httpx.MockTransport(answer)) as http:
+        assert await fetch_json(http, "https://x.test/old", sleep=no_sleep) == {"moved": True}
+        for path in ("/away", "/plain", "/loop"):
+            with pytest.raises(BoardFetchError) as caught:
+                await fetch_json(http, f"https://x.test{path}", sleep=no_sleep)
+            assert caught.value.kind == "redirect"
+
+
+async def test_a_large_body_is_read_alone() -> None:
+    gate = BodyGate(large_bytes=10)
+    order: list[str] = []
+    small_in = asyncio.Event()
+    release_small = asyncio.Event()
+
+    async def small() -> None:
+        async with gate.hold():
+            small_in.set()
+            order.append("small start")
+            await release_small.wait()
+            order.append("small end")
+
+    async def large() -> None:
+        await small_in.wait()
+        async with gate.hold() as held:
+            await held.go_large()
+            order.append("large")
+
+    async def late() -> None:
+        await asyncio.sleep(0.01)
+        async with gate.hold():
+            order.append("late")
+
+    tasks = [asyncio.create_task(c()) for c in (small, large, late)]
+    await asyncio.sleep(0.05)
+    assert order == ["small start"]  # the large body waits; the late one queues behind it
+    release_small.set()
+    await asyncio.gather(*tasks)
+    assert order == ["small start", "small end", "large", "late"]
+
+
+async def test_smartrecruiters_page_cap_marks_the_read_incomplete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(ats_module, "SMARTRECRUITERS_MAX_PAGES", 2)
+    item = fixture("smartrecruiters")["list"]["content"][0]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        offset = int(request.url.params["offset"])
+        return httpx.Response(
+            200, json={"content": [{**item, "id": str(offset)}], "totalFound": 5000}
+        )
+
+    client, recorder = client_for({"/companies/Big/postings": answer})
+    postings = await client.list_board(Board("smartrecruiters", "Big", "Big"))
+    assert len(recorder.requests) == 2 and len(postings) == 2
+    assert not is_complete(postings)
+    assert postings.company_name == item["company"]["name"]  # type: ignore[attr-defined]
+
+
+async def test_a_malformed_detail_keeps_the_posting(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _ = client_for({"/jobs/4": {"id": 4, "content": ["<p>a</p>"]}})
+    board = Board("greenhouse", "x", "X")
+    item = posting("greenhouse", "x:4", needs_detail=True)
+    # A list-typed ``content`` is tolerated...
+    assert (await client.describe(board, item)).draft.title == item.draft.title
+
+    # ...and any other mapper crash keeps the posting unchanged.
+    def crash(_: Any) -> str:
+        raise TypeError("unescape() argument must be str")
+
+    monkeypatch.setattr(ats_module, "greenhouse_description", crash)
+    assert await client.describe(board, item) == item
+
+
+async def test_details_are_capped_and_stop_at_the_deadline() -> None:
+    board = Board("greenhouse", "x", "X")
+    many = [posting("greenhouse", f"x:{n}", needs_detail=True) for n in range(5)]
+    fake = FakeJobBoardClient()
+    tally = await filter_postings(fake, board, list(many), detail_max=2)
+    assert len(tally.kept) == 5 and tally.details == 2 and len(fake.described) == 2
+    late = await filter_postings(FakeJobBoardClient(), board, list(many), detail_max=5,
+                                 deadline=0.0)
+    assert late.details == 0 and len(late.kept) == 5
+
+
 # --------------------------------------------------------------------------- text helpers
 
 
@@ -330,3 +496,53 @@ def test_text_helpers() -> None:
 )
 def test_employment_job_type(employment: str | None, title: str, expected: str | None) -> None:
     assert employment_job_type(employment, title) == expected
+
+
+# --------------------------------------------------------------------------- admin script
+
+
+def _add_company_board_script() -> Any:
+    import importlib.util
+
+    path = Path(__file__).resolve().parents[1] / "scripts" / "add_company_board.py"
+    spec = importlib.util.spec_from_file_location("add_company_board", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+async def test_add_company_board_checks_the_smartrecruiters_company_name() -> None:
+    script = _add_company_board_script()
+    page = fixture("smartrecruiters")["list"]
+    reported = page["content"][0]["company"]["name"]
+    routes = {"/companies/Freshworks/postings": {**page, "totalFound": len(page["content"])}}
+
+    client, _ = client_for(routes)
+    ok = await script.verify(Board("smartrecruiters", "Freshworks", reported), client)
+    assert isinstance(ok, tuple) and ok[0] == len(page["content"])
+
+    client, _ = client_for(routes)
+    wrong = await script.verify(Board("smartrecruiters", "Freshworks", "Someone Else"), client)
+    assert isinstance(wrong, str) and reported in wrong
+
+
+# --------------------------------------------------------------------------- attribution
+
+
+def test_attribution_url_points_at_the_aggregator_page() -> None:
+    from app.modules.listings.schemas import attribution_url
+
+    # Himalayas: url is the company's application link; the link back is its job page.
+    assert attribution_url("himalayas", "acme/jobs/sde", "https://jobs.acme.test/1") == (
+        "https://himalayas.app/companies/acme/jobs/sde"
+    )
+    assert attribution_url("himalayas", "https://evil.test/x", "https://a.test/") is None
+    assert attribution_url("himalayas", "acme/../../x", "https://a.test/") is None
+    # Remote OK and Jobicy: url already is their job page.
+    assert attribution_url("remoteok", "1", "https://remoteok.com/remote-jobs/1") == (
+        "https://remoteok.com/remote-jobs/1"
+    )
+    assert attribution_url("jobicy", "9", "https://jobicy.com/jobs/9") == "https://jobicy.com/jobs/9"
+    for source in ("linkedin", "greenhouse", "manual"):
+        assert attribution_url(source, "x:1", "https://x.test/1") is None

@@ -10,8 +10,8 @@ Usage (from ``api/``)::
 
 The board is read once through the same adapter the collection uses (polite User-Agent, size
 cap, retries). It must answer with a valid board; SmartRecruiters and Workable answer an
-unknown company with an empty board, so for them at least one open job is required. The
-script prints the job count and how many postings pass the relevance filter.
+unknown company with an empty board, so for them at least one open job is required, and a
+SmartRecruiters board must report the same company name as ``--name``. The script prints the job count and how many postings pass the relevance filter.
 
 Then the board is upserted into ``app.company_boards``: added, or re-enabled with its failure
 count reset. ``--json`` also writes it into ``app/modules/listings/data/company_boards.json``,
@@ -35,7 +35,13 @@ from app.core.config import get_settings, is_loopback_database_url  # noqa: E402
 from app.core.db import dispose_engine, get_sessionmaker  # noqa: E402
 from app.modules.listings import repo  # noqa: E402
 from app.modules.listings.collection import filter_postings  # noqa: E402
-from app.ports.job_board import ATS_SOURCES, Board, BoardFetchError  # noqa: E402
+from app.modules.listings.fingerprint import normalize_company  # noqa: E402
+from app.ports.job_board import (  # noqa: E402
+    ATS_SOURCES,
+    Board,
+    BoardFetchError,
+    JobBoardClient,
+)
 
 REGISTRY = Path(__file__).resolve().parents[1] / "app/modules/listings/data/company_boards.json"
 CATEGORIES = ("big", "startup", "indian", "remote_first")
@@ -43,19 +49,29 @@ ALLOWED_ENVIRONMENTS = ("local", "ci")
 NEEDS_A_JOB = ("smartrecruiters", "workable")
 
 
-async def verify(board: Board) -> tuple[int, int] | str:
+async def verify(board: Board, client: JobBoardClient | None = None) -> tuple[int, int] | str:
     """``(jobs, relevant)`` for a live board, or the reason it failed."""
-    client = job_boards.from_settings()
+    client = client or job_boards.from_settings()
     try:
         postings = await client.list_board(board)
+        jobs = len(postings)
+        reported = getattr(postings, "company_name", None)
         tally = await filter_postings(client, board, postings, detail_max=0)
     except BoardFetchError as exc:
         return exc.kind
     finally:
         await client.aclose()
-    if board.ats in NEEDS_A_JOB and not postings:
+    if board.ats in NEEDS_A_JOB and not jobs:
         return f"no open jobs ({board.ats} answers an unknown company with an empty board)"
-    return len(postings), len(tally.kept)
+    # SmartRecruiters slugs are easy to mistype into another company's board: the name the
+    # board reports must match --name.
+    if (
+        board.ats == "smartrecruiters"
+        and reported
+        and normalize_company(reported) != normalize_company(board.company_name)
+    ):
+        return f"the board belongs to {reported!r}, not {board.company_name!r}"
+    return jobs, len(tally.kept)
 
 
 def write_json(entry: dict[str, str]) -> bool:
