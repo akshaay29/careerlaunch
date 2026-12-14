@@ -57,10 +57,12 @@ from app.core.jobs import enqueue, job_active, upsert_owner_schedule
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
+from app.modules.listings import fingerprint as fingerprints
 from app.modules.listings import repo
 from app.modules.listings.models import Listing, ProviderRun
 from app.modules.listings.tasks import COLLECT, POLL_PROVIDER_RUN
 from app.modules.profile import service as profile_service
+from app.ports.job_board import AGGREGATOR_SOURCES, ATS_SOURCES
 from app.ports.provider_runner import (
     TERMINAL_FAILURES,
     ProviderKeyInvalid,
@@ -150,6 +152,19 @@ async def _draft_blocked(session: AsyncSession, draft: ListingDraft) -> bool:
     )
 
 
+async def _pool_copies(
+    session: AsyncSession, draft: ListingDraft
+) -> tuple[str | None, list[repo.PoolCopy]]:
+    """The draft's cross-source fingerprint and the active pool Listings of other Sources
+    that share it. A Source without a precedence (``manual``) never dedupes."""
+    if fingerprints.precedence(draft.source) is None:
+        return None, []
+    key = fingerprints.fingerprint(draft.company_raw, draft.title, draft.location_raw)
+    if key is None:
+        return None, []
+    return key, await repo.pool_copies(session, fingerprint=key, source=draft.source)
+
+
 async def _upsert(
     session: AsyncSession,
     draft: ListingDraft,
@@ -165,7 +180,14 @@ async def _upsert(
     try:
         if await _draft_blocked(session, draft):
             raise ListingBlockedError
-        return await repo.upsert_listing(
+        key, copies = await _pool_copies(session, draft)
+        rank = fingerprints.precedence(draft.source) or 0
+        for copy in copies:
+            if (fingerprints.precedence(copy.source) or 0) >= rank:
+                # Another Source's copy wins (ATS > aggregator > LinkedIn): keep it alive.
+                await repo.touch_seen(session, copy.listing_id)
+                return repo.UpsertResult(copy.listing_id, False, None, duplicate=True)
+        result = await repo.upsert_listing(
             session,
             source=draft.source,
             source_job_id=draft.source_job_id,
@@ -182,7 +204,12 @@ async def _upsert(
             description=draft.description,
             collected_by=collected_by,
             contributes_to_pool=contributes_to_pool,
+            fingerprint=key,
         )
+        if copies and result.visibility_owner_id is None:
+            # This copy outranks the others: they leave the feed (a pinned one stays).
+            await repo.supersede(session, [c.listing_id for c in copies])
+        return result
     except DBAPIError as exc:
         # ``from None``: the DBAPIError's text includes the bind parameters.
         raise ListingIngestError(
@@ -238,6 +265,8 @@ class IngestCounts:
     created: int
     rejected: int
     not_visible: int = 0
+    # Drafts that were another Source's copy of a pool Listing (cross-source dedupe).
+    duplicates: int = 0
 
 
 async def ingest_drafts(
@@ -265,7 +294,7 @@ async def ingest_drafts(
         )
     )
     ids: dict[uuid.UUID, None] = {}
-    created = rejected = seen = not_visible = 0
+    created = rejected = seen = not_visible = duplicates = 0
     for draft in drafts:
         seen += 1
         try:
@@ -287,6 +316,7 @@ async def ingest_drafts(
                 },
             )
         else:
+            duplicates += result.duplicate
             if _visible_to_collector(result, collected_by):
                 ids[result.listing_id] = None
                 created += result.created
@@ -297,14 +327,23 @@ async def ingest_drafts(
             session,
             INGESTED_EVENT,
             owner_id=collected_by,
-            counts={"listings": len(ids), "created": created, "rejected": rejected},
+            counts={
+                "listings": len(ids),
+                "created": created,
+                "rejected": rejected,
+                **({"duplicates": duplicates} if duplicates else {}),
+            },
         )
     if ids:
         await core_events.publish(
             session, ListingsIngested(listing_ids=tuple(ids), collected_by=collected_by)
         )
     return IngestCounts(
-        listings=len(ids), created=created, rejected=rejected, not_visible=not_visible
+        listings=len(ids),
+        created=created,
+        rejected=rejected,
+        not_visible=not_visible,
+        duplicates=duplicates,
     )
 
 
@@ -1550,6 +1589,8 @@ async def provider_usage(session: AsyncSession, owner_id: uuid.UUID) -> Provider
 # --------------------------------------------------------------------------- maintenance (2.5)
 
 MAINTENANCE_BATCH = 500
+# ``source_passes`` rows older than this are deleted by the purge job.
+PASS_RETENTION_DAYS = 90
 EXPIRED_EVENT = "listings.expired"
 PURGED_EVENT = "listings.purged"
 EVICTED_EVENT = "listings.evicted"
@@ -1591,7 +1632,10 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
     """The daily ``listings.expire`` job. Marks active Listings expired when their deadline
     is before today, or when ``linkedin`` ones were last seen more than ``LISTING_UNSEEN_DAYS``
     days ago and at least ``LISTING_UNSEEN_RUNS`` provider runs have succeeded since (without
-    enough runs an idle pool never empties itself). Idempotent; counts only in the
+    enough runs an idle pool never empties itself). Board Listings (ATS Sources) expire the
+    same way after ``BOARD_UNSEEN_DAYS`` and ``BOARD_UNSEEN_PASSES`` succeeded passes of
+    their Source, aggregator Listings after ``LISTING_UNSEEN_DAYS`` and
+    ``LISTING_UNSEEN_RUNS`` succeeded passes; a failed pass never counts. Idempotent; counts only in the
     ``listings.expired`` event. Returns the number expired."""
     settings = get_settings()
     by_deadline = by_unseen = 0
@@ -1603,6 +1647,10 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
             unseen_days=settings.listing_unseen_days,
             unseen_runs=settings.listing_unseen_runs,
             batch=batch,
+            board_unseen_days=settings.board_unseen_days,
+            board_unseen_passes=settings.board_unseen_passes,
+            ats_sources=ATS_SOURCES,
+            pass_sources=(*ATS_SOURCES, *AGGREGATOR_SOURCES),
         )
         by_deadline += deadline
         by_unseen += unseen
@@ -1622,7 +1670,10 @@ async def purge_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
         return await repo.purge_batch(session, grace_days=grace, batch=batch)
 
     purged = await _batches(step)
-    await _record(PURGED_EVENT, {"purged": purged})
+    async with get_sessionmaker()() as session:
+        passes = await repo.purge_passes(session, older_than_days=PASS_RETENTION_DAYS)
+        await session.commit()
+    await _record(PURGED_EVENT, {"purged": purged, **({"passes": passes} if passes else {})})
     return purged
 
 
