@@ -33,6 +33,7 @@ ITEM_FIELDS = {
     "url",
     "source",
     "source_label",
+    "attribution_url",
     "skills",
     "first_seen_at",
 }
@@ -143,6 +144,7 @@ async def test_item_shape(
     assert item["deadline"] == "2026-12-15"
     assert item["url"] == "https://www.linkedin.com/jobs/view/1"
     assert (item["source"], item["source_label"]) == ("linkedin", "LinkedIn")
+    assert item["attribution_url"] is None  # only aggregators link back
     assert {"id": "python", "label": "Python"} in item["skills"]
     assert all(s["label"] == skills.label(s["id"]) for s in item["skills"])
     detail = await client.get(f"{LISTINGS}/{item['id']}", headers=headers)
