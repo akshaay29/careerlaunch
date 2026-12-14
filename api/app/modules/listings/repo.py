@@ -1400,3 +1400,26 @@ async def purge_passes(session: AsyncSession, *, older_than_days: int) -> int:
         )
     )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def upsert_board(
+    session: AsyncSession, *, ats: str, slug: str, company_name: str, category: str
+) -> int:
+    """Add a company board, or re-enable one with its failure count reset (the admin
+    script). Returns its id."""
+    stmt = (
+        insert(CompanyBoard)
+        .values(ats=ats, slug=slug, company_name=company_name, category=category)
+        .on_conflict_do_update(
+            constraint="company_boards_ats_slug_key",
+            set_={
+                "company_name": company_name,
+                "category": category,
+                "enabled": True,
+                "consecutive_failures": 0,
+                "last_error": None,
+            },
+        )
+        .returning(CompanyBoard.id)
+    )
+    return int((await session.execute(stmt)).scalar_one())
