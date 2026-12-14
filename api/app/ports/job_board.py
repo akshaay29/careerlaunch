@@ -23,8 +23,10 @@ AGGREGATOR_SOURCES: tuple[str, ...] = ("remoteok", "himalayas", "jobicy")
 
 FetchErrorKind = Literal[
     "http_404", "http_4xx", "http_5xx", "rate_limited", "timeout", "network", "too_large",
-    "bad_payload",
+    "bad_payload", "redirect",
 ]
+# Transient kinds: a board failing this way is not counted toward auto-disable.
+TRANSIENT_ERRORS: frozenset[str] = frozenset({"rate_limited", "timeout"})
 
 
 class BoardFetchError(Exception):
@@ -62,10 +64,33 @@ class Posting:
     needs_detail: bool = False
 
 
+class BoardPage(list[Posting]):
+    """What :meth:`JobBoardClient.list_board` returns: the postings, plus ``complete`` (False
+    when the adapter stopped at a page cap, so a posting missing from it may still be open)
+    and ``company_name`` (the company name the board itself reports, when it has one)."""
+
+    def __init__(
+        self,
+        postings: list[Posting] | None = None,
+        *,
+        complete: bool = True,
+        company_name: str | None = None,
+    ) -> None:
+        super().__init__(postings or [])
+        self.complete = complete
+        self.company_name = company_name
+
+
+def is_complete(postings: list[Posting]) -> bool:
+    """Whether a board read holds every open posting (a plain list always does)."""
+    return bool(getattr(postings, "complete", True))
+
+
 @runtime_checkable
 class JobBoardClient(Protocol):
     async def list_board(self, board: Board) -> list[Posting]:
-        """Every open posting of ``board``. Raises :class:`BoardFetchError`."""
+        """Every open posting of ``board`` (a :class:`BoardPage` when it can be partial).
+        Raises :class:`BoardFetchError`."""
         ...
 
     async def describe(self, board: Board, posting: Posting) -> Posting:
