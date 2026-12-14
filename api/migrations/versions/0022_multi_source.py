@@ -177,7 +177,12 @@ def upgrade() -> None:
             f"""
             INSERT INTO app.schedules (id, kind, owner_id, next_run_at, "interval")
             SELECT '{schedule_id}', '{task}', NULL,
-                   CASE WHEN t.slot > now() THEN t.slot ELSE t.slot + interval '{interval}' END,
+                   -- The first slot still ahead (a 12 h schedule may be two slots on).
+                   CASE WHEN t.slot > now() THEN t.slot
+                        ELSE t.slot + interval '{interval}' * (floor(
+                            extract(epoch FROM now() - t.slot)
+                            / extract(epoch FROM interval '{interval}')) + 1)
+                   END,
                    interval '{interval}'
             FROM (
                 SELECT (date_trunc('day', now() AT TIME ZONE 'UTC') + interval '{offset}')

@@ -694,3 +694,12 @@ def test_migration_downgrade_refuses_while_new_source_listings_are_pinned(
     with pytest.raises(Exception, match="pinned or tracked"):
         command.downgrade(alembic_config(), "0021_retention")
     assert mdb.execute("SELECT to_regclass('app.company_boards')") != [(None,)]
+
+
+def test_migration_schedules_are_never_already_due(mdb: MaintenanceDb) -> None:  # noqa: F811
+    # A 12 h schedule migrated late in the UTC day must not be due at once (00:45 + 12 h
+    # can already be past).
+    assert mdb.execute(
+        "SELECT count(*) FROM app.schedules WHERE owner_id IS NULL "
+        "AND kind LIKE 'listings.collect_%%' AND next_run_at <= now()"
+    ) == [(0,)]
