@@ -42,7 +42,7 @@ The pool must stay small and useful for the target user. That user is an Indian 
   - `listings` reaches it only through the port, and import-linter contracts stay green.
 - **Polite HTTP:**
   - Timeouts: connect 10 s, read 20 s.
-  - Response-size cap: `BOARD_MAX_RESPONSE_BYTES`, 12 MiB, streamed and aborted over the cap.
+  - Response-size cap: `BOARD_MAX_RESPONSE_BYTES`, 20 MiB (OpenAI's Ashby board alone is about 15 MB), streamed and aborted over the cap.
   - Two retries with exponential backoff on network errors, 5xx and 429. `Retry-After` is honoured up to 30 s.
   - Concurrency: at most `BOARD_CONCURRENCY` (3) boards at once.
   - Workable boards run one at a time, at least `WORKABLE_SPACING_SECONDS` (10 s) apart, because Workable rate-limits hard.
@@ -245,10 +245,35 @@ Unchanged and source-agnostic: lowest `relevance`, then oldest `last_seen_at`; p
 
 ### Memory
 
-Greenhouse and SmartRecruiters lists are fetched without descriptions, and details are fetched only for kept jobs: at most `BOARD_DETAIL_MAX` (15) per board. Lever and Ashby lists include descriptions, so they are capped at 12 MiB and parsed one board at a time per worker slot (3 slots).
+Greenhouse and SmartRecruiters lists are fetched without descriptions, and details are fetched only for kept jobs: at most `BOARD_DETAIL_MAX` (15) per board. Lever and Ashby lists include descriptions, so they are capped at 20 MiB and parsed one board at a time per worker slot (3 slots).
+
+### Decisions made during implementation
+
+- **Source chips are grouped.** The web shows three Source chips: Company sites (the 5 ATS), Remote job boards (the 3 aggregators) and LinkedIn. They are kept in `src=careers|boards|linkedin`, and the web expands them to the API's repeatable `source` ids.
+- **Attribution and links:**
+  - ATS: "via Greenhouse · Stripe careers"; Apply reads "Apply on company site".
+  - Aggregator: "via Remote OK", shown as a link back to the job on the aggregator.
+  - Aggregator links use only `rel="noopener"`, because Remote OK's terms require a followed link. Every other outbound link keeps `noopener noreferrer nofollow`.
+- **Dedupe compares a draft only with other sources.** Cross-source dedupe looks only at active shared-pool Listings of *other* Sources, so a Source's own fixtures and collections behave exactly as before.
+- **`listings.ingested` counts `duplicates` only when there are any**, so existing exact-count assertions are unchanged.
+- **Remote OK has no usable tag filter** (`?tag=dev` returned the same unfiltered set), so it is one `GET /api` every 12 h. Most of its latest 100 jobs are non-tech or US-only. That is expected, and the filter rejects them.
+- **The response cap was raised to 20 MiB.** The dry run found OpenAI's Ashby board at about 15 MB, the only board over 12 MiB.
 
 ## Spec Change Log
 
 ## Review Triage Log
 
 ## Verification
+
+- **API:** full pytest suite (2055 passed, 3 skipped), `lint-imports` (8 contracts kept) and `check_exposed_schema.py` (passed), against a throwaway postgres:17 container.
+- **Web:** `gen:api`, `lint`, `typecheck`, `e2e:typecheck`, `npm test` (248 passed) and `build`.
+- **Dry run against the real sources:** `scripts/dry_run_sources.py`, 2026-12-14, no database writes.
+  - **30 sampled boards:** 803 postings fetched and 19 kept. Rejected: 540 `not_tech`, 162 `too_senior`, 82 `location`. No errors. Each 3-board batch took 2.5 s on average and 11.4 s at most (a Workable board spaced 10 s). 51 s in total. Python heap peak 7.4 MiB.
+  - **All 639 boards:** 638 OK. One failure, `ashby/openai` `too_large` at 12 MiB, which led to the 20 MiB cap. 46,702 postings fetched and 454 kept: greenhouse 184, ashby 120, lever 84, smartrecruiters 66, workable 0. 226 details were fetched. The pass took 374 s at concurrency 3, which is about 16 jobs of 40 boards. Heap peak 58.7 MiB.
+  - **Aggregators:**
+
+    | Aggregator | Fetched | Kept |
+    |---|---|---|
+    | remoteok | 100 | 0 |
+    | himalayas | 195 | 31 |
+    | jobicy | 40 | 7 |
