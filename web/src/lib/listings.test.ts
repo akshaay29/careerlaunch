@@ -23,7 +23,10 @@ import {
   listingPath,
   mergeListingPages,
   safeExternalUrl,
+  attributionHref,
+  outboundRel,
   sourceAttribution,
+  sourceKind,
   sourceLine,
 } from "./listings.ts";
 
@@ -198,4 +201,29 @@ test("the empty search message is neutral and echoes the query as text", () => {
 test("the result count message is announced with the paging state", () => {
   assert.equal(resultCountMessage(1, false), "1 Listing shown.");
   assert.equal(resultCountMessage(20, true), "20 Listings shown, more available.");
+});
+
+test("board and aggregator Sources: attribution, apply label, link back and rel", () => {
+  const ats = { source: "greenhouse", source_label: "Greenhouse", company: "Stripe" };
+  assert.equal(sourceKind("greenhouse"), "ats");
+  assert.equal(sourceKind("himalayas"), "aggregator");
+  assert.equal(sourceKind("linkedin"), "linkedin");
+  assert.equal(sourceKind("manual"), "manual");
+  assert.equal(sourceAttribution(ats), "via Greenhouse · Stripe careers");
+  assert.equal(sourceLine({ ...ats, company: "  " }), "via Greenhouse");
+  assert.equal(applyLabel(ats), "Apply on company site");
+  const agg = {
+    source: "remoteok",
+    source_label: "Remote OK",
+    url: "https://remoteOK.com/remote-jobs/x-1",
+  };
+  assert.equal(sourceLine(agg), "via Remote OK");
+  assert.equal(applyLabel(agg), "Apply on Remote OK");
+  assert.equal(attributionHref(agg), "https://remoteok.com/remote-jobs/x-1"); // normalized
+  assert.equal(attributionHref({ ...agg, url: "javascript:alert(1)" }), null);
+  assert.equal(attributionHref({ source: "greenhouse", url: "https://x.test/" }), null);
+  // Aggregators require a followed link back; others stay nofollow.
+  assert.equal(outboundRel(agg), "noopener");
+  assert.equal(outboundRel(ats), "noopener noreferrer nofollow");
+  assert.equal(outboundRel({ source: "linkedin" }), "noopener noreferrer nofollow");
 });
