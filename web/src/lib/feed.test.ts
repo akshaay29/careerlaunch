@@ -360,5 +360,9 @@ test("source chips: URL param src, API source ids, active filter", () => {
     "workable",
   ]);
   assert.equal("source" in feedQuery(DEFAULT_FEED_CONTROLS), false);
+  // Every chip selected is no filter at all.
+  const all = controlsFromSearch("src=careers&src=boards&src=linkedin");
+  assert.equal(all.sources.length, 3);
+  assert.equal("source" in feedQuery(all), false);
   assert.deepEqual(clearFilters(both).sources, []);
 });

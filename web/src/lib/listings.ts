@@ -54,20 +54,59 @@ export function sourceAttribution(listing: Attributed): string | null {
 }
 
 /**
- * The attribution link of an aggregator Listing: its own page on the aggregator (Remote OK,
- * Himalayas, Jobicy require a visible link back). Null for every other Source.
+ * The attribution link of an aggregator Listing: the job's own page on the aggregator (Remote
+ * OK, Himalayas, Jobicy require a visible link back), as the API gives it in
+ * `attribution_url`. Null for every other Source.
  */
-export function attributionHref(listing: Pick<ListingOut, "source" | "url">): string | null {
-  return sourceKind(listing.source) === "aggregator" ? safeExternalUrl(listing.url) : null;
+export function attributionHref(
+  listing: Pick<ListingOut, "source"> & { attribution_url?: string | null },
+): string | null {
+  return sourceKind(listing.source) === "aggregator" ? safeExternalUrl(listing.attribution_url) : null;
+}
+
+/** The `rel` of an outbound link we do not vouch for: no handle, no referrer, no follow. */
+export const UNTRUSTED_REL = "noopener noreferrer nofollow";
+/** The `rel` of an aggregator's own attribution link: their terms ask for a FOLLOWED link
+ * back (Remote OK: "with follow, and without nofollow"). */
+export const ATTRIBUTION_REL = "noopener";
+
+type Linked = Pick<ListingOut, "source" | "source_label"> & {
+  url?: string | null;
+  attribution_url?: string | null;
+};
+
+function sameHost(a: string, b: string): boolean {
+  return new URL(a).hostname === new URL(b).hostname;
 }
 
 /**
- * The `rel` of a Listing's outbound links. Aggregators require a FOLLOWED link back (Remote
- * OK: "with follow, and without nofollow"), so theirs is only `noopener`; every other job
- * board gets `noopener noreferrer nofollow`.
+ * The `rel` of a Listing's link to `href`. Only a link to the aggregator's own site (its
+ * attribution link, or an Apply link that IS its job page, like Remote OK's) is followed;
+ * every other outbound link, including an aggregator's Apply link to the company's site
+ * (Himalayas), gets `noopener noreferrer nofollow`.
  */
-export function outboundRel(listing: Pick<ListingOut, "source">): string {
-  return sourceKind(listing.source) === "aggregator" ? "noopener" : "noopener noreferrer nofollow";
+export function outboundRel(
+  listing: Pick<ListingOut, "source"> & { attribution_url?: string | null },
+  href: string | null = null,
+): string {
+  const attribution = attributionHref(listing);
+  if (!attribution) return UNTRUSTED_REL;
+  const target = href ?? attribution;
+  return sameHost(target, attribution) ? ATTRIBUTION_REL : UNTRUSTED_REL;
+}
+
+/** Both outbound links of a Listing, ready to render: the Source line (a link only for an
+ * aggregator) and Apply (only for a safe http(s) URL). */
+export function outboundLinks(listing: Linked): {
+  badge: { href: string; rel: string } | null;
+  apply: { href: string; rel: string; label: string } | null;
+} {
+  const badge = attributionHref(listing);
+  const apply = safeExternalUrl(listing.url);
+  return {
+    badge: badge ? { href: badge, rel: outboundRel(listing, badge) } : null,
+    apply: apply ? { href: apply, rel: outboundRel(listing, apply), label: applyLabel(listing) } : null,
+  };
 }
 
 /** Shown instead of "via <Source>" on a job the Student added from another site (Story 4.3). */
@@ -78,12 +117,17 @@ export function sourceLine(listing: Attributed): string {
   return sourceAttribution(listing) ?? ADDED_BY_YOU;
 }
 
-/** "Apply on LinkedIn", "Apply on company site" for a career board, or plain "Apply" for a
- * manual Listing. */
-export function applyLabel(listing: Pick<ListingOut, "source" | "source_label">): string {
+/** "Apply on LinkedIn", "Apply on company site" for a career board (or an aggregator job whose
+ * Apply link goes to the company, like Himalayas'), or plain "Apply" for a manual Listing. */
+export function applyLabel(listing: Linked): string {
   const kind = sourceKind(listing.source);
   if (kind === "manual") return "Apply";
   if (kind === "ats") return "Apply on company site";
+  if (kind === "aggregator") {
+    const apply = safeExternalUrl(listing.url);
+    const attribution = attributionHref(listing);
+    if (apply && (!attribution || !sameHost(apply, attribution))) return "Apply on company site";
+  }
   return `Apply on ${listing.source_label}`;
 }
 
