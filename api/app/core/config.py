@@ -128,6 +128,29 @@ class Settings(BaseSettings):
     listing_unseen_runs: int = Field(default=3, ge=1)
     listing_purge_grace_days: int = Field(default=30, ge=1)
     listing_pool_cap: int = Field(default=30000, ge=1)
+    # Multi-source collection (spec-multi-source-collection): the System collects public
+    # company career boards (ATS job-board APIs) and remote-job aggregators into the pool.
+    # Kill switches: false makes the job record ``listings.collect_skipped`` and stop.
+    board_collection_enabled: bool = True
+    aggregator_collection_enabled: bool = True
+    # One board job handles at most this many boards and starts no new board after the
+    # budget, then re-enqueues itself with a cursor (well inside the 240 s drain).
+    board_batch_size: int = Field(default=40, ge=1, le=200)
+    board_job_budget_seconds: int = Field(default=90, ge=5, le=180)
+    board_concurrency: int = Field(default=3, ge=1, le=5)
+    board_max_response_bytes: int = Field(
+        default=12 * 1024 * 1024, ge=64 * 1024, le=50 * 1024 * 1024
+    )
+    # Details (descriptions) fetched per board for kept postings, where the list has none.
+    board_detail_max: int = Field(default=15, ge=0, le=100)
+    # A board that fails this many passes in a row is disabled (``company_boards.enabled``).
+    board_disable_after_failures: int = Field(default=5, ge=1, le=100)
+    # Board Listings expire unseen after this many days AND this many succeeded passes of
+    # their Source since (aggregators use LISTING_UNSEEN_DAYS / LISTING_UNSEEN_RUNS).
+    board_unseen_days: int = Field(default=4, ge=1)
+    board_unseen_passes: int = Field(default=2, ge=1)
+    # Seconds between two Workable requests (it rate-limits hard).
+    workable_spacing_seconds: float = Field(default=10.0, ge=0, le=120)
     # The free database quota and the percentage of it that raises ``listings.quota_alert``.
     db_quota_bytes: int = Field(default=500 * 1024 * 1024, ge=1)
     db_quota_alert_percent: int = Field(default=80, ge=1, le=100)
