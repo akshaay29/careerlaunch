@@ -39,11 +39,14 @@ class BoardFetchError(Exception):
 @dataclass(frozen=True)
 class Board:
     """One company board: ``ats`` is its Source id, ``slug`` the board token as the API
-    needs it (case preserved: Lever slugs are case-sensitive)."""
+    needs it (case preserved: Lever slugs are case-sensitive). ``category`` is the registry
+    category (``indian``, ``big``, ``startup``, ``remote_first``): on an ``indian`` board a
+    posting with a blank location counts as in India."""
 
     ats: str
     slug: str
     company_name: str
+    category: str = ""
 
 
 @dataclass(frozen=True)

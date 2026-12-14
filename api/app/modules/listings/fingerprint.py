@@ -7,7 +7,8 @@ URLs. :func:`fingerprint` is a conservative exact key, ``company|title|bucket``:
   ("Inc", "Pvt Ltd", "GmbH"...) dropped;
 * title: the same folding, minus a trailing work-mode / India-location qualifier
   ("(Remote)", "- Bengaluru");
-* bucket: ``remote``, ``in`` (India) or the first location segment.
+* bucket: ``remote``, the canonical Indian city (``bangalore`` = ``bengaluru``), ``in``
+  (India, no city) or the first location segment.
 
 There is no synonym folding ("SDE I" is not "Software Development Engineer 1"): a false merge
 would hide a real, different job, which is worse than showing a duplicate. A blank company
@@ -19,6 +20,8 @@ LinkedIn. ``manual`` (a Student's own job) never takes part.
 
 import re
 import unicodedata
+
+from app.modules.listings import places
 
 ATS_PRECEDENCE = 3
 AGGREGATOR_PRECEDENCE = 2
@@ -46,9 +49,8 @@ LEGAL_SUFFIXES: frozenset[str] = frozenset(
 _PUNCT = re.compile(r"[^\w\s]+")
 _SPACE = re.compile(r"\s+")
 _WORK_MODE = r"remote|hybrid|on[\s-]?site|onsite|wfh|work from home"
-_INDIA_PLACES = (
-    r"india|bengaluru|bangalore|mumbai|pune|hyderabad|chennai|delhi|new delhi|gurgaon|"
-    r"gurugram|noida|kolkata|ahmedabad|jaipur|kochi|coimbatore|chandigarh"
+_INDIA_PLACES = "|".join(
+    re.escape(p) for p in sorted(places.INDIA_PLACES, key=len, reverse=True)
 )
 # A trailing "(Remote)", "- Remote", ", Bengaluru", "(Hybrid - Pune)" qualifier.
 _TITLE_QUALIFIER = re.compile(
@@ -56,7 +58,6 @@ _TITLE_QUALIFIER = re.compile(
     rf"|\s*[-–—|,]\s*(?:{_WORK_MODE}|{_INDIA_PLACES})\b.*)\s*$",
     re.IGNORECASE,
 )
-_INDIA = re.compile(rf"\b(?:{_INDIA_PLACES})\b", re.IGNORECASE)
 _REMOTE = re.compile(r"\b(?:remote|work from home|wfh)\b", re.IGNORECASE)
 
 
@@ -84,8 +85,8 @@ def normalize_title(title: str) -> str:
 def location_bucket(location: str) -> str:
     if _REMOTE.search(location):
         return "remote"
-    if _INDIA.search(location):
-        return "in"
+    if places.is_india(location):
+        return places.india_city(location) or "in"
     first = location.split(";")[0].split(",")[0]
     return _fold(first)
 
