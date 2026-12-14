@@ -19,7 +19,7 @@ logger = logging.getLogger("app.adapters.job_boards")
 
 USER_AGENT = "CareerLaunchBot/1.0 (+https://getcareerlaunch.vercel.app)"
 TIMEOUT = httpx.Timeout(connect=10.0, read=20.0, write=10.0, pool=10.0)
-DEFAULT_MAX_BYTES = 12 * 1024 * 1024
+DEFAULT_MAX_BYTES = 20 * 1024 * 1024
 MAX_RETRY_AFTER = 30.0
 BACKOFF_BASE = 1.5
 

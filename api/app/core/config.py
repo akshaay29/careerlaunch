@@ -139,7 +139,7 @@ class Settings(BaseSettings):
     board_job_budget_seconds: int = Field(default=90, ge=5, le=180)
     board_concurrency: int = Field(default=3, ge=1, le=5)
     board_max_response_bytes: int = Field(
-        default=12 * 1024 * 1024, ge=64 * 1024, le=50 * 1024 * 1024
+        default=20 * 1024 * 1024, ge=64 * 1024, le=50 * 1024 * 1024
     )
     # Details (descriptions) fetched per board for kept postings, where the list has none.
     board_detail_max: int = Field(default=15, ge=0, le=100)
