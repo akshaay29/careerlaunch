@@ -289,6 +289,7 @@ Greenhouse and SmartRecruiters lists are fetched without descriptions, and detai
 - **Dry run against the real sources:** `scripts/dry_run_sources.py`, 2026-12-14, no database writes.
   - **30 sampled boards:** 803 postings fetched and 19 kept. Rejected: 540 `not_tech`, 162 `too_senior`, 82 `location`. No errors. Each 3-board batch took 2.5 s on average and 11.4 s at most (a Workable board spaced 10 s). 51 s in total. Python heap peak 7.4 MiB.
   - **All 639 boards:** 638 OK. One failure, `ashby/openai` `too_large` at 12 MiB, which led to the 20 MiB cap. 46,702 postings fetched and 454 kept: greenhouse 184, ashby 120, lever 84, smartrecruiters 66, workable 0. 226 details were fetched. The pass took 374 s at concurrency 3, which is about 16 jobs of 40 boards. Heap peak 58.7 MiB.
+  - **Biggest boards, after the review fixes (2026-12-14):** `--only` ashby/openai, notion, ramp and greenhouse databricks, stripe, airbnb, anthropic, cloudflare, datadog: 9 OK, 4,639 fetched, 16 kept, 14 details, 17.3 s. Heap peak 74.4 MiB, and 73.9 MiB for `ashby/openai` alone: the peak is that one board's parsed ~15 MB answer (Ashby always includes descriptions), now read alone behind the `BodyGate`, so it no longer adds to other boards in flight. (The 58.7 MiB above did not include OpenAI, which failed at the old 12 MiB cap.)
   - **Aggregators:**
 
     | Aggregator | Fetched | Kept |
