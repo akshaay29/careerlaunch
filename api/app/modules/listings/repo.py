@@ -10,6 +10,7 @@ from typing import Any
 
 from sqlalchemy import (
     Float,
+    and_,
     Text,
     bindparam,
     case,
@@ -30,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.sql.functions import Function
 
-from app.modules.listings.models import Listing, ProviderRun, Source
+from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
 from app.ports.source_adapter import MANUAL_SOURCE
 
 
@@ -73,7 +74,7 @@ _UPSERT = text(
     INSERT INTO listings AS l (
         id, source, source_job_id, url, title, company, location, job_type,
         posted_at, deadline, skills, vocab_version, search_doc,
-        first_seen_at, last_seen_at, collected_by, visibility_owner_id
+        first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -86,7 +87,8 @@ _UPSERT = text(
         -- exactly (two clock_timestamp() calls could differ by a microsecond).
         (SELECT ts FROM seen), (SELECT ts FROM seen),
         CAST(:collected_by AS uuid),
-        CASE WHEN CAST(:contributes AS boolean) THEN NULL ELSE CAST(:collected_by AS uuid) END
+        CASE WHEN CAST(:contributes AS boolean) THEN NULL ELSE CAST(:collected_by AS uuid) END,
+        CAST(:fingerprint AS text)
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -117,6 +119,7 @@ _UPSERT = text(
         expired_at = CASE WHEN {_AUTH} AND ({_DEADLINE} IS NULL OR {_DEADLINE} >= CURRENT_DATE)
                           THEN NULL ELSE l.expired_at END,
         last_seen_at = EXCLUDED.last_seen_at,
+        fingerprint = CASE WHEN {_AUTH} THEN EXCLUDED.fingerprint ELSE l.fingerprint END,
         collected_by = CASE
             WHEN CAST(:contributes AS boolean) AND l.visibility_owner_id IS NOT NULL
             THEN EXCLUDED.collected_by
@@ -136,6 +139,9 @@ class UpsertResult:
     listing_id: uuid.UUID
     created: bool
     visibility_owner_id: uuid.UUID | None
+    # True: the draft was another Source's copy of this (pool) Listing; nothing was written
+    # but its ``last_seen_at``.
+    duplicate: bool = False
 
 
 async def upsert_listing(
@@ -156,6 +162,7 @@ async def upsert_listing(
     description: str,
     collected_by: uuid.UUID | None,
     contributes_to_pool: bool,
+    fingerprint: str | None = None,
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write."""
@@ -179,6 +186,7 @@ async def upsert_listing(
                 "description": description,
                 "collected_by": collected_by,
                 "contributes": contributes_to_pool,
+                "fingerprint": fingerprint,
             },
         )
     ).one()
@@ -837,6 +845,20 @@ _EXPIRE_BATCH = text(
                 WHERE r.status = 'succeeded' AND r.purpose = 'jobs'
                   AND r.finished_at IS NOT NULL
                 ORDER BY r.finished_at DESC OFFSET :runs_before LIMIT 1) AS cutoff
+    ), pass_cutoff AS (
+        -- Board and aggregator Sources: the start of their Mth most recent SUCCEEDED pass
+        -- (a failed pass never counts), with that Source family's unseen window.
+        SELECT s.id AS source,
+               CASE WHEN s.id = ANY(CAST(:ats_sources AS text[]))
+                    THEN :board_days ELSE :days END AS days,
+               (SELECT p.started_at FROM source_passes p
+                WHERE p.source = s.id AND p.succeeded
+                ORDER BY p.started_at DESC
+                OFFSET CASE WHEN s.id = ANY(CAST(:ats_sources AS text[]))
+                            THEN :board_passes_before ELSE :runs_before END
+                LIMIT 1) AS cutoff
+        FROM sources s
+        WHERE s.id = ANY(CAST(:pass_sources AS text[]))
     ), due AS MATERIALIZED (
         SELECT l.id FROM listings l, threshold
         WHERE l.expired_at IS NULL
@@ -848,7 +870,14 @@ _EXPIRE_BATCH = text(
                    -- The Nth most recent run must itself be recent: after a burst of runs
                    -- and then silence nothing expires (an idle pool never empties itself).
                    AND threshold.cutoff >= now() - make_interval(days => :days)
-                   AND l.last_seen_at < threshold.cutoff))
+                   AND l.last_seen_at < threshold.cutoff)
+               OR EXISTS (
+                   SELECT 1 FROM pass_cutoff c
+                   WHERE c.source = l.source
+                     AND c.cutoff IS NOT NULL
+                     AND c.cutoff >= now() - make_interval(days => c.days)
+                     AND l.last_seen_at < c.cutoff
+                     AND l.last_seen_at < now() - make_interval(days => c.days)))
         ORDER BY l.id
         LIMIT :batch
         FOR UPDATE OF l SKIP LOCKED
@@ -893,13 +922,31 @@ _EVICT_BATCH = text(
 
 
 async def expire_batch(
-    session: AsyncSession, *, unseen_days: int, unseen_runs: int, batch: int
+    session: AsyncSession,
+    *,
+    unseen_days: int,
+    unseen_runs: int,
+    batch: int,
+    board_unseen_days: int = 4,
+    board_unseen_passes: int = 2,
+    ats_sources: Sequence[str] = (),
+    pass_sources: Sequence[str] = (),
 ) -> tuple[int, int]:
-    """Mark up to ``batch`` due Listings expired; returns ``(by_deadline, by_unseen)``."""
+    """Mark up to ``batch`` due Listings expired; returns ``(by_deadline, by_unseen)``.
+    ``pass_sources`` are the Sources whose unseen rule counts ``source_passes`` (boards and
+    aggregators); ``ats_sources`` among them use the board window and pass count."""
     rows = (
         await session.execute(
             _EXPIRE_BATCH,
-            {"runs_before": unseen_runs - 1, "days": unseen_days, "batch": batch},
+            {
+                "runs_before": unseen_runs - 1,
+                "days": unseen_days,
+                "batch": batch,
+                "board_days": board_unseen_days,
+                "board_passes_before": board_unseen_passes - 1,
+                "ats_sources": list(ats_sources),
+                "pass_sources": list(pass_sources),
+            },
         )
     ).all()
     by_deadline = sum(1 for r in rows if r.by_deadline)
@@ -1204,3 +1251,152 @@ async def delete_manual_many(
         .returning(Listing.id)
     )
     return len(result.all())
+
+
+# --------------------------------------------------------------------------- multi-source
+
+
+async def source_labels(session: AsyncSession) -> list[Source]:
+    return list((await session.execute(select(Source).order_by(Source.id))).scalars())
+
+
+_POOL_DUPLICATES = text(
+    """
+    SELECT id, source, pin_count FROM listings
+    WHERE fingerprint = :fingerprint AND source <> :source
+      AND expired_at IS NULL AND visibility_owner_id IS NULL
+    ORDER BY first_seen_at, id
+    LIMIT 20
+    """
+)
+
+
+@dataclass(frozen=True)
+class PoolCopy:
+    listing_id: uuid.UUID
+    source: str
+    pin_count: int
+
+
+async def pool_copies(session: AsyncSession, *, fingerprint: str, source: str) -> list[PoolCopy]:
+    """Active shared-pool Listings of OTHER Sources with this fingerprint."""
+    rows = await session.execute(_POOL_DUPLICATES, {"fingerprint": fingerprint, "source": source})
+    return [PoolCopy(r.id, r.source, r.pin_count) for r in rows]
+
+
+async def touch_seen(session: AsyncSession, listing_id: uuid.UUID) -> None:
+    await session.execute(
+        update(Listing)
+        .where(Listing.id == listing_id)
+        .values(last_seen_at=func.clock_timestamp())
+    )
+
+
+async def supersede(session: AsyncSession, listing_ids: list[uuid.UUID]) -> int:
+    """Expire these Listings (another Source's copy wins), never a pinned one."""
+    if not listing_ids:
+        return 0
+    result = await session.execute(
+        update(Listing)
+        .where(
+            Listing.id.in_(listing_ids),
+            Listing.pin_count == 0,
+            Listing.expired_at.is_(None),
+        )
+        .values(expired_at=func.now())
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def boards_after(
+    session: AsyncSession, *, after_id: int, limit: int, ats: Sequence[str]
+) -> list[CompanyBoard]:
+    """Enabled boards on enabled ATS Sources with ``id > after_id``, in id order."""
+    if not ats:
+        return []
+    stmt = (
+        select(CompanyBoard)
+        .where(
+            CompanyBoard.id > after_id,
+            CompanyBoard.enabled.is_(True),
+            CompanyBoard.ats.in_(list(ats)),
+        )
+        .order_by(CompanyBoard.id)
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars())
+
+
+async def board_ok(session: AsyncSession, board_id: int) -> None:
+    await session.execute(
+        update(CompanyBoard)
+        .where(CompanyBoard.id == board_id)
+        .values(last_ok_at=func.now(), consecutive_failures=0, last_error=None)
+    )
+
+
+async def board_failed(
+    session: AsyncSession, board_id: int, *, error: str, disable_after: int
+) -> bool:
+    """Count one failure; disables the board at ``disable_after`` in a row. Returns whether
+    this failure disabled it."""
+    row = (
+        await session.execute(
+            update(CompanyBoard)
+            .where(CompanyBoard.id == board_id)
+            .values(
+                consecutive_failures=CompanyBoard.consecutive_failures + 1,
+                last_error=error[:200],
+                enabled=CompanyBoard.consecutive_failures + 1 < disable_after,
+            )
+            .returning(CompanyBoard.enabled)
+        )
+    ).first()
+    return row is not None and not row.enabled
+
+
+_PASS_ADD = text(
+    """
+    INSERT INTO source_passes (id, pass_id, source, ok, failed)
+    VALUES (:id, :pass_id, :source, :ok, :failed)
+    ON CONFLICT ON CONSTRAINT source_passes_pass_source_key DO UPDATE
+    SET ok = source_passes.ok + EXCLUDED.ok, failed = source_passes.failed + EXCLUDED.failed
+    WHERE source_passes.finished_at IS NULL
+    """
+)
+
+
+async def pass_add(
+    session: AsyncSession, *, pass_id: uuid.UUID, source: str, ok: int, failed: int
+) -> None:
+    """Add board counts to the open pass row of ``source`` (created on first use)."""
+    await session.execute(
+        _PASS_ADD,
+        {"id": uuid.uuid7(), "pass_id": pass_id, "source": source, "ok": ok, "failed": failed},
+    )
+
+
+async def finish_pass(session: AsyncSession, pass_id: uuid.UUID) -> list[SourcePass]:
+    """Close every open row of the pass: succeeded when at least one board was read and
+    failures are not the majority. Returns the closed rows."""
+    rows = (
+        await session.execute(
+            update(SourcePass)
+            .where(SourcePass.pass_id == pass_id, SourcePass.finished_at.is_(None))
+            .values(
+                finished_at=func.now(),
+                succeeded=and_(SourcePass.ok >= 1, SourcePass.failed <= SourcePass.ok),
+            )
+            .returning(SourcePass)
+        )
+    ).scalars()
+    return list(rows)
+
+
+async def purge_passes(session: AsyncSession, *, older_than_days: int) -> int:
+    result = await session.execute(
+        delete(SourcePass).where(
+            SourcePass.started_at < func.now() - func.make_interval(0, 0, 0, older_than_days)
+        )
+    )
+    return int(getattr(result, "rowcount", 0) or 0)
