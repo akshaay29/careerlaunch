@@ -1,5 +1,6 @@
 """listings.models: ``sources`` and ``listings`` (DDL in migration 0011_listings),
-``provider_runs`` (0013_provider_runs) and ``listing_blocks`` (0015_listing_maintenance).
+``provider_runs`` (0013_provider_runs), ``listing_blocks`` (0015_listing_maintenance),
+``company_boards`` and ``source_passes`` (0022_multi_source).
 
 ``sources``, ``listings`` and ``listing_blocks`` are global tables with no ``owner_id`` (AD-5).
 Foreign keys are declared in the migration (AD-2: no ORM link into another module's table).
@@ -10,7 +11,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Boolean, Date, DateTime, Float, Integer, Numeric, Text, func
+from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, Numeric, Text, func
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
@@ -60,6 +61,8 @@ class Listing(Base):
     expired_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Manual Listings only (0020); shown to the owner only, never loaded for browsing.
     private_description: Mapped[str | None] = deferred(mapped_column(Text))
+    # Cross-source duplicate key (0022, ``listings.fingerprint``); NULL = no dedupe.
+    fingerprint: Mapped[str | None] = mapped_column(Text)
 
 
 class ProviderRun(Base):
@@ -110,3 +113,47 @@ class ListingBlock(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+
+
+class CompanyBoard(Base):
+    """One public company career board on an ATS job-board API (0022). ``id`` orders the
+    board pass (its cursor). A board failing ``BOARD_DISABLE_AFTER_FAILURES`` passes in a row
+    is disabled when its Source's pass succeeds; ``last_failed_pass_id`` makes a failure count
+    at most once per pass. ``last_error`` is a short, body-free error kind. ``last_ok_at`` is
+    the last COMPLETE read (unseen expiry of its Listings needs one after the cutoff)."""
+
+    __tablename__ = "company_boards"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    ats: Mapped[str] = mapped_column(Text)
+    slug: Mapped[str] = mapped_column(Text)
+    company_name: Mapped[str] = mapped_column(Text)
+    category: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    last_ok_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error: Mapped[str | None] = mapped_column(Text)
+    consecutive_failures: Mapped[int] = mapped_column(Integer, server_default="0")
+    last_failed_pass_id: Mapped[uuid.UUID | None] = mapped_column()
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+
+
+class SourcePass(Base):
+    """One collection pass of one Source (0022): boards ``ok`` / ``failed`` so far;
+    ``succeeded`` is set when the pass ends. Unseen expiry counts succeeded passes only."""
+
+    __tablename__ = "source_passes"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid7)
+    pass_id: Mapped[uuid.UUID] = mapped_column()
+    source: Mapped[str] = mapped_column(Text)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ok: Mapped[int] = mapped_column(Integer, server_default="0")
+    failed: Mapped[int] = mapped_column(Integer, server_default="0")
+    succeeded: Mapped[bool | None] = mapped_column(Boolean)
+    # The highest board id counted so far: a repeated job never counts a board twice.
+    last_board_id: Mapped[int] = mapped_column(BigInteger, server_default="0")

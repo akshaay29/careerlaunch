@@ -16,10 +16,12 @@ stalled-job re-queue, an outbox row re-deferred after a crash). Every task must 
 """
 
 import asyncio
+import contextvars
 import inspect
 import json
 import logging
 import re
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import asynccontextmanager
@@ -623,6 +625,19 @@ async def _mark_drained(result: DrainResult) -> None:
         await session.commit()
 
 
+# The monotonic time a running drain stops its work; jobs run by that drain inherit it (asyncio
+# tasks copy the context) and size their own budget to fit (see :func:`drain_time_left`).
+_drain_deadline: contextvars.ContextVar[float | None] = contextvars.ContextVar(
+    "drain_deadline", default=None
+)
+
+
+def drain_time_left() -> float | None:
+    """Seconds left before the running drain cancels its work, or None outside a drain."""
+    deadline = _drain_deadline.get()
+    return None if deadline is None else deadline - time.monotonic()
+
+
 async def drain(queues: Iterable[str] = QUEUES, timeout: float | None = None) -> DrainResult:
     """One drain. Overlapping drains (any process) skip instead of running twice.
 
@@ -651,6 +666,7 @@ async def drain(queues: Iterable[str] = QUEUES, timeout: float | None = None) ->
             return DrainResult(status="skipped")
 
         result = DrainResult()
+        token = _drain_deadline.set(time.monotonic() + work_limit)
         try:
             async with asyncio.timeout(work_limit):
                 async with open_jobs_app():
@@ -664,6 +680,8 @@ async def drain(queues: Iterable[str] = QUEUES, timeout: float | None = None) ->
         except TimeoutError:
             result.status = "timed_out"
             logger.warning("drain_timed_out", extra={"timeout_seconds": work_limit})
+        finally:
+            _drain_deadline.reset(token)
 
         await _mark_drained(result)
         logger.info("drain_finished", extra={"status": result.status, **result.counts()})

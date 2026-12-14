@@ -34,6 +34,8 @@ import {
   isFiltered,
   mergeFeedPages,
   scoreBadge,
+  sourceIds,
+  toggleSource,
   toggleType,
 } from "./feed.ts";
 
@@ -192,7 +194,14 @@ test("controls are read from the URL, ignoring unknown values", () => {
   assert.deepEqual(controlsFromParams({}), DEFAULT_FEED_CONTROLS);
   assert.deepEqual(
     controlsFromParams({ type: "internship", remote: "1", sort: "newest", below: "1", loc: " Pune " }),
-    { types: ["internship"], remote: true, location: "Pune", sort: "newest", showBelow: true },
+    {
+      types: ["internship"],
+      sources: [],
+      remote: true,
+      location: "Pune",
+      sort: "newest",
+      showBelow: true,
+    },
   );
   assert.deepEqual(
     controlsFromParams({ type: ["full_time", "x", "internship", "full_time"] }).types,
@@ -220,6 +229,7 @@ test("the URL round-trips and leaves defaults out", () => {
   assert.equal(feedHref(DEFAULT_FEED_CONTROLS), "/feed");
   const controls = {
     types: ["internship" as const],
+    sources: [],
     remote: true,
     location: "Bengaluru",
     sort: "newest" as const,
@@ -251,6 +261,7 @@ test("feedQuery sends only the filters that are set", () => {
   assert.deepEqual(
     feedQuery({
       types: ["internship", "full_time"],
+      sources: [],
       remote: true,
       location: " bengaluru ",
       sort: "newest",
@@ -281,7 +292,14 @@ test("filters: chips, clear and active", () => {
   const on = toggleType(toggleType(DEFAULT_FEED_CONTROLS, "full_time"), "internship");
   assert.deepEqual(on.types, ["internship", "full_time"]);
   assert.deepEqual(toggleType(on, "internship").types, ["full_time"]);
-  const busy = { types: on.types, remote: true, location: "Pune", sort: "newest" as const, showBelow: true };
+  const busy = {
+    types: on.types,
+    sources: ["careers" as const],
+    remote: true,
+    location: "Pune",
+    sort: "newest" as const,
+    showBelow: true,
+  };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
   assert.equal(LOCATION_DEBOUNCE_MS, 400);
 });
@@ -313,4 +331,38 @@ test("clampThreshold keeps a whole number from 0 to 100", () => {
   assert.equal(clampThreshold(105), 100);
   assert.equal(clampThreshold(52.4), 52);
   assert.equal(clampThreshold(Number.NaN), 0);
+});
+
+test("source chips: URL param src, API source ids, active filter", () => {
+  const careers = toggleSource(DEFAULT_FEED_CONTROLS, "careers");
+  const both = toggleSource(toggleSource(DEFAULT_FEED_CONTROLS, "linkedin"), "careers");
+  assert.deepEqual(both.sources, ["careers", "linkedin"]); // fixed chip order
+  assert.deepEqual(toggleSource(both, "careers").sources, ["linkedin"]);
+  assert.equal(feedHref(both), "/feed?src=careers&src=linkedin");
+  assert.deepEqual(controlsFromSearch("src=boards&src=nope&src=boards").sources, ["boards"]);
+  assert.deepEqual(controlsFromSearch(feedSearch(both)), both);
+  assert.equal(isFiltered(careers), true);
+  assert.equal(hasActiveFilters(careers), true);
+  assert.deepEqual(sourceIds(["boards"]), ["remoteok", "himalayas", "jobicy"]);
+  assert.deepEqual(sourceIds(["linkedin", "careers"]), [
+    "greenhouse",
+    "lever",
+    "ashby",
+    "smartrecruiters",
+    "workable",
+    "linkedin",
+  ]);
+  assert.deepEqual(feedQuery(careers).source, [
+    "greenhouse",
+    "lever",
+    "ashby",
+    "smartrecruiters",
+    "workable",
+  ]);
+  assert.equal("source" in feedQuery(DEFAULT_FEED_CONTROLS), false);
+  // Every chip selected is no filter at all.
+  const all = controlsFromSearch("src=careers&src=boards&src=linkedin");
+  assert.equal(all.sources.length, 3);
+  assert.equal("source" in feedQuery(all), false);
+  assert.deepEqual(clearFilters(both).sources, []);
 });

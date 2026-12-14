@@ -80,6 +80,14 @@ source_modules = ["app.core", "app.ports", "app.modules", "app.main"]
 forbidden_modules = ["supabase", "apify_client", "googleapiclient", "groq", "brevo"]
 
 [[tool.importlinter.contracts]]
+name = "HTTP clients (httpx) only in app.adapters (AD-3)"
+type = "forbidden"
+source_modules = ["app.core", "app.ports", "app.modules", "app.main"]
+forbidden_modules = ["httpx"]
+# app.main wires the adapters (which use httpx): only a direct import breaks it.
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "Modules never import Procrastinate; jobs go through app.core.jobs (AD-4)"
 type = "forbidden"
 source_modules = ["app.modules"]

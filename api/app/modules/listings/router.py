@@ -30,6 +30,8 @@ from app.modules.listings.schemas import (
     ProviderUsageRun,
     ProviderUsageStatus,
     RefreshStatus,
+    SourceList,
+    SourceOut,
 )
 
 router = APIRouter(tags=["listings"])
@@ -59,6 +61,22 @@ async def list_listings(
     """Listings you can see (the shared pool and your own private ones), newest first."""
     page = await service.browse(session, actor.id, limit=limit, cursor=cursor)
     return ListingList(items=[_out(i) for i in page.items], next_cursor=page.next_cursor)
+
+
+@router.get("/listings/sources", response_model=SourceList, operation_id="listSources")
+async def list_sources(session: Session) -> SourceList:
+    """Every Source of Listings (LinkedIn, company career boards on public ATS APIs,
+    remote-job aggregators, Manual), with its kind and site, for the feed's Source filter and
+    attribution."""
+    return SourceList(
+        items=[
+            SourceOut(
+                id=s.id, label=s.label, kind=s.kind,  # type: ignore[arg-type]
+                enabled=s.enabled, home_url=s.home_url,
+            )
+            for s in await service.list_sources(session)
+        ]
+    )
 
 
 async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:

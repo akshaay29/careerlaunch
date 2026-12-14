@@ -1232,6 +1232,33 @@
         }
       }
     },
+    "/api/v1/listings/sources": {
+      "get": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "List Sources",
+        "description": "Every Source of Listings (LinkedIn, company career boards on public ATS APIs,\nremote-job aggregators, Manual), with its kind and site, for the feed's Source filter and\nattribution.",
+        "operationId": "listSources",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SourceList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
     "/api/v1/listings/refresh": {
       "get": {
         "tags": [
@@ -1755,7 +1782,7 @@
           "matching"
         ],
         "summary": "Get Feed",
-        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.",
+        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.",
         "operationId": "getFeed",
         "security": [
           {
@@ -1865,6 +1892,27 @@
               "type": "string",
               "default": "score",
               "title": "Sort"
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "maxLength": 32
+                  },
+                  "maxItems": 20
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
             }
           }
         ],
@@ -3514,6 +3562,17 @@
             ],
             "title": "Url"
           },
+          "attribution_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Url"
+          },
           "source": {
             "type": "string",
             "title": "Source"
@@ -3724,6 +3783,17 @@
               }
             ],
             "title": "Url"
+          },
+          "attribution_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Url"
           },
           "source": {
             "type": "string",
@@ -5130,6 +5200,69 @@
           "label"
         ],
         "title": "SkillRef"
+      },
+      "SourceList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/SourceOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "SourceList"
+      },
+      "SourceOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "ats",
+              "aggregator",
+              "linkedin",
+              "manual"
+            ],
+            "title": "Kind"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "home_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Home Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "kind",
+          "enabled",
+          "home_url"
+        ],
+        "title": "SourceOut",
+        "description": "One Source of Listings. ``kind``: ``ats`` (a company's own career board, through its\njob-board API), ``aggregator`` (a remote-job board: show \"via <label>\" with a followed\nlink to the Listing's ``url``, as its terms require), ``linkedin`` or ``manual``.\n``home_url``: the Source's site, for attribution (None for ``manual``)."
       },
       "SpendCapsInput": {
         "properties": {

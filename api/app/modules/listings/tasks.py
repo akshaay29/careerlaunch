@@ -19,6 +19,11 @@
   to its cap) and ``listings.quota_check`` (alerts near the database quota). A task that
   raises is retried by the jobs layer.
 
+* Multi-source collection (spec-multi-source-collection), global ``schedules`` rows from
+  migration 0022: ``listings.collect_boards`` (daily 00:30 UTC; optional ``pass_id`` and
+  ``after_id`` cursor on the continuations it enqueues itself) and
+  ``listings.collect_aggregators`` (every 12 h). Both run as the System.
+
 All are idempotent: the run's ``run_key`` and status make a repeat a no-op.
 """
 
@@ -33,6 +38,8 @@ EXPIRE = "listings.expire"
 PURGE = "listings.purge"
 EVICT = "listings.evict"
 QUOTA_CHECK = "listings.quota_check"
+COLLECT_BOARDS = "listings.collect_boards"
+COLLECT_AGGREGATORS = "listings.collect_aggregators"
 
 # A poll that keeps hitting a transient Apify error must outlast the run's 3-hour window,
 # or the run would stay ``running`` with nobody polling it: 8 runs with waits of 4**n
@@ -100,3 +107,22 @@ async def quota_check() -> None:
     from app.modules.listings import service
 
     await service.check_quota()
+
+
+# A board job that raises (a database error) is retried from the same cursor; a board's own
+# HTTP failure never raises. Few retries: the next daily pass reads every board again.
+COLLECT_RETRY = RetryPolicy(max_attempts=3, exponential_wait=8)
+
+
+@task(COLLECT_BOARDS, retry=COLLECT_RETRY)
+async def collect_boards(*, pass_id: uuid.UUID | None = None, after_id: int = 0) -> None:
+    from app.modules.listings import collection
+
+    await collection.collect_boards(pass_id=pass_id, after_id=after_id)
+
+
+@task(COLLECT_AGGREGATORS, retry=RetryPolicy(max_attempts=2, exponential_wait=8))
+async def collect_aggregators() -> None:
+    from app.modules.listings import collection
+
+    await collection.collect_aggregators()

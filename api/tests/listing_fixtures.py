@@ -36,6 +36,13 @@ def draft(n: int = 1, **overrides: Any) -> ListingDraft:
     return ListingDraft(**values)
 
 
+# Seeded by migrations 0011 and 0022_multi_source.
+SEEDED_SOURCES = (
+    "linkedin", "manual", "greenhouse", "lever", "ashby", "smartrecruiters", "workable",
+    "remoteok", "himalayas", "jobicy",
+)
+
+
 class ListingDb:
     """Direct SQL on the test database (autocommit)."""
 
@@ -49,7 +56,9 @@ class ListingDb:
 
     def clear(self) -> None:
         self.execute("DELETE FROM app.listings")
-        self.execute("DELETE FROM app.sources WHERE id NOT IN ('linkedin', 'manual')")
+        self.execute("DELETE FROM app.source_passes")
+        # The Sources seeded by migrations stay (company_boards references the ATS ones).
+        self.execute("DELETE FROM app.sources WHERE NOT (id = ANY(%s))", (list(SEEDED_SOURCES),))
         self.execute("UPDATE app.sources SET enabled = true")
 
     def grant_pool(self, owner_id: uuid.UUID) -> None:

@@ -227,6 +227,8 @@ def test_the_enumeration_finds_the_known_routes() -> None:
     keys = {r.key for r in ROUTES}
     assert ("GET", "/api/v1/applications/{application_id}") in keys
     assert ("GET", "/api/v1/admin/me") in keys
+    # Global (no owner data) list route of the multi-source collection.
+    assert ("GET", "/api/v1/listings/sources") in keys
     assert len([r for r in ROUTES if r.has_param]) >= len(REGISTRY)
 
 
@@ -543,6 +545,19 @@ async def test_list_routes_return_nothing_of_as_to_b(
     resp = await client.get(path, params=_query(path, world), headers=world.b[1])
     assert resp.status_code == 200, f"{path}: {resp.status_code} {resp.text}"
     _assert_nothing_of_a(resp.text, world, f"GET {path}")
+
+
+@pytest.mark.parametrize("source", ["manual", "linkedin", "greenhouse"])
+async def test_feed_source_filter_returns_nothing_of_as_to_b(
+    client: AsyncClient, world: World, source: str
+) -> None:
+    resp = await client.get(
+        "/api/v1/feed",
+        params={"source": source, "show_below_threshold": "true"},
+        headers=world.b[1],
+    )
+    assert resp.status_code == 200, resp.text
+    _assert_nothing_of_a(resp.text, world, f"GET /api/v1/feed?source={source}")
 
 
 @pytest.mark.parametrize("path", sorted(LIST_OWN))

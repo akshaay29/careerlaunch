@@ -1,0 +1,69 @@
+{
+ "_source": "GET https://api.lever.co/v0/postings/mindtickle?mode=json (top-level is a JSON array; wrapped here)",
+ "postings": [
+  {
+   "additional": "",
+   "additionalPlain": "",
+   "categories": {
+    "commitment": "Full-Time",
+    "department": "Product",
+    "location": "Pune, Maharashtra",
+    "team": "Product Operations",
+    "allLocations": [
+     "Pune, Maharashtra",
+     "Bengaluru, Karnataka"
+    ]
+   },
+   "createdAt": 1788944388738,
+   "descriptionPlain": "Role Overview\nWe are transitioning our organization to an AI-first operational model. We are seeking an AI Product Engineer to architect and build the company’s central intelligence engine.\nIn this role, you will be the primary builder of automated intelligence systems—tools that not only retrieve i...[trimmed]",
+   "description": "<div>\n<h3><strong>Role Overview</strong></h3>\n<p>We are transitioning our organization to an AI-first operational model. We are seeking an <strong>AI Product Engineer</strong> to architect and build the company’s central intelligence engine.</p>\n<p>In this role, you will be the primary builder of <s...[trimmed]",
+   "id": "864ac315-d7c5-4cd5-ab44-0e33d08f48f1",
+   "lists": [],
+   "text": "AI Product Engineer",
+   "country": "IN",
+   "workplaceType": "hybrid",
+   "opening": "",
+   "openingPlain": "",
+   "descriptionBody": "<div>\n<h3><strong>Role Overview</strong></h3>\n<p>We are transitioning our organization to an AI-first operational model. We are seeking an <strong>AI Product Engineer</strong> to architect and build the company&rsquo;s central intelligence engine.</p>\n<p>In this role, you will be the primary builder...[trimmed]",
+   "descriptionBodyPlain": "Role Overview\nWe are transitioning our organization to an AI-first operational model. We are seeking an AI Product Engineer to architect and build the company’s central intelligence engine.\nIn this role, you will be the primary builder of automated intelligence systems—tools that not only retrieve i...[trimmed]",
+   "hostedUrl": "https://jobs.lever.co/mindtickle/864ac315-d7c5-4cd5-ab44-0e33d08f48f1",
+   "applyUrl": "https://jobs.lever.co/mindtickle/864ac315-d7c5-4cd5-ab44-0e33d08f48f1/apply"
+  },
+  {
+   "additionalPlain": "Our Culture & Values\nWe hire builders, people who move fast, learn from failure, and use AI as a default part of how they work. Our values- Delight Your Customers, Act as a Founder, and Better Together- aren't wall decor. They're how we make decisions here.\nGrowth at Mindtickle looks like owning mor...[trimmed]",
+   "additional": "<h2><strong style=\"font-size: 18px;\">Our Culture &amp; Values</strong></h2>\n<div>\n<p>We hire builders, people who move fast, learn from failure, and use AI as a default part of how they work. Our values- Delight Your Customers, Act as a Founder, and Better Together- aren't wall decor. They're how we...[trimmed]",
+   "categories": {
+    "commitment": "Full-Time",
+    "department": "Customer Success & Pro Serv",
+    "location": "Pune, Maharashtra",
+    "team": "Support",
+    "allLocations": [
+     "Pune, Maharashtra"
+    ]
+   },
+   "createdAt": 1764861510906,
+   "descriptionPlain": "Who we are\nMindtickle is the leading AI-powered revenue enablement platform, helping sales teams learn faster, practice smarter, and perform at their best. We bring together onboarding, training, coaching, content, digital sales rooms, conversation intelligence, and AI role-plays into one platform s...[trimmed]",
+   "description": "<h2><strong style=\"font-size: 18px;\">Who we are</strong></h2>\n<div>\n<p>Mindtickle is the leading AI-powered revenue enablement platform, helping sales teams learn faster, practice smarter, and perform at their best. We bring together onboarding, training, coaching, content, digital sales rooms, conv...[trimmed]",
+   "id": "166a3fea-6a19-48da-9a7d-bbff7d3c2f95",
+   "lists": [
+    {
+     "text": "Key Responsibilities",
+     "content": "<div>\n<h4><strong>Operational Support and Issue Ownership</strong></h4>\n\n<li>\n<p>Respond rapidly to customer queries and drive issues to resolution.</p>\n</li>\n<li>\n<p>Provide timely workarounds and temporary solutions to customers for known issues, ensuring minimal disruption while long-term fixes a...[trimmed]"
+    },
+    {
+     "text": "Requirements",
+     "content": "<div>\n<h4><strong>Experience and Background:</strong></h4>\n\n<li>\n<p><strong>4+ years of overall experience and 1-3 years</strong> of&nbsp;<strong>L2</strong> technical support experience in enterprise SaaS platforms/products (AWS Cloud preferred) in a customer-facing role.&nbsp;</p>\n\n</li><li>\n<p>Pr...[trimmed]"
+    }
+   ],
+   "text": "Customer Success Engineer - II",
+   "country": "IN",
+   "workplaceType": "onsite",
+   "opening": "<h2><strong style=\"font-size: 18px;\">Who we are</strong></h2>\n<div>\n<p>Mindtickle is the leading AI-powered revenue enablement platform, helping sales teams learn faster, practice smarter, and perform at their best. We bring together onboarding, training, coaching, content, digital sales rooms, conv...[trimmed]",
+   "openingPlain": "Who we are\nMindtickle is the leading AI-powered revenue enablement platform, helping sales teams learn faster, practice smarter, and perform at their best. We bring together onboarding, training, coaching, content, digital sales rooms, conversation intelligence, and AI role-plays into one platform s...[trimmed]",
+   "descriptionBody": "<div><strong style=\"font-size: 18px;\">Job Brief&nbsp;&nbsp;</strong></div>\n<div>&nbsp;</div>\n<div>Mindtickle is hiring an experienced Customer Support Engineer - II to join our Customer Support Engineering team and become the technical heartbeat behind a global enterprise SaaS platform and our award...[trimmed]",
+   "descriptionBodyPlain": "Job Brief  \n \nMindtickle is hiring an experienced Customer Support Engineer - II to join our Customer Support Engineering team and become the technical heartbeat behind a global enterprise SaaS platform and our award-winning AI solutions. In this role, you will troubleshoot and resolve complex issue...[trimmed]",
+   "hostedUrl": "https://jobs.lever.co/mindtickle/166a3fea-6a19-48da-9a7d-bbff7d3c2f95",
+   "applyUrl": "https://jobs.lever.co/mindtickle/166a3fea-6a19-48da-9a7d-bbff7d3c2f95/apply"
+  }
+ ]
+}
