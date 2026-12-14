@@ -218,11 +218,13 @@ REMOTE_WORDS = ("remote", "work from home", "work-from-home", "wfh")
 class FeedFilters:
     """Optional feed filters. ``job_types``: any of them (a NULL job type matches only when
     empty). ``location``: a case-insensitive substring of the location. ``remote``: the
-    location or title mentions one of :data:`REMOTE_WORDS` (a heuristic)."""
+    location or title mentions one of :data:`REMOTE_WORDS` (a heuristic). ``sources``: any of
+    these Source ids (spec-multi-source-collection)."""
 
     job_types: tuple[str, ...] = ()
     location: str | None = None
     remote: bool = False
+    sources: tuple[str, ...] = ()
 
 
 NO_FILTERS = FeedFilters()
@@ -242,6 +244,8 @@ def _filtered(filters: FeedFilters) -> list[Any]:
         clauses.append(Listing.job_type.in_(list(filters.job_types)))
     if filters.location:
         clauses.append(_contains(Listing.location, filters.location))
+    if filters.sources:
+        clauses.append(Listing.source.in_(list(filters.sources)))
     if filters.remote:
         clauses.append(
             or_(

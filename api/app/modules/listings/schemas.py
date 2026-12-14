@@ -1,5 +1,6 @@
 """listings.schemas: API DTOs."""
 
+import re
 import uuid
 from datetime import date, datetime
 from typing import TYPE_CHECKING, Any, Literal, Self
@@ -11,6 +12,26 @@ from app.ports.source_adapter import JobType
 
 if TYPE_CHECKING:
     from app.modules.listings.models import Listing
+
+
+HIMALAYAS_JOB_PAGE = "https://himalayas.app/companies/"
+# A Himalayas job id is its page path under /companies/ ("acme/jobs/software-engineer").
+_HIMALAYAS_PATH = re.compile(r"[A-Za-z0-9._~%-]+(?:/[A-Za-z0-9._~%-]+){1,4}")
+# Aggregators whose ``url`` already is the job's page on the aggregator.
+_URL_IS_AGGREGATOR_PAGE = frozenset({"remoteok", "jobicy"})
+
+
+def attribution_url(source: str, source_job_id: str, url: str | None) -> str | None:
+    """The job's own page on the aggregator it came from (their terms ask for a visible,
+    followed link back); None for every other Source. Himalayas' ``url`` is the company's
+    application link, so its page is rebuilt from the job id."""
+    if source == "himalayas":
+        if _HIMALAYAS_PATH.fullmatch(source_job_id) and ".." not in source_job_id:
+            return HIMALAYAS_JOB_PAGE + source_job_id
+        return None
+    if source in _URL_IS_AGGREGATOR_PAGE:
+        return url
+    return None
 
 
 class ListingSkill(BaseModel):
@@ -34,6 +55,9 @@ class ListingOut(BaseModel):
     posted_at: datetime | None
     deadline: date | None
     url: str | None
+    # The job's page on the aggregator it came from ("via Himalayas" links here, followed);
+    # null for LinkedIn, company boards and manual jobs. May differ from ``url`` (Apply).
+    attribution_url: str | None = None
     source: str
     source_label: str
     skills: list[ListingSkill]
@@ -52,12 +76,30 @@ class ListingOut(BaseModel):
             posted_at=listing.posted_at,
             deadline=listing.deadline,
             url=listing.url,
+            attribution_url=attribution_url(listing.source, listing.source_job_id, listing.url),
             source=listing.source,
             source_label=source_label,
             skills=[ListingSkill(id=s, label=skills.label(s)) for s in listing.skills],
             first_seen_at=listing.first_seen_at,
             **extra,
         )
+
+
+class SourceOut(BaseModel):
+    """One Source of Listings. ``kind``: ``ats`` (a company's own career board, through its
+    job-board API), ``aggregator`` (a remote-job board: show "via <label>" with a followed
+    link to the Listing's ``url``, as its terms require), ``linkedin`` or ``manual``.
+    ``home_url``: the Source's site, for attribution (None for ``manual``)."""
+
+    id: str
+    label: str
+    kind: Literal["ats", "aggregator", "linkedin", "manual"]
+    enabled: bool
+    home_url: str | None
+
+
+class SourceList(BaseModel):
+    items: list[SourceOut]
 
 
 class ListingList(BaseModel):

@@ -1,0 +1,217 @@
+{
+ "_source": "GET https://api.smartrecruiters.com/v1/companies/Freshworks/postings?limit=2 (+ detail GET .../postings/{id})",
+ "list": {
+  "offset": 0,
+  "limit": 2,
+  "totalFound": 111,
+  "content": [
+   {
+    "id": "744000166877309",
+    "name": "Manager - Inside Sales",
+    "uuid": "67866a9a-cdbf-4d4c-8e16-8c17b0b34a21",
+    "jobAdId": "15343de7-d32c-4021-abda-ce59f2ac077e",
+    "defaultJobAd": true,
+    "refNumber": "P103339",
+    "company": {
+     "identifier": "Freshworks",
+     "name": "Freshworks"
+    },
+    "releasedDate": "2026-12-14T06:11:37.351Z",
+    "location": {
+     "city": "Bengaluru",
+     "country": "in",
+     "remote": false,
+     "hybrid": false,
+     "fullLocation": "Bengaluru, , India"
+    },
+    "industry": {
+     "id": "it_and_services",
+     "label": "Information Technology And Services"
+    },
+    "department": {},
+    "function": {
+     "id": "other",
+     "label": "Other"
+    },
+    "typeOfEmployment": {
+     "id": "permanent",
+     "label": "Full-time"
+    },
+    "experienceLevel": {
+     "id": "mid_senior_level",
+     "label": "Mid-Senior Level"
+    },
+    "customField": [
+     {
+      "fieldId": "618bba30fa9dfa25d877c58b",
+      "fieldLabel": "Brands",
+      "valueId": "default",
+      "valueLabel": "Freshworks"
+     },
+     {
+      "fieldId": "COUNTRY",
+      "fieldLabel": "Country/Region",
+      "valueId": "in",
+      "valueLabel": "India"
+     }
+    ],
+    "visibility": "PUBLIC",
+    "ref": "https://api.smartrecruiters.com/v1/companies/Freshworks/postings/744000166877309",
+    "language": {
+     "code": "en",
+     "label": "English",
+     "labelNative": "English (US)"
+    }
+   },
+   {
+    "id": "744000166820929",
+    "name": "Enterprise Account Manager",
+    "uuid": "e7dbe83b-2b2b-44db-9732-aba0f02e450e",
+    "jobAdId": "84630e0d-f7b5-435c-af59-4ec69367218b",
+    "defaultJobAd": true,
+    "refNumber": "P103292",
+    "company": {
+     "identifier": "Freshworks",
+     "name": "Freshworks"
+    },
+    "releasedDate": "2026-12-13T08:10:09.493Z",
+    "location": {
+     "city": "Paris",
+     "country": "fr",
+     "remote": false,
+     "hybrid": true,
+     "fullLocation": "Paris, , France"
+    },
+    "industry": {
+     "id": "it_and_services",
+     "label": "Information Technology And Services"
+    },
+    "department": {},
+    "function": {
+     "id": "other",
+     "label": "Other"
+    },
+    "typeOfEmployment": {
+     "id": "permanent",
+     "label": "Full-time"
+    },
+    "experienceLevel": {
+     "id": "mid_senior_level",
+     "label": "Mid-Senior Level"
+    },
+    "customField": [
+     {
+      "fieldId": "618bba30fa9dfa25d877c58b",
+      "fieldLabel": "Brands",
+      "valueId": "default",
+      "valueLabel": "Freshworks"
+     },
+     {
+      "fieldId": "COUNTRY",
+      "fieldLabel": "Country/Region",
+      "valueId": "fr",
+      "valueLabel": "France"
+     }
+    ],
+    "visibility": "PUBLIC",
+    "ref": "https://api.smartrecruiters.com/v1/companies/Freshworks/postings/744000166820929",
+    "language": {
+     "code": "en",
+     "label": "English",
+     "labelNative": "English (US)"
+    }
+   }
+  ]
+ },
+ "detail_of_first": {
+  "id": "744000166877309",
+  "name": "Manager - Inside Sales",
+  "uuid": "67866a9a-cdbf-4d4c-8e16-8c17b0b34a21",
+  "jobId": "e4195861-9590-4cdf-8985-14fdae4cc4b4",
+  "jobAdId": "15343de7-d32c-4021-abda-ce59f2ac077e",
+  "defaultJobAd": true,
+  "refNumber": "P103339",
+  "company": {
+   "name": "Freshworks",
+   "identifier": "Freshworks"
+  },
+  "location": {
+   "city": "Bengaluru",
+   "country": "in",
+   "remote": false,
+   "hybrid": false,
+   "fullLocation": "Bengaluru, , India"
+  },
+  "customField": [
+   {
+    "fieldId": "618bba30fa9dfa25d877c58b",
+    "fieldLabel": "Brands",
+    "valueId": "default",
+    "valueLabel": "Freshworks"
+   },
+   {
+    "fieldId": "COUNTRY",
+    "fieldLabel": "Country/Region",
+    "valueId": "in",
+    "valueLabel": "India"
+   }
+  ],
+  "releasedDate": "2026-12-14T06:11:37.351Z",
+  "creator": {
+   "name": "",
+   "avatarUrl": ""
+  },
+  "postingUrl": "https://jobs.smartrecruiters.com/Freshworks/744000166877309-manager-inside-sales",
+  "applyUrl": "https://jobs.smartrecruiters.com/Freshworks/744000166877309-manager-inside-sales?oga=true",
+  "referralUrl": "https://jobs.smartrecruiters.com/external-referrals/company/Freshworks/publication/67866a9a-cdbf-4d4c-8e16-8c17b0b34a21?dcr_ci=Freshworks",
+  "jobAd": {
+   "sections": {
+    "companyDescription": {
+     "title": "Company Description",
+     "text": "<p>Software should help a business move as one. But too often, disconnected systems, scattered data, and fragmented workflows get in the way.<br>\n<br>\nFreshworks is building a better way: AI-powered, unified service operations that turn complexity into coordinated action. Our platform brings togethe...[trimmed]"
+    },
+    "jobDescription": {
+     "title": "Job Description",
+     "text": "<p>We are seeking an exceptionally strategic and results-driven Manager Sales, to lead our new business acquisition efforts. As a Level 4 leader, you will be responsible for defining, implementing, and optimizing our global outbound sales strategy, driving significant revenue growth by proactively i...[trimmed]"
+    },
+    "qualifications": {
+     "title": "Qualifications",
+     "text": "<ul><li>Bachelor's degree in Business, Marketing, or a related field; MBA or advanced degree preferred.</li><li><p>8-12 years of progressive experience in outbound sales in North American market, with at least 5 years in a leadership position managing teams of&#xa0;Account Executives.</p></li><li><p...[trimmed]"
+    },
+    "additionalInformation": {
+     "title": "Additional Information",
+     "text": "<p>At Freshworks, we have fostered an environment that enables everyone to find their true potential, purpose, and passion, welcoming colleagues of all backgrounds, genders, sexual orientations, religions, and ethnicities. We are committed to providing equal opportunity and believe that diversity in...[trimmed]"
+    }
+   }
+  },
+  "compensation": {
+   "min": 0,
+   "max": 0,
+   "currency": "INR",
+   "period": "YEARLY"
+  },
+  "active": true,
+  "visibility": "PUBLIC",
+  "industry": {
+   "id": "it_and_services",
+   "label": "Information Technology And Services"
+  },
+  "function": {
+   "id": "other",
+   "label": "Other"
+  },
+  "experienceLevel": {
+   "id": "mid_senior_level",
+   "label": "Mid-Senior Level"
+  },
+  "typeOfEmployment": {
+   "id": "permanent",
+   "label": "Full-time"
+  },
+  "language": {
+   "code": "en",
+   "label": "English",
+   "labelNative": "English (US)"
+  }
+ }
+}

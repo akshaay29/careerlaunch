@@ -41,6 +41,7 @@ import { batchStaggerDelay, enterDelayStyle } from "@/lib/motion";
 import {
   BELOW_THRESHOLD_LABEL,
   FEED_JOB_TYPES,
+  FEED_SOURCE_GROUPS,
   FEED_SORTS,
   type FeedControls,
   type FeedSort,
@@ -63,6 +64,7 @@ import {
   hasActiveFilters,
   hiddenNotice,
   isFiltered,
+  toggleSource,
   toggleType,
 } from "@/lib/feed";
 import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
@@ -394,6 +396,28 @@ function FilterBar({
                 className={cn("rounded-full", on && "border border-primary/40 text-accent-foreground")}
                 onClick={() => emit(toggleType(controls, value))}
                 data-testid={`feed-type-${value}`}
+              >
+                {label}
+              </Button>
+            );
+          })}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">Source</span>
+        <div className="flex flex-wrap gap-2">
+          {FEED_SOURCE_GROUPS.map(({ value, label }) => {
+            const on = controls.sources.includes(value);
+            return (
+              <Button
+                key={value}
+                type="button"
+                size="sm"
+                variant={on ? "secondary" : "outline"}
+                aria-pressed={on}
+                className={cn("rounded-full", on && "border border-primary/40 text-accent-foreground")}
+                onClick={() => emit(toggleSource(controls, value))}
+                data-testid={`feed-source-${value}`}
               >
                 {label}
               </Button>

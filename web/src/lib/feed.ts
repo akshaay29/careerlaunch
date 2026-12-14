@@ -2,6 +2,7 @@
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
 import type { Feed, FeedItem, GetFeedData } from "../api/types.gen.ts";
 import { FEED_PATH } from "./auth-paths.ts";
+import { AGGREGATOR_SOURCES, ATS_SOURCES } from "./listings.ts";
 
 export { FEED_PATH };
 
@@ -9,8 +10,10 @@ export const FEED_PAGE_SIZE = 20;
 
 /** The URL parameter of the "Show below my threshold" toggle: `below=1`. */
 export const BELOW_PARAM = "below";
-/** The filter bar's URL parameters: `type` (repeatable), `remote=1`, `loc` and `sort`. */
+/** The filter bar's URL parameters: `type` (repeatable), `remote=1`, `loc`, `src`
+ * (repeatable) and `sort`. */
 export const TYPE_PARAM = "type";
+export const SOURCE_PARAM = "src";
 export const REMOTE_PARAM = "remote";
 export const LOCATION_PARAM = "loc";
 export const SORT_PARAM = "sort";
@@ -30,6 +33,18 @@ export const FEED_JOB_TYPES: ReadonlyArray<{ value: FeedJobType; label: string }
   { value: "internship", label: "Internship" },
   { value: "full_time", label: "Full-time" },
 ];
+/** The feed's Source filter: groups of the API's Source ids. */
+export type FeedSourceGroup = "careers" | "boards" | "linkedin";
+export const FEED_SOURCE_GROUPS: ReadonlyArray<{
+  value: FeedSourceGroup;
+  label: string;
+  sources: readonly string[];
+}> = [
+  { value: "careers", label: "Company sites", sources: ATS_SOURCES },
+  { value: "boards", label: "Remote job boards", sources: AGGREGATOR_SOURCES },
+  { value: "linkedin", label: "LinkedIn", sources: ["linkedin"] },
+];
+
 export const FEED_SORTS: ReadonlyArray<{ value: FeedSort; label: string }> = [
   { value: "score", label: "Best match" },
   { value: "newest", label: "Newest" },
@@ -38,6 +53,7 @@ export const FEED_SORTS: ReadonlyArray<{ value: FeedSort; label: string }> = [
 /** What the feed shows: its filters, sort and the below-threshold toggle (all in the URL). */
 export type FeedControls = {
   types: FeedJobType[];
+  sources: FeedSourceGroup[];
   remote: boolean;
   location: string;
   sort: FeedSort;
@@ -46,6 +62,7 @@ export type FeedControls = {
 
 export const DEFAULT_FEED_CONTROLS: FeedControls = {
   types: [],
+  sources: [],
   remote: false,
   location: "",
   sort: "score",
@@ -99,8 +116,10 @@ export function cleanLocation(value: string): string {
  */
 export function controlsFromParams(params: Record<string, ParamValue>): FeedControls {
   const types = all(params[TYPE_PARAM]);
+  const sources = all(params[SOURCE_PARAM]);
   return {
     types: FEED_JOB_TYPES.map((t) => t.value).filter((t) => types.includes(t)),
+    sources: FEED_SOURCE_GROUPS.map((g) => g.value).filter((g) => sources.includes(g)),
     remote: first(params[REMOTE_PARAM]) === "1",
     location: cleanLocation(first(params[LOCATION_PARAM]) ?? ""),
     sort: first(params[SORT_PARAM]) === "newest" ? "newest" : "score",
@@ -120,6 +139,7 @@ export function controlsFromSearch(search: string): FeedControls {
 export function feedSearch(controls: FeedControls): string {
   const params = new URLSearchParams();
   for (const type of controls.types) params.append(TYPE_PARAM, type);
+  for (const group of controls.sources) params.append(SOURCE_PARAM, group);
   if (controls.remote) params.set(REMOTE_PARAM, "1");
   const location = cleanLocation(controls.location);
   if (location) params.set(LOCATION_PARAM, location);
@@ -140,16 +160,22 @@ export function feedHref(controls: boolean | FeedControls): string {
 export function hasActiveFilters(controls: FeedControls): boolean {
   return (
     controls.types.length > 0 ||
+    controls.sources.length > 0 ||
     controls.remote ||
     cleanLocation(controls.location) !== "" ||
     controls.sort !== "score"
   );
 }
 
-/** Whether a filter narrows the feed (job type, remote or location; the sort is no filter):
- * an empty feed then says the filters match nothing. */
+/** Whether a filter narrows the feed (job type, Source, remote or location; the sort is no
+ * filter): an empty feed then says the filters match nothing. */
 export function isFiltered(controls: FeedControls): boolean {
-  return controls.types.length > 0 || controls.remote || cleanLocation(controls.location) !== "";
+  return (
+    controls.types.length > 0 ||
+    controls.sources.length > 0 ||
+    controls.remote ||
+    cleanLocation(controls.location) !== ""
+  );
 }
 
 /** "Clear filters": the default filters and sort; the below-threshold toggle stays. */
@@ -166,6 +192,23 @@ export function toggleType(controls: FeedControls, type: FeedJobType): FeedContr
   return { ...controls, types };
 }
 
+/** A Source chip turned on or off (kept in the fixed chip order). */
+export function toggleSource(controls: FeedControls, group: FeedSourceGroup): FeedControls {
+  const current = controls.sources;
+  const on = current.includes(group);
+  const sources = on
+    ? current.filter((g) => g !== group)
+    : FEED_SOURCE_GROUPS.map((g) => g.value).filter((g) => g === group || current.includes(g));
+  return { ...controls, sources };
+}
+
+/** The API Source ids of the chosen groups (the feed's repeatable `source` filter). */
+export function sourceIds(groups: readonly FeedSourceGroup[]): string[] {
+  return FEED_SOURCE_GROUPS.filter((g) => groups.includes(g.value)).flatMap((g) => [
+    ...g.sources,
+  ]);
+}
+
 type FeedApiQuery = NonNullable<GetFeedData["query"]>;
 
 /** The `getFeed` query for one page (only non-default filters are sent). */
@@ -174,6 +217,11 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
     typeof controls === "boolean" ? { ...DEFAULT_FEED_CONTROLS, showBelow: controls } : controls;
   const query: FeedApiQuery = { limit: FEED_PAGE_SIZE, show_below_threshold: full.showBelow };
   if (full.types.length > 0) query.job_type = [...full.types];
+  // Every group chosen is the same as none: send no filter (it would only drop Sources no
+  // group names, like the Student's own added jobs).
+  if (full.sources.length > 0 && full.sources.length < FEED_SOURCE_GROUPS.length) {
+    query.source = sourceIds(full.sources);
+  }
   const location = cleanLocation(full.location);
   if (location) query.location = location;
   if (full.remote) query.remote = true;

@@ -1216,3 +1216,87 @@ async def test_provisional_not_capped_when_nothing_is_hidden(
     assert body["state"] == "provisional"
     assert body["hidden_below_threshold_count"] == 0
     assert body["hidden_below_threshold_capped"] is False
+
+
+# --------------------------------------------------------------------------- source filter
+
+
+async def _multi_source(engine: AsyncEngine, db: MatchDb, owner: uuid.UUID) -> dict[str, uuid.UUID]:
+    await ingest(
+        engine,
+        [
+            draft(1, location_raw="Bengaluru"),
+            draft(2, source="greenhouse", source_job_id="acme:2", company_raw="Beta",
+                  url="https://boards.greenhouse.io/beta/jobs/2"),
+            draft(3, source="himalayas", source_job_id="gamma/jobs/3", company_raw="Gamma",
+                  location_raw="Remote (India)", url="https://himalayas.app/companies/gamma/jobs/3"),
+        ],
+    )
+    ids = {
+        "linkedin": db.id_of("job-1"),
+        "greenhouse": db.id_of("acme:2"),
+        "himalayas": db.id_of("gamma/jobs/3"),
+    }
+    _setup(db, owner)
+    for listing_id, value in zip(ids.values(), (90, 80, 70), strict=True):
+        _put_score(db, owner, listing_id, value)
+    return ids
+
+
+@pytest.mark.usefixtures("drains")
+async def test_source_filter_is_any_of_and_items_carry_source_and_label(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
+) -> None:
+    owner, headers = student
+    ids = await _multi_source(engine, db, owner)
+    body = await _feed(client, headers, source="greenhouse")
+    assert _ids(body) == [str(ids["greenhouse"])]
+    assert (body["items"][0]["source"], body["items"][0]["source_label"]) == (
+        "greenhouse",
+        "Greenhouse",
+    )
+    body = await _feed(client, headers, source=["himalayas", "linkedin", "himalayas"])
+    assert _ids(body) == [str(ids["linkedin"]), str(ids["himalayas"])]
+    assert body["items"][1]["source_label"] == "Himalayas"
+    assert len((await _feed(client, headers))["items"]) == 3
+    # The provisional feed's Python twin agrees.
+    other, other_headers = other_student
+    _setup(db, other, threshold=0)
+    provisional = await _feed(client, other_headers, source="himalayas")
+    assert provisional["state"] == "provisional"
+    assert _ids(provisional) == [str(ids["himalayas"])]
+
+
+@pytest.mark.usefixtures("drains")
+async def test_unknown_source_is_a_422(client: AsyncClient, student: Student) -> None:
+    _, headers = student
+    for value in ("remotive", "x" * 40):
+        resp = await client.get(FEED, params={"source": value}, headers=headers)
+        assert resp.status_code == 422, value
+        assert resp.headers["content-type"].startswith(PROBLEM)
+
+
+async def test_sources_endpoint_lists_kinds_and_attribution(
+    client: AsyncClient, student: Student
+) -> None:
+    _, headers = student
+    resp = await client.get("/api/v1/listings/sources", headers=headers)
+    assert resp.status_code == 200, resp.text
+    items = {s["id"]: s for s in resp.json()["items"]}
+    assert items["linkedin"]["kind"] == "linkedin"
+    assert items["manual"]["kind"] == "manual" and items["manual"]["home_url"] is None
+    assert items["greenhouse"] == {
+        "id": "greenhouse",
+        "label": "Greenhouse",
+        "kind": "ats",
+        "enabled": True,
+        "home_url": "https://www.greenhouse.com/",
+    }
+    assert items["remoteok"]["kind"] == "aggregator"
+    assert items["remoteok"]["label"] == "Remote OK"
+    assert items["himalayas"]["home_url"] == "https://himalayas.app/"
+    assert (await client.get("/api/v1/listings/sources")).status_code == 401
