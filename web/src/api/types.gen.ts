@@ -479,6 +479,10 @@ export type FeedItem = {
      */
     url: string | null;
     /**
+     * Attribution Url
+     */
+    attribution_url?: string | null;
+    /**
      * Source
      */
     source: string;
@@ -604,6 +608,10 @@ export type ListingOut = {
      * Url
      */
     url: string | null;
+    /**
+     * Attribution Url
+     */
+    attribution_url?: string | null;
     /**
      * Source
      */

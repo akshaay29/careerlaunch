@@ -3562,6 +3562,17 @@
             ],
             "title": "Url"
           },
+          "attribution_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Url"
+          },
           "source": {
             "type": "string",
             "title": "Source"
@@ -3772,6 +3783,17 @@
               }
             ],
             "title": "Url"
+          },
+          "attribution_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Url"
           },
           "source": {
             "type": "string",

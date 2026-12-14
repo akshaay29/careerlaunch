@@ -217,7 +217,11 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
     typeof controls === "boolean" ? { ...DEFAULT_FEED_CONTROLS, showBelow: controls } : controls;
   const query: FeedApiQuery = { limit: FEED_PAGE_SIZE, show_below_threshold: full.showBelow };
   if (full.types.length > 0) query.job_type = [...full.types];
-  if (full.sources.length > 0) query.source = sourceIds(full.sources);
+  // Every group chosen is the same as none: send no filter (it would only drop Sources no
+  // group names, like the Student's own added jobs).
+  if (full.sources.length > 0 && full.sources.length < FEED_SOURCE_GROUPS.length) {
+    query.source = sourceIds(full.sources);
+  }
   const location = cleanLocation(full.location);
   if (location) query.location = location;
   if (full.remote) query.remote = true;

@@ -24,6 +24,7 @@ import {
   mergeListingPages,
   safeExternalUrl,
   attributionHref,
+  outboundLinks,
   outboundRel,
   sourceAttribution,
   sourceKind,
@@ -216,14 +217,68 @@ test("board and aggregator Sources: attribution, apply label, link back and rel"
     source: "remoteok",
     source_label: "Remote OK",
     url: "https://remoteOK.com/remote-jobs/x-1",
+    attribution_url: "https://remoteOK.com/remote-jobs/x-1",
   };
   assert.equal(sourceLine(agg), "via Remote OK");
   assert.equal(applyLabel(agg), "Apply on Remote OK");
   assert.equal(attributionHref(agg), "https://remoteok.com/remote-jobs/x-1"); // normalized
-  assert.equal(attributionHref({ ...agg, url: "javascript:alert(1)" }), null);
-  assert.equal(attributionHref({ source: "greenhouse", url: "https://x.test/" }), null);
+  assert.equal(attributionHref({ ...agg, attribution_url: "javascript:alert(1)" }), null);
+  assert.equal(attributionHref({ source: "greenhouse", attribution_url: "https://x.test/" }), null);
   // Aggregators require a followed link back; others stay nofollow.
   assert.equal(outboundRel(agg), "noopener");
   assert.equal(outboundRel(ats), "noopener noreferrer nofollow");
   assert.equal(outboundRel({ source: "linkedin" }), "noopener noreferrer nofollow");
+});
+
+test("the rendered outbound links: Source badge and Apply carry the right href and rel", () => {
+  // Himalayas: "via Himalayas" goes to its own job page (followed); Apply goes to the
+  // company's site (nofollow) and says so.
+  const himalayas = {
+    source: "himalayas",
+    source_label: "Himalayas",
+    url: "https://jobs.acme.test/apply/123",
+    attribution_url: "https://himalayas.app/companies/acme/jobs/sde",
+  };
+  assert.deepEqual(outboundLinks(himalayas), {
+    badge: { href: "https://himalayas.app/companies/acme/jobs/sde", rel: "noopener" },
+    apply: {
+      href: "https://jobs.acme.test/apply/123",
+      rel: "noopener noreferrer nofollow",
+      label: "Apply on company site",
+    },
+  });
+  // Remote OK: Apply is its own job page, so both links are its followed link.
+  const remoteok = {
+    source: "remoteok",
+    source_label: "Remote OK",
+    url: "https://remoteok.com/remote-jobs/x-1",
+    attribution_url: "https://remoteok.com/remote-jobs/x-1",
+  };
+  const links = outboundLinks(remoteok);
+  assert.equal(links.badge?.rel, "noopener");
+  assert.deepEqual(links.apply, {
+    href: "https://remoteok.com/remote-jobs/x-1",
+    rel: "noopener",
+    label: "Apply on Remote OK",
+  });
+  // An aggregator without an attribution page: no badge link, Apply stays nofollow.
+  const bare = outboundLinks({ ...himalayas, attribution_url: null });
+  assert.equal(bare.badge, null);
+  assert.equal(bare.apply?.rel, "noopener noreferrer nofollow");
+  // A company board and LinkedIn: no badge link; Apply nofollow.
+  const board = outboundLinks({
+    source: "lever",
+    source_label: "Lever",
+    url: "https://jobs.lever.co/acme/1",
+  });
+  assert.equal(board.badge, null);
+  assert.deepEqual(board.apply, {
+    href: "https://jobs.lever.co/acme/1",
+    rel: "noopener noreferrer nofollow",
+    label: "Apply on company site",
+  });
+  assert.equal(
+    outboundLinks({ source: "linkedin", source_label: "LinkedIn", url: "javascript:alert(1)" }).apply,
+    null,
+  );
 });
