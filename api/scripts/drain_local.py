@@ -16,13 +16,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.adapters import apify, supabase_auth, supabase_storage  # noqa: E402
+from app.adapters import apify, job_boards, supabase_auth, supabase_storage  # noqa: E402
 from app.core.config import get_settings  # noqa: E402
 from app.core.db import dispose_engine  # noqa: E402
 from app.core.jobs import QUEUES, drain  # noqa: E402
 from app.core.logging import configure_logging  # noqa: E402
 from app.ports.auth_admin import LazyAuthAdmin, install_auth_admin  # noqa: E402
 from app.ports.file_store import LazyFileStore, install_file_store  # noqa: E402
+from app.ports.job_board import install_job_board_client  # noqa: E402
 from app.ports.provider_runner import LazyProviderRunner, install_provider_runner  # noqa: E402
 
 
@@ -52,6 +53,8 @@ def main() -> int:
     install_auth_admin(LazyAuthAdmin(supabase_auth.from_settings))
     # Collection tasks (Story 2.3) reach Apify through the installed ProviderRunner.
     install_provider_runner(LazyProviderRunner(apify.from_settings))
+    # Board and aggregator collection reach the public job-board APIs through this port.
+    install_job_board_client(factory=job_boards.from_settings)
     queues = tuple(args.queue) if args.queue else QUEUES
     # psycopg's async driver cannot use Windows' default Proactor loop.
     loop_factory = asyncio.SelectorEventLoop if sys.platform == "win32" else None

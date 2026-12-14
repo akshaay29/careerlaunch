@@ -21,7 +21,7 @@ from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from app.adapters import apify, supabase_auth, supabase_storage
+from app.adapters import apify, job_boards, supabase_auth, supabase_storage
 from app.core.auth import JwksCache, current_actor, install_auth, require_admin
 from app.core.config import Settings, check_prod_config, get_settings
 from app.core.db import dispose_engine
@@ -45,6 +45,7 @@ from app.modules.tracker import events as tracker_events
 from app.modules.tracker.router import router as tracker_router
 from app.ports.auth_admin import AuthAdmin, LazyAuthAdmin, install_auth_admin
 from app.ports.file_store import FileStore, LazyFileStore, install_file_store
+from app.ports.job_board import JobBoardClient, install_job_board_client
 from app.ports.provider_runner import (
     LazyProviderRunner,
     ProviderRunner,
@@ -185,6 +186,7 @@ def create_app(
     file_store: FileStore | None = None,
     auth_admin: AuthAdmin | None = None,
     provider_runner: ProviderRunner | None = None,
+    job_board_client: JobBoardClient | None = None,
 ) -> FastAPI:
     settings = settings or get_settings()
     configure_logging(settings.log_level)
@@ -234,6 +236,12 @@ def create_app(
     install_auth_admin_port(app, auth_admin)
     install_provider_runner_port(app, provider_runner)
     install_provider_source_port(app)
+    # Board and aggregator collection (spec-multi-source-collection): a fresh httpx client
+    # per job run, unless one is injected (tests).
+    if job_board_client is not None:
+        install_job_board_client(job_board_client)
+    else:
+        install_job_board_client(factory=job_boards.from_settings)
     # Domain-event subscribers, registered explicitly at startup (idempotent).
     accounts_events.register()
     profile_events.register()
