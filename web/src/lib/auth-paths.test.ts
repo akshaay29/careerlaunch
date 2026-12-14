@@ -114,3 +114,7 @@ test("a signed-in user is sent on from the landing page and the guest-only pages
   assert.equal(signedInRedirect("/dashboard", "?next=/tracker"), null);
   assert.equal(signedInRedirect("/tracker", ""), null);
 });
+test("forgot-password is guest-only; reset-password stays reachable with a recovery session", () => {
+  assert.equal(signedInRedirect("/forgot-password", ""), HOME_PATH);
+  assert.equal(signedInRedirect("/reset-password", ""), null);
+});
