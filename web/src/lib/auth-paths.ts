@@ -4,6 +4,10 @@ export const LOGIN_PATH = "/login";
 export const SIGNUP_PATH = "/signup";
 export const ONBOARDING_PATH = "/onboarding";
 export const AUTH_ERROR_PATH = "/auth/error";
+/** Ask for a password-reset email. Guest-only. */
+export const FORGOT_PASSWORD_PATH = "/forgot-password";
+/** Choose a new password. Reached from the reset email, with a recovery session. */
+export const RESET_PASSWORD_PATH = "/reset-password";
 export const SETTINGS_PATH = "/settings";
 /** Browse the shared Listing pool (Story 2.1). */
 export const LISTINGS_PATH = "/listings";
@@ -29,7 +33,7 @@ export const PROTECTED_PREFIXES = [
 ];
 
 /** Pages a signed-in user is sent away from (to the dashboard). */
-export const GUEST_ONLY_PATHS = [LOGIN_PATH, SIGNUP_PATH];
+export const GUEST_ONLY_PATHS = [LOGIN_PATH, SIGNUP_PATH, FORGOT_PASSWORD_PATH];
 
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((p) => pathname === p || pathname.startsWith(`${p}/`));
