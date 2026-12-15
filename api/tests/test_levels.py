@@ -1,0 +1,247 @@
+"""The experience and batch extractor (spec-experience-and-batch-filter): a table of real
+phrasings from Indian and US postings, including the false positives it must ignore."""
+
+import pytest
+
+from app.modules.listings.levels import (
+    Levels,
+    batches,
+    experience,
+    extract,
+    extract_from_lexemes,
+    lexeme_text,
+    seniority_is_entry,
+)
+
+N = None
+
+# (title, description, (min, max))
+EXPERIENCE_CASES: list[tuple[str, str, tuple[int | None, int | None]]] = [
+    # --- ranges
+    ("Software Engineer", "Requires 0-2 years of experience in Python.", (0, 2)),
+    ("Software Engineer", "0 to 2 yrs experience", (0, 2)),
+    ("Software Engineer", "1-3 yrs of experience in backend development", (1, 3)),
+    ("Software Engineer", "1–3 years of relevant experience", (1, 3)),
+    ("Software Engineer", "Experience: 2-4 years", (2, 4)),
+    ("Software Engineer", "Experience Required: 0 - 1 Years", (0, 1)),
+    ("Software Engineer", "Work Experience: 1 to 3 Yrs", (1, 3)),
+    ("Software Engineer", "Exp: 0-1 yr", (0, 1)),
+    ("Software Engineer", "Experience Level: 3-5 YOE", (3, 5)),
+    ("Software Engineer", "You bring 2—4 years of hands-on experience with Go.", (2, 4)),
+    ("Java Developer (2-5 Yrs)", "", (2, 5)),
+    ("Software Engineer", "We need someone with 1.5-3 years of experience", (1, 3)),
+    ("Software Engineer", "6-12 months of experience in React", (0, 1)),
+    # --- open-ended
+    ("Backend Developer", "2+ years of experience with Java", (2, N)),
+    ("Backend Developer", "2 + yrs of exp in Node.js", (2, N)),
+    ("Backend Developer", "3 years or more of professional experience", (3, N)),
+    ("Backend Developer", "4 years and above experience in IT", (4, N)),
+    ("SDE", "At least 3 years of experience building APIs.", (3, N)),
+    ("SDE", "Atleast 2 years experience in Android development", (2, N)),
+    ("SDE", "Minimum 1 year of experience.", (1, N)),
+    ("SDE", "Minimum of 2 years of software development experience", (2, N)),
+    ("SDE", "min. 2 yrs exp", (2, N)),
+    ("SDE", "More than 2 years of experience in Python", (2, N)),
+    ("SDE", "3 years of professional experience", (3, N)),
+    ("SDE", "Two years of industry experience", (2, N)),
+    ("SDE", "One year of experience with SQL", (1, N)),
+    ("SDE", "2+ years in software development", (2, N)),
+    ("SDE", "3 years as a backend engineer", (3, N)),
+    ("SDE", "A 3-year experience in web development is needed", (3, N)),
+    ("SDE", "Experience of 2 years in a similar role", (2, N)),
+    ("SDE", "BS in CS and 2+ years of work experience", (2, N)),
+    ("SDE", "2+ YOE", (2, N)),
+    # --- up to / zero numerics
+    ("SDE", "Up to 2 years of experience", (0, 2)),
+    ("SDE", "Upto 1 year experience", (0, 1)),
+    ("SDE", "Less than 2 years of experience", (0, 2)),
+    ("SDE", "0 years of experience required", (0, N)),
+    ("SDE", "6 months of experience", (0, N)),
+    # --- zero markers (strong)
+    ("Software Engineer", "Freshers welcome!", (0, N)),
+    ("Software Engineer", "Freshers can apply.", (0, N)),
+    ("Software Engineer", "Both freshers and experienced candidates may apply.", (0, N)),
+    ("Software Engineer", "1-3 years of experience. Freshers with strong projects can apply.",
+     (0, N)),
+    ("Software Engineer", "0-2 years of experience. Freshers are welcome.", (0, 2)),
+    ("Fresher - Java Developer", "", (0, N)),
+    ("Software Engineering Intern", "", (0, N)),
+    ("Software Engineering Intern", "2+ years of experience with React.", (0, N)),
+    ("Data Science Internship", "Duration: 6 months", (0, N)),
+    ("Graduate Engineer Trainee", "", (0, N)),
+    ("Apprentice - Cloud", "", (0, N)),
+    ("Software Engineer", "No experience required.", (0, N)),
+    ("Software Engineer", "No prior experience is needed; we will train you.", (0, N)),
+    ("Software Engineer", "Experience: Not required", (0, N)),
+    ("Software Engineer", "Experience - Nil", (0, N)),
+    # --- zero markers (weak)
+    ("New Grad Software Engineer", "", (0, N)),
+    ("Software Engineer, New Grad 2026", "", (0, N)),
+    ("Software Engineer - Early Career", "", (0, N)),
+    ("Graduate Software Engineer", "", (0, N)),
+    ("Entry Level Software Developer", "", (0, N)),
+    ("Software Engineer", "We are looking for recent graduates.", (0, N)),
+    ("Software Engineer", "This is an entry level role.", (0, N)),
+    ("Software Engineer", "This entry-level position is ideal for new grads.", (0, N)),
+    ("Software Engineer", "Campus hiring drive for 2025 graduates", (0, N)),
+    ("Software Engineer", "Open to university graduates", (0, N)),
+    # A number beats a weak marker.
+    ("Entry Level Software Engineer", "1-2 years of experience", (1, 2)),
+    ("Software Engineer", "Entry level role. Minimum 1 year of experience.", (1, N)),
+    # --- several ranges
+    ("SDE", "5+ years of experience, including 2+ years with Kubernetes.", (5, N)),
+    ("SDE", "3+ years of experience required. 5 years of experience preferred.", (3, N)),
+    ("SDE", "2+ years of experience with Python. 3+ years of experience with AWS.", (2, N)),
+    ("SDE", "1+ years of experience with React; 2+ years of experience in JavaScript", (1, N)),
+    ("SDE", "Bonus: 1+ years of experience with Rust. 3+ years of experience in Go.", (3, N)),
+    ("SDE", "Experience with Kafka (2 years) is a plus.", (2, N)),
+    # --- false positives: nothing about the role's experience
+    ("SDE", "Founded 10 years ago, we are a fintech.", (N, N)),
+    ("SDE", "This is a 2-year contract.", (N, N)),
+    ("SDE", "A 2 year service agreement (bond) applies.", (N, N)),
+    ("SDE", "5 years of growth and counting.", (N, N)),
+    ("SDE", "We have 12 years of experience serving banks.", (N, N)),
+    ("SDE", "With over 25 years of experience in payments, Acme is a leader.", (N, N)),
+    ("SDE", "Celebrating 10 years of innovation!", (N, N)),
+    ("SDE", "Our 3-year roadmap is ambitious.", (N, N)),
+    ("SDE", "Requires a 4-year degree in Computer Science.", (N, N)),
+    ("SDE", "We use Python 3.12 and Java 21.", (N, N)),
+    ("SDE", "Open to 3rd year and final year students.", (N, N)),
+    ("SDE", "Join a team that has been around for 15 years.", (N, N)),
+    ("SDE", "The program lasts 2 years.", (N, N)),
+    ("SDE", "Candidates must be at least 18 years old.", (N, N)),
+    ("SDE", "Our customers have trusted us for 8 years.", (N, N)),
+    ("SDE", "Since 2010, we have grown for 14 years of profitability.", (N, N)),
+    ("SDE", "Est. 1998. Over 20 years in business.", (N, N)),
+    ("SDE", "Paid leave after 2 years of service.", (N, N)),
+    ("SDE", "We value experience. Our mission: 10 years to change payments.", (N, N)),
+    ("Software Engineer", "", (N, N)),
+    ("Software Engineer", "Build APIs with Python and Postgres.", (N, N)),
+    # --- negated and other-people markers
+    ("SDE", "Not for freshers. 2-5 years experience.", (2, 5)),
+    ("SDE", "Freshers need not apply.", (N, N)),
+    ("SDE", "This is not an entry-level role.", (N, N)),
+    ("SDE", "Mentor new grads and entry-level engineers. 4+ years of experience.", (4, N)),
+    ("SDE", "You will lead a team of freshers.", (N, N)),
+    ("SDE", "Help onboard new grads.", (N, N)),
+    ("SDE", "Experience with Python 3 years ago", (N, N)),
+]
+
+
+@pytest.mark.parametrize(("title", "description", "expected"), EXPERIENCE_CASES)
+def test_experience(
+    title: str, description: str, expected: tuple[int | None, int | None]
+) -> None:
+    assert experience(title, description) == expected
+
+
+# (title, description, batches)
+BATCH_CASES: list[tuple[str, str, tuple[int, ...]]] = [
+    ("SDE", "2025 batch only", (2025,)),
+    ("SDE", "Open to 2024/2025/2026 batch", (2024, 2025, 2026)),
+    ("SDE", "Eligible: 2024, 2025 and 2026 batches", (2024, 2025, 2026)),
+    ("SDE", "2025 & 2026 batch students", (2025, 2026)),
+    ("SDE", "Eligible: 2025-26 batch", (2025, 2026)),
+    ("SDE", "2024-2026 batch", (2024, 2025, 2026)),
+    ("SDE", "batch of 2026", (2026,)),
+    ("SDE", "Batch: 2025", (2025,)),
+    ("SDE", "Class of 2026", (2026,)),
+    ("SDE", "graduating in 2026", (2026,)),
+    ("SDE", "Graduation year: 2025", (2025,)),
+    ("SDE", "Year of passing: 2024, 2025", (2024, 2025)),
+    ("SDE", "YOP 2025", (2025,)),
+    ("SDE", "2025 passouts can apply", (2025,)),
+    ("SDE", "2025 pass-outs only", (2025,)),
+    ("SDE", "Passing out in 2026", (2026,)),
+    ("SDE", "2026 graduates", (2026,)),
+    ("SDE", "B.Tech 2025", (2025,)),
+    ("SDE", "BE/B.Tech 2025 & 2026", (2025, 2026)),
+    ("SDE", "MCA 2024 batch", (2024,)),
+    ("SDE", "B.E. (2025)", (2025,)),
+    ("SDE", "expected graduation between December 2025 and June 2026", (2025, 2026)),
+    ("SDE", "Expected graduation date: May 2027", (2027,)),
+    ("Software Engineer, 2026 New Grad", "", ()),
+    ("SDE (2025 Batch)", "", (2025,)),
+    # --- never a batch
+    ("SDE", "Founded in 2015, we build payments.", ()),
+    ("Summer 2026 Software Engineering Internship", "", ()),
+    ("SDE", "Since 2019 we have grown 10x.", ()),
+    ("SDE", "© 2025 Acme Inc.", ()),
+    ("SDE", "FY2025 revenue grew 40%.", ()),
+    ("SDE", "We use Python 3.12.", ()),
+    ("SDE", "We will be 2025 ready", ()),
+    ("SDE", "In 2024 we raised a Series B.", ()),
+    ("SDE", "The 2025 roadmap includes AI.", ()),
+    ("SDE", "Class of 1999", ()),
+]
+
+
+@pytest.mark.parametrize(("title", "description", "expected"), BATCH_CASES)
+def test_batches(title: str, description: str, expected: tuple[int, ...]) -> None:
+    assert batches(title, description) == expected
+
+
+def test_extract_combines_both() -> None:
+    assert extract(
+        "Graduate Engineer Trainee", "2025 batch only. 0-1 years of experience."
+    ) == Levels(0, 1, (2025,))
+
+
+def test_internship_job_type_is_zero() -> None:
+    assert experience("Software Engineer", "", job_type="internship") == (0, None)
+    assert experience("Software Engineer", "", job_type="full_time") == (None, None)
+
+
+@pytest.mark.parametrize(
+    ("label", "entry"),
+    [
+        ("Entry level", True),
+        ("Internship", True),
+        ("entry_level", True),
+        ("Mid-level, Entry-level", True),
+        ("Mid-Senior level", False),
+        ("Associate", False),
+        ("Director", False),
+        ("", False),
+    ],
+)
+def test_seniority_label(label: str, entry: bool) -> None:
+    assert seniority_is_entry(label) is entry
+
+
+def test_seniority_label_is_a_fallback_only() -> None:
+    assert experience("Software Engineer", "", seniority="Entry level") == (0, None)
+    # A stated number wins over the label.
+    assert experience(
+        "Software Engineer", "2+ years of experience", seniority="Entry level"
+    ) == (2, None)
+
+
+def test_implausible_numbers_are_ignored() -> None:
+    assert experience("SDE", "16+ years of experience") == (None, None)
+    assert experience("SDE", "5-25 years of experience") == (None, None)
+    assert experience("SDE", "3-1 years of experience") == (None, None)
+
+
+def test_lexeme_text_rebuilds_a_word_stream() -> None:
+    # to_tsvector('english', 'Requires 0-2 years of experience, 0 to 2 yrs, at least 3 years.
+    # 2025/2026 batch, class of 2026')
+    pairs = [
+        (1, "requir"), (2, "0"), (3, "-2"), (4, "year"), (6, "experi"), (7, "0"), (9, "2"),
+        (10, "yrs"), (13, "least"), (14, "3"), (15, "year"), (16, "2025/2026"), (17, "batch"),
+        (18, "class"), (20, "2026"),
+    ]  # fmt: skip
+    text = lexeme_text(pairs)
+    assert text == (
+        "required 0-2 years experience 0 to 2 yrs at least 3 years 2025/2026 batch class 2026"
+    )
+    assert extract_from_lexemes("Software Engineer", text) == Levels(0, 2, (2025, 2026))
+
+
+def test_lexeme_text_years_gap_reads_and() -> None:
+    assert lexeme_text([(1, "2025"), (3, "2026"), (4, "batch")]) == "2025 and 2026 batch"
+
+
+def test_extract_from_lexemes_freshers() -> None:
+    text = lexeme_text([(1, "fresher"), (2, "welcom"), (4, "graduat"), (6, "2026")])
+    assert extract_from_lexemes("Software Engineer", text) == Levels(0, None, (2026,))
