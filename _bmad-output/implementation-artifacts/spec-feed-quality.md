@@ -212,6 +212,40 @@ The migration enqueues nothing. Adding a nullable column with no default is meta
 
 - The empty state also offers **Show below my threshold** and **Clear filters** when they apply. **Lower your threshold (N)** focuses the slider and does not save a value.
 - The location placeholder was left unchanged: the bar fits at 412 px.
+- **Review patch round (PR #40).**
+  - **Duplicate collapse** (`listings/dedupe.py`).
+    - Copies rank by: pinned by this viewer, then score, precedence, newest, id. So with Show below on, a copy at or above the threshold always beats one below it.
+    - "Pinned" means the viewer's own application row, read through the bare `applications` table so import-linter holds. A viewer-saved copy is never hidden and never hides another copy.
+    - Same-source copies collapse only when the full normalised location string is equal, and never on the `in`, `remote` or empty buckets. Cross-source copies keep the fingerprint bucket rule.
+  - **Internship inference.**
+    - Never applied to `manual` Listings.
+    - Negation is read on the raw title (non-, ex-, post-, pre-intern).
+    - Skipped for "intern conversion/platform/to full time", and for any title with a staff word anywhere (manager, recruiter, hiring, mentor and so on).
+    - Weak terms (trainee, apprentice, GET, MT) no longer infer.
+    - The backfill writes one `UPDATE … FROM unnest(…)` per batch and recomputes fingerprints whose bucket changed.
+  - **Scoring.**
+    - The short-list shrink applies only below 6 listed skills.
+    - `undamped_points` is set only when the shrink lowered the ratio.
+    - The internship level-fit needs a bucket of 1 year or less and a positive base.
+    - The inferred Fresher year uses Asia/Kolkata. The rescore sweep also marks owners whose stored inferred bonus lapsed (new year), and it waits while the quality backfill is pending.
+  - **Schedules.** The first run is now()+2h. The scheduler un-pauses known global kinds paused as `schedule.invalid`. The algo probe is an `EXISTS`.
+  - **Aliases.**
+    - Search expands city spellings over title, company (weights A/B) and location only, never the description. The trigram fallback tries every spelling.
+    - `ncr` is not expanded. "greater noida" is a satellite.
+    - Accents are folded (NFKD) and `_` counts as a word boundary.
+  - **Resume cleaning.**
+    - `+`, `a`, `an` and `as` no longer join lines.
+    - No join before a camel-case brand (iOS, eBay, npm) or a heading-like line.
+    - "word-" joins the next lowercase line without a space.
+    - `(cid:N)` inside a word maps to a ligature, or is dropped.
+  - **Empty state.**
+    - Lower threshold needs a hidden-below count.
+    - Clear filters follows `isFiltered`.
+    - No hidden notice on an empty feed.
+    - The button centres and briefly highlights the slider.
+- **Accepted, not changed.**
+  - During a rolling deploy, old instances may briefly read breakdowns written by algo 3, and the reverse. Breakdown validation tolerates the extra fields, and the window closes when the rescore sweep finishes.
+  - The e2e Preferences test writes to the prod test account's Preferences, and it restores them afterwards.
 
 ## Verification
 
