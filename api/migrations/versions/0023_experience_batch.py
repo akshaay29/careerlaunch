@@ -35,7 +35,8 @@ branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
 SWEEP_TASK = "listings.levels_sweep"
-SWEEP_SCHEDULE_ID = "0193a6c0-0000-7000-8000-000000000023"
+# (…023 is 0022's collect_aggregators row.)
+SWEEP_SCHEDULE_ID = "0193a6c0-0000-7000-8000-000000000024"
 MAX_BATCHES = 10
 
 
