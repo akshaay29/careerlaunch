@@ -1,7 +1,14 @@
 // Display rules for the ranked feed (Story 3.3; pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
-import type { Feed, FeedItem, GetFeedData } from "../api/types.gen.ts";
+import type { Feed, FeedItem, FeedLevelFilter, GetFeedData } from "../api/types.gen.ts";
 import { FEED_PATH } from "./auth-paths.ts";
+import {
+  type ExperienceChoice,
+  NO_LEVEL_FILTER,
+  experienceChoice,
+  isExperienceChoice,
+  levelFilterActive,
+} from "./levels.ts";
 import { AGGREGATOR_SOURCES, ATS_SOURCES } from "./listings.ts";
 
 export { FEED_PATH };
@@ -17,6 +24,11 @@ export const SOURCE_PARAM = "src";
 export const REMOTE_PARAM = "remote";
 export const LOCATION_PARAM = "loc";
 export const SORT_PARAM = "sort";
+/** Per-session overrides of the Preferences' level filters (spec-experience-and-batch-filter):
+ * `exp=any|0|1|2|3`, `unstated=hide|show`, `batch=on|off`. Absent: the Preferences apply. */
+export const EXPERIENCE_PARAM = "exp";
+export const UNSTATED_PARAM = "unstated";
+export const BATCH_PARAM = "batch";
 
 /** The API's location filter limit, and how long the location input waits before searching. */
 export const LOCATION_MAX_CHARS = 100;
@@ -58,6 +70,10 @@ export type FeedControls = {
   location: string;
   sort: FeedSort;
   showBelow: boolean;
+  /** Level overrides; null = the Preferences value. */
+  experience: ExperienceChoice | null;
+  unstated: "hide" | "show" | null;
+  batch: "on" | "off" | null;
 };
 
 export const DEFAULT_FEED_CONTROLS: FeedControls = {
@@ -67,6 +83,9 @@ export const DEFAULT_FEED_CONTROLS: FeedControls = {
   location: "",
   sort: "score",
   showBelow: false,
+  experience: null,
+  unstated: null,
+  batch: null,
 };
 
 export const SHOW_BELOW_LABEL = "Show below my threshold";
@@ -112,11 +131,15 @@ export function cleanLocation(value: string): string {
 /**
  * The controls in `/feed` search params. Unknown values are ignored: `type` keeps only
  * `internship`/`full_time` (deduped, in a fixed order), `remote` and `below` are on only for
- * `1`, `sort` is `newest` or else `score`.
+ * `1`, `sort` is `newest` or else `score`; `exp`, `unstated` and `batch` are kept only when
+ * valid (else the Preferences apply).
  */
 export function controlsFromParams(params: Record<string, ParamValue>): FeedControls {
   const types = all(params[TYPE_PARAM]);
   const sources = all(params[SOURCE_PARAM]);
+  const experience = first(params[EXPERIENCE_PARAM]);
+  const unstated = first(params[UNSTATED_PARAM]);
+  const batch = first(params[BATCH_PARAM]);
   return {
     types: FEED_JOB_TYPES.map((t) => t.value).filter((t) => types.includes(t)),
     sources: FEED_SOURCE_GROUPS.map((g) => g.value).filter((g) => sources.includes(g)),
@@ -124,6 +147,9 @@ export function controlsFromParams(params: Record<string, ParamValue>): FeedCont
     location: cleanLocation(first(params[LOCATION_PARAM]) ?? ""),
     sort: first(params[SORT_PARAM]) === "newest" ? "newest" : "score",
     showBelow: belowFromParam(params[BELOW_PARAM]),
+    experience: isExperienceChoice(experience) ? experience : null,
+    unstated: unstated === "hide" || unstated === "show" ? unstated : null,
+    batch: batch === "on" || batch === "off" ? batch : null,
   };
 }
 
@@ -145,6 +171,9 @@ export function feedSearch(controls: FeedControls): string {
   if (location) params.set(LOCATION_PARAM, location);
   if (controls.sort !== "score") params.set(SORT_PARAM, controls.sort);
   if (controls.showBelow) params.set(BELOW_PARAM, "1");
+  if (controls.experience !== null) params.set(EXPERIENCE_PARAM, controls.experience);
+  if (controls.unstated !== null) params.set(UNSTATED_PARAM, controls.unstated);
+  if (controls.batch !== null) params.set(BATCH_PARAM, controls.batch);
   return params.toString();
 }
 
@@ -156,29 +185,55 @@ export function feedHref(controls: boolean | FeedControls): string {
   return search ? `${FEED_PATH}?${search}` : FEED_PATH;
 }
 
-/** Whether a filter or a non-default sort is set ("Clear filters" is offered). */
+/** Whether a level override is set (the feed differs from the Preferences' defaults). */
+export function hasLevelOverrides(controls: FeedControls): boolean {
+  return controls.experience !== null || controls.unstated !== null || controls.batch !== null;
+}
+
+/** Whether a filter, a level override or a non-default sort is set ("Clear filters" is
+ * offered). */
 export function hasActiveFilters(controls: FeedControls): boolean {
   return (
     controls.types.length > 0 ||
     controls.sources.length > 0 ||
     controls.remote ||
     cleanLocation(controls.location) !== "" ||
-    controls.sort !== "score"
+    controls.sort !== "score" ||
+    hasLevelOverrides(controls)
   );
 }
 
-/** Whether a filter narrows the feed (job type, Source, remote or location; the sort is no
- * filter): an empty feed then says the filters match nothing. */
-export function isFiltered(controls: FeedControls): boolean {
+/** Whether a filter narrows the feed (job type, Source, remote, location, or the level
+ * filters the API applied, `level`; the sort is no filter): an empty feed then says the
+ * filters match nothing. */
+export function isFiltered(controls: FeedControls, level?: FeedLevelFilter | null): boolean {
   return (
     controls.types.length > 0 ||
     controls.sources.length > 0 ||
     controls.remote ||
-    cleanLocation(controls.location) !== ""
+    cleanLocation(controls.location) !== "" ||
+    levelFilterActive(level)
   );
 }
 
-/** "Clear filters": the default filters and sort; the below-threshold toggle stays. */
+/** What the filter bar shows for the level filters: the URL's overrides, else what the API
+ * applied (`level`, from the Preferences). */
+export function barLevel(
+  controls: FeedControls,
+  level: FeedLevelFilter | null | undefined,
+): { experience: ExperienceChoice; hideUnstated: boolean; batch: boolean; batchYear: number | null } {
+  const applied = level ?? NO_LEVEL_FILTER;
+  return {
+    experience: controls.experience ?? experienceChoice(applied.experience_max_years),
+    hideUnstated:
+      controls.unstated !== null ? controls.unstated === "hide" : applied.hide_unstated_experience,
+    batch: controls.batch !== null ? controls.batch === "on" : applied.batch_filter,
+    batchYear: applied.batch_year,
+  };
+}
+
+/** "Clear filters": the default filters and sort, and the Preferences' level filters again;
+ * the below-threshold toggle stays. */
 export function clearFilters(controls: FeedControls): FeedControls {
   return { ...DEFAULT_FEED_CONTROLS, showBelow: controls.showBelow };
 }
@@ -226,6 +281,10 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
   if (location) query.location = location;
   if (full.remote) query.remote = true;
   if (full.sort !== "score") query.sort = full.sort;
+  // Level overrides only: left out, the API applies the Student's Preferences.
+  if (full.experience !== null) query.experience = full.experience;
+  if (full.unstated !== null) query.hide_unstated_experience = full.unstated === "hide";
+  if (full.batch !== null) query.batch_filter = full.batch === "on";
   if (cursor) query.cursor = cursor;
   return query;
 }

@@ -29,7 +29,9 @@ import {
   feedNotice,
   feedQuery,
   feedSearch,
+  barLevel,
   hasActiveFilters,
+  hasLevelOverrides,
   hiddenNotice,
   isFiltered,
   mergeFeedPages,
@@ -201,6 +203,9 @@ test("controls are read from the URL, ignoring unknown values", () => {
       location: "Pune",
       sort: "newest",
       showBelow: true,
+      experience: null,
+      unstated: null,
+      batch: null,
     },
   );
   assert.deepEqual(
@@ -234,6 +239,9 @@ test("the URL round-trips and leaves defaults out", () => {
     location: "Bengaluru",
     sort: "newest" as const,
     showBelow: false,
+    experience: null,
+    unstated: null,
+    batch: null,
   };
   const href = feedHref(controls);
   assert.equal(href, "/feed?type=internship&remote=1&loc=Bengaluru&sort=newest");
@@ -266,6 +274,9 @@ test("feedQuery sends only the filters that are set", () => {
       location: " bengaluru ",
       sort: "newest",
       showBelow: true,
+      experience: null,
+      unstated: null,
+      batch: null,
     }, "cur"),
     {
       limit: 20,
@@ -299,6 +310,9 @@ test("filters: chips, clear and active", () => {
     location: "Pune",
     sort: "newest" as const,
     showBelow: true,
+    experience: "0" as const,
+    unstated: "hide" as const,
+    batch: "on" as const,
   };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
   assert.equal(LOCATION_DEBOUNCE_MS, 400);
@@ -365,4 +379,65 @@ test("source chips: URL param src, API source ids, active filter", () => {
   assert.equal(all.sources.length, 3);
   assert.equal("source" in feedQuery(all), false);
   assert.deepEqual(clearFilters(both).sources, []);
+});
+
+test("level overrides live in the URL and only overrides are sent", () => {
+  const controls = controlsFromSearch("exp=0&unstated=hide&batch=off");
+  assert.equal(controls.experience, "0");
+  assert.equal(controls.unstated, "hide");
+  assert.equal(controls.batch, "off");
+  assert.equal(feedSearch(controls), "exp=0&unstated=hide&batch=off");
+  assert.deepEqual(feedQuery(controls), {
+    limit: 20,
+    show_below_threshold: false,
+    experience: "0",
+    hide_unstated_experience: true,
+    batch_filter: false,
+  });
+  assert.equal(controlsFromSearch("exp=any").experience, "any");
+  assert.equal(feedQuery(controlsFromSearch("exp=any")).experience, "any");
+  // Invalid values fall back to the Preferences (nothing sent).
+  const odd = controlsFromSearch("exp=5&unstated=1&batch=yes");
+  assert.deepEqual(odd, DEFAULT_FEED_CONTROLS);
+  assert.deepEqual(feedQuery(odd), { limit: 20, show_below_threshold: false });
+  assert.equal(hasLevelOverrides(odd), false);
+  assert.equal(hasLevelOverrides(controls), true);
+  assert.equal(hasActiveFilters(controls), true);
+  assert.deepEqual(clearFilters(controls), DEFAULT_FEED_CONTROLS);
+});
+
+test("the bar shows overrides first, then the level the API applied", () => {
+  const applied = {
+    experience_max_years: 1,
+    hide_unstated_experience: true,
+    batch_filter: true,
+    batch_year: 2026,
+  };
+  assert.deepEqual(barLevel(DEFAULT_FEED_CONTROLS, applied), {
+    experience: "1",
+    hideUnstated: true,
+    batch: true,
+    batchYear: 2026,
+  });
+  assert.deepEqual(
+    barLevel({ ...DEFAULT_FEED_CONTROLS, experience: "any", unstated: "show", batch: "off" }, applied),
+    { experience: "any", hideUnstated: false, batch: false, batchYear: 2026 },
+  );
+  assert.deepEqual(barLevel(DEFAULT_FEED_CONTROLS, null), {
+    experience: "any",
+    hideUnstated: false,
+    batch: false,
+    batchYear: null,
+  });
+});
+
+test("the applied level filters count as filters for the empty message", () => {
+  const level = {
+    experience_max_years: 0,
+    hide_unstated_experience: false,
+    batch_filter: false,
+    batch_year: null,
+  };
+  assert.equal(isFiltered(DEFAULT_FEED_CONTROLS, level), true);
+  assert.equal(isFiltered(DEFAULT_FEED_CONTROLS, { ...level, experience_max_years: null }), false);
 });

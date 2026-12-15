@@ -504,6 +504,13 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  * one is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest
  * ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
  * came from.
+ *
+ * Experience and batch (each defaults to my Preferences when left out; ``level_filter``
+ * says what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking
+ * for at most that many years plus those that state none, ``any`` turns it off;
+ * ``hide_unstated_experience`` hides Listings that state no experience;
+ * ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
+ * (Preferences ``batch_year``; Listings that name no batch stay).
  */
 export const getFeed = <ThrowOnError extends boolean = false>(options?: Options<GetFeedData, ThrowOnError>): RequestResult<GetFeedResponses, GetFeedErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedResponses, GetFeedErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
