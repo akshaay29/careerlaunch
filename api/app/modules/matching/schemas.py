@@ -25,10 +25,32 @@ class ScoreComponent(BaseModel):
     max_points: int = Field(ge=0, le=100)
 
 
+class ScoreAdjustment(BaseModel):
+    """A penalty taken off the components' points (``points`` is 0 or negative).
+
+    * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
+      experience bucket ``student_max_years`` (5 points per year over, at most 15).
+    * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
+      graduation year ``batch_year`` (15 points with my batch filter on; with it off an
+      ``info`` line worth 0 points).
+
+    A penalty never takes the score below 0, so it may be smaller than the rule says; one
+    cut to nothing is left out. Only ``info`` lines have 0 points."""
+
+    name: Literal["experience", "batch"]
+    points: int = Field(ge=-100, le=0)
+    info: bool = False
+    listing_min_years: int | None = None
+    student_max_years: int | None = None
+    eligible_batches: list[int] = []
+    batch_year: int | None = None
+
+
 class ScoreBreakdown(BaseModel):
-    """Why a Listing scored what it did. The components' ``points`` sum to the score. Skills
-    are sorted by label: ``matched_skills`` are the Listing's skills the Student has,
-    ``missing_skills`` the ones they do not."""
+    """Why a Listing scored what it did. The components' ``points`` plus the
+    ``adjustments``' (negative) points sum to the score. Skills are sorted by label:
+    ``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones
+    they do not."""
 
     algo_version: int
     weights_version: int
@@ -36,6 +58,13 @@ class ScoreBreakdown(BaseModel):
     matched_skills: list[MatchSkill]
     missing_skills: list[MatchSkill]
     components: list[ScoreComponent]
+    # spec-experience-and-batch-filter (algo 2); empty on an algo-1 breakdown.
+    adjustments: list[ScoreAdjustment] = []
+
+    @property
+    def total(self) -> int:
+        """The score these points add up to."""
+        return sum(c.points for c in self.components) + sum(a.points for a in self.adjustments)
 
 
 MatchSource = Literal["stored", "on_request"]
@@ -77,6 +106,19 @@ class FeedItem(ListingOut):
     below_threshold: bool
 
 
+class FeedLevelFilter(BaseModel):
+    """The experience and batch filters this feed applied: my Preferences, with the
+    request's ``experience``, ``hide_unstated_experience`` and ``batch_filter`` on top.
+    ``experience_max_years``: the bucket (0 = Fresher, up to 3; null = Any).
+    ``batch_year``: my graduation year from Preferences; ``batch_filter`` does nothing
+    without one."""
+
+    experience_max_years: int | None = Field(ge=0, le=3)
+    hide_unstated_experience: bool
+    batch_filter: bool
+    batch_year: int | None
+
+
 class Feed(BaseModel):
     """My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest
     ``first_seen_at``).
@@ -110,3 +152,4 @@ class Feed(BaseModel):
     hidden_below_threshold_capped: bool
     items: list[FeedItem]
     next_cursor: str | None
+    level_filter: FeedLevelFilter

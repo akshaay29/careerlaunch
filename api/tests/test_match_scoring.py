@@ -203,14 +203,14 @@ def test_unknown_skill_ids_compare_as_themselves() -> None:
 def test_weights_versions() -> None:
     assert WEIGHTS[1] == Weights(version=1, skill=0.7, text=0.3)
     assert CURRENT_WEIGHTS_VERSION == 1 and current_weights() is WEIGHTS[1]
-    assert ALGO_VERSION == 1
+    assert ALGO_VERSION == 2
     with pytest.raises(KeyError):
         WEIGHTS[999]
     with pytest.raises(TypeError):
         weights_module.WEIGHTS[2] = Weights(version=2, skill=0.5, text=0.5)  # type: ignore[index]
     _, breakdown = score(_profile({"python"}), _listing(skill_ids={"python"}), W)
     assert breakdown.weights_version == 1
-    assert breakdown.algo_version == 1
+    assert breakdown.algo_version == 2
 
 
 @pytest.mark.parametrize(

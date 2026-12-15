@@ -8,7 +8,10 @@
 * **text**: the rest, half the best pg_trgm-style trigram similarity between one of the
   Student's role titles and the Listing title, half the share of the Student's query terms
   (role-title words and skill labels, minus English stop words) found among the Listing's
-  ``search_doc`` lexemes (equal, or a stem of at least 4 characters that prefixes the term).
+  ``search_doc`` lexemes (equal, or a stem of at least 4 characters that prefixes the term);
+* **adjustments** (algo 2, spec-experience-and-batch-filter): minus 5 points per year the
+  Listing's minimum experience is over the Student's bucket (at most 15), and minus 15 when
+  its graduation batches leave out the Student's year; never below 0.
 
 No I/O, clock, randomness, environment or mutable global state, and no reliance on set or
 dict iteration order: every collection is sorted before use. Both skill sets are mapped
@@ -24,10 +27,21 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 
 from app.core import skills as core_skills
-from app.modules.matching.schemas import MatchSkill, ScoreBreakdown, ScoreComponent
+from app.modules.matching.schemas import (
+    MatchSkill,
+    ScoreAdjustment,
+    ScoreBreakdown,
+    ScoreComponent,
+)
 from app.modules.matching.weights import ALGO_VERSION, Weights
 
 MAX_SCORE = 100
+# Algo 2 adjustments (spec-experience-and-batch-filter): points off per year the Listing's
+# minimum is over the Student's bucket, at most EXPERIENCE_PENALTY_MAX; BATCH_PENALTY when
+# its batches leave out the Student's graduation year.
+EXPERIENCE_PENALTY_PER_YEAR = 5
+EXPERIENCE_PENALTY_MAX = 15
+BATCH_PENALTY = 15
 # A lexeme matches a longer query term as its prefix only when it is at least this long.
 MIN_PREFIX = 4
 # Query terms are words of letters or digits at least this long.
@@ -60,17 +74,26 @@ class ScoringProfile:
     skills: frozenset[str]
     vocab_version: str | None
     role_titles: tuple[str, ...]
+    # Preferences (spec-experience-and-batch-filter): the experience bucket (None = Any) and
+    # the graduation year (None = not stated); the batch penalty only with the batch filter.
+    experience_max_years: int | None = None
+    batch_year: int | None = None
+    batch_filter: bool = False
 
 
 @dataclass(frozen=True)
 class ScoringListing:
     """The Listing's side: its title, canonical skills, their ``vocab_version`` and its
-    ``search_doc`` lexemes (``tsvector_to_array``), loaded by the caller."""
+    ``search_doc`` lexemes (``tsvector_to_array``), loaded by the caller, plus the years of
+    experience it asks for and the graduation batches it is open to (None / empty = not
+    stated)."""
 
     title: str
     skills: frozenset[str]
     vocab_version: str
     lexemes: frozenset[str]
+    experience_min_years: int | None = None
+    eligible_batches: frozenset[int] = frozenset()
 
 
 # --------------------------------------------------------------------------- helpers
@@ -160,7 +183,8 @@ def score(
     profile: ScoringProfile, listing: ScoringListing, weights: Weights
 ) -> tuple[int, ScoreBreakdown]:
     """The Match Score (0..100) of ``listing`` for ``profile`` and its breakdown, whose
-    component points sum to the score. Pure and deterministic."""
+    component points plus its (negative) adjustments sum to the score. Pure and
+    deterministic."""
     profile_skills = _canonical(profile.skills)
     listing_skills = _canonical(listing.skills)
     matched = listing_skills & profile_skills
@@ -180,8 +204,10 @@ def score(
         text_ratio = 0.0
 
     exact = [skill_ratio * skill_max, text_ratio * text_max]
-    total = min(MAX_SCORE, max(0, math.floor(sum(exact) + 0.5)))
-    skill_points, text_points = apportion(exact, total)
+    base = min(MAX_SCORE, max(0, math.floor(sum(exact) + 0.5)))
+    skill_points, text_points = apportion(exact, base)
+    adjustments = level_adjustments(profile, listing, base)
+    total = base + sum(a.points for a in adjustments)
 
     breakdown = ScoreBreakdown(
         algo_version=ALGO_VERSION,
@@ -193,5 +219,53 @@ def score(
             ScoreComponent(name="skills", points=skill_points, max_points=skill_max),
             ScoreComponent(name="text", points=text_points, max_points=text_max),
         ],
+        adjustments=adjustments,
     )
     return total, breakdown
+
+
+def level_adjustments(
+    profile: ScoringProfile, listing: ScoringListing, base: int
+) -> list[ScoreAdjustment]:
+    """The experience and batch penalties (algo 2), cut so the score never goes below 0.
+    Unknown values (no bucket, no graduation year, a Listing that states nothing) never
+    penalise, and a penalty cut to nothing is left out. The batch penalty applies only with
+    the Student's batch filter on; with it off a batch mismatch is an ``info`` line worth 0
+    points."""
+    adjustments: list[ScoreAdjustment] = []
+    left = base
+    want, have = listing.experience_min_years, profile.experience_max_years
+    if want is not None and have is not None and want > have:
+        points = min(EXPERIENCE_PENALTY_MAX, EXPERIENCE_PENALTY_PER_YEAR * (want - have), left)
+        if points > 0:
+            left -= points
+            adjustments.append(
+                ScoreAdjustment(
+                    name="experience",
+                    points=-points,
+                    listing_min_years=want,
+                    student_max_years=have,
+                )
+            )
+    batches = sorted(listing.eligible_batches)
+    if profile.batch_year is not None and batches and profile.batch_year not in batches:
+        if not profile.batch_filter:
+            adjustments.append(
+                ScoreAdjustment(
+                    name="batch",
+                    points=0,
+                    info=True,
+                    eligible_batches=batches,
+                    batch_year=profile.batch_year,
+                )
+            )
+        elif (points := min(BATCH_PENALTY, left)) > 0:
+            adjustments.append(
+                ScoreAdjustment(
+                    name="batch",
+                    points=-points,
+                    eligible_batches=batches,
+                    batch_year=profile.batch_year,
+                )
+            )
+    return adjustments

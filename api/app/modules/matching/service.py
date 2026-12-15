@@ -19,6 +19,7 @@ body: it opens and commits its own short transactions.
 
 import base64
 import binascii
+import dataclasses
 import logging
 import time
 import uuid
@@ -97,6 +98,11 @@ def build_profile(
         skills=frozenset(skills),
         vocab_version=skill_profile.vocab_version if skill_profile is not None else None,
         role_titles=tuple(r for r in roles or [] if r and r.strip()),
+        experience_max_years=(
+            preferences.experience_max_years if preferences is not None else None
+        ),
+        batch_year=preferences.batch_year if preferences is not None else None,
+        batch_filter=bool(getattr(preferences, "batch_filter", False)),
     )
 
 
@@ -114,17 +120,20 @@ def _scoring_listing(listing: listings_service.ScoringInput) -> ScoringListing:
         skills=frozenset(s for s in listing.skills if s),
         vocab_version=listing.vocab_version,
         lexemes=frozenset(lx for lx in listing.lexemes if lx),
+        experience_min_years=listing.experience_min_years,
+        eligible_batches=frozenset(listing.eligible_batches),
     )
 
 
 def _stored_breakdown(value: int, raw: object) -> ScoreBreakdown | None:
-    """The stored breakdown, or None when it is not a valid one whose points sum to the
-    stored score (the Listing is then scored on request instead)."""
+    """The stored breakdown, or None when it is not a valid one whose points (components
+    plus adjustments) sum to the stored score (the Listing is then scored on request
+    instead)."""
     try:
         breakdown = ScoreBreakdown.model_validate(raw)
     except ValidationError:
         return None
-    if sum(c.points for c in breakdown.components) != value:
+    if breakdown.total != value:
         return None
     return breakdown
 
@@ -502,6 +511,8 @@ class FeedPage:
     # A priority recompute was queued on the caller's session: the router commits it and
     # starts the after-response priority drain.
     queued: bool = False
+    # The level filters applied (Preferences with the request's overrides).
+    level_filter: "LevelFilter | None" = None
 
     @property
     def hidden_below_threshold(self) -> bool:
@@ -511,6 +522,59 @@ class FeedPage:
 FeedFilters = repo.FeedFilters
 FeedSort = repo.FeedSort
 NO_FILTERS = repo.NO_FILTERS
+
+# spec-experience-and-batch-filter: the feed's ``experience`` override ("any" = no filter).
+ExperienceChoice = Literal["any", "0", "1", "2", "3"]
+
+
+@dataclass(frozen=True)
+class LevelOverrides:
+    """Per-request overrides of the Preferences' level filters; None = use Preferences."""
+
+    experience: ExperienceChoice | None = None
+    hide_unstated_experience: bool | None = None
+    batch_filter: bool | None = None
+
+
+NO_OVERRIDES = LevelOverrides()
+
+
+@dataclass(frozen=True)
+class LevelFilter:
+    """The level filters a feed request applied: the experience bucket (None = Any), the
+    hide-unstated toggle, the batch toggle and the graduation year it uses (the batch filter
+    is a no-op without one)."""
+
+    experience_max_years: int | None
+    hide_unstated_experience: bool
+    batch_filter: bool
+    batch_year: int | None
+
+
+def level_filter(preferences: Preferences | None, overrides: LevelOverrides) -> LevelFilter:
+    """The Preferences' level filters with the request's overrides on top."""
+    if overrides.experience is None:
+        experience = preferences.experience_max_years if preferences is not None else None
+    else:
+        experience = None if overrides.experience == "any" else int(overrides.experience)
+    hide = overrides.hide_unstated_experience
+    if hide is None:
+        hide = bool(preferences.hide_unstated_experience) if preferences is not None else False
+    batch = overrides.batch_filter
+    if batch is None:
+        batch = bool(preferences.batch_filter) if preferences is not None else False
+    year = preferences.batch_year if preferences is not None else None
+    return LevelFilter(experience, hide, batch, year)
+
+
+def with_level(filters: FeedFilters, level: LevelFilter) -> FeedFilters:
+    """``filters`` with the level filters applied."""
+    return dataclasses.replace(
+        filters,
+        max_experience_years=level.experience_max_years,
+        hide_unstated_experience=level.hide_unstated_experience,
+        batch_year=level.batch_year if level.batch_filter else None,
+    )
 
 INVALID_LOCATION = "must not be blank or contain control characters"
 INVALID_SOURCE = "is not a known Source"
@@ -607,6 +671,20 @@ def _contains(haystack: str | None, needle: str) -> bool:
     return needle.lower() in (haystack or "").lower()
 
 
+def _level_matches(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
+    """The Python twin of the SQL experience and batch filters."""
+    listing = item.listing
+    low = listing.experience_min_years
+    if low is None and filters.hide_unstated_experience:
+        return False
+    if low is not None and filters.max_experience_years is not None and (
+        low > filters.max_experience_years
+    ):
+        return False
+    batches = listing.eligible_batches
+    return filters.batch_year is None or not batches or filters.batch_year in batches
+
+
 def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
     """The Python twin of the ready feed's SQL filters (``repo.FeedFilters``), for the
     provisional feed's scored set."""
@@ -616,6 +694,8 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
     if filters.location and not _contains(listing.location, filters.location):
         return False
     if filters.sources and listing.source not in filters.sources:
+        return False
+    if not _level_matches(item, filters):
         return False
     return not filters.remote or any(
         _contains(text, word)
@@ -653,8 +733,13 @@ async def feed(
     show_below_threshold: bool,
     filters: FeedFilters = NO_FILTERS,
     sort: FeedSort = "score",
+    levels: LevelOverrides = NO_OVERRIDES,
 ) -> FeedPage:
     """The Student's ranked feed (Story 3.3). Never commits.
+
+    The experience and batch filters (spec-experience-and-batch-filter) come from the
+    Student's Preferences with ``levels`` on top (:func:`level_filter`), are added to
+    ``filters`` and returned as ``level_filter``.
 
     * ``setup_needed``: no Preferences filter and no scorable skill (:func:`has_scoring_setup`);
       ``match_scores`` is not queried.
@@ -687,8 +772,10 @@ async def feed(
         if preferences is not None and preferences.threshold is not None
         else DEFAULT_THRESHOLD
     )
+    level = level_filter(preferences, levels)
+    filters = with_level(filters, level)
     if not has_scoring_setup(skill_profile, preferences):
-        return FeedPage("setup_needed", threshold, [], None)
+        return FeedPage("setup_needed", threshold, [], None, level_filter=level)
 
     min_score = None if show_below_threshold else threshold
     rows = await repo.feed_page(
@@ -723,7 +810,12 @@ async def feed(
             else await repo.count_below(session, owner_id, below=threshold, filters=filters)
         )
         return FeedPage(
-            "ready", threshold, entries, next_cursor, hidden_below_threshold_count=hidden
+            "ready",
+            threshold,
+            entries,
+            next_cursor,
+            hidden_below_threshold_count=hidden,
+            level_filter=level,
         )
 
     # Provisional: no stored score yet. Score the newest candidates now; store nothing.
@@ -775,4 +867,5 @@ async def feed(
         # top of the cap and never count) and there is a count to qualify.
         hidden_below_threshold_capped=over_cap and hidden > 0,
         queued=queued,
+        level_filter=level,
     )

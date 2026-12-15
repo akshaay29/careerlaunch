@@ -11,7 +11,18 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import BigInteger, Boolean, Date, DateTime, Float, Integer, Numeric, Text, func
+from sqlalchemy import (
+    BigInteger,
+    Boolean,
+    Date,
+    DateTime,
+    Float,
+    Integer,
+    Numeric,
+    SmallInteger,
+    Text,
+    func,
+)
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, TSVECTOR
 from sqlalchemy.orm import Mapped, deferred, mapped_column
 
@@ -63,6 +74,14 @@ class Listing(Base):
     private_description: Mapped[str | None] = deferred(mapped_column(Text))
     # Cross-source duplicate key (0022, ``listings.fingerprint``); NULL = no dedupe.
     fingerprint: Mapped[str | None] = mapped_column(Text)
+    # Experience asked for and graduation batches (0023, ``listings.levels``); NULL = not
+    # stated (``eligible_batches`` is never empty).
+    experience_min_years: Mapped[int | None] = mapped_column(SmallInteger)
+    experience_max_years: Mapped[int | None] = mapped_column(SmallInteger)
+    eligible_batches: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger))
+    # Where those values came from: "ingest" (full text), "lexeme" (the backfill), NULL =
+    # never extracted (the backfill's to do).
+    levels_source: Mapped[str | None] = mapped_column(Text)
 
 
 class ProviderRun(Base):

@@ -36,6 +36,9 @@ ITEM_FIELDS = {
     "attribution_url",
     "skills",
     "first_seen_at",
+    "experience_min_years",
+    "experience_max_years",
+    "eligible_batches",
 }
 
 

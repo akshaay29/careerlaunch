@@ -26,6 +26,7 @@ import binascii
 import logging
 import math
 import re
+import time
 import unicodedata
 import uuid
 from collections.abc import Iterable
@@ -53,14 +54,14 @@ from app.core.errors import (
     RefreshRefusedError,
 )
 from app.core.events import ListingsIngested, ProviderKeyChanged
-from app.core.jobs import enqueue, job_active, upsert_owner_schedule
+from app.core.jobs import drain_time_left, enqueue, job_active, upsert_owner_schedule
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import repo
+from app.modules.listings import levels, repo
 from app.modules.listings.models import Listing, ProviderRun
-from app.modules.listings.tasks import COLLECT, POLL_PROVIDER_RUN
+from app.modules.listings.tasks import BACKFILL_LEVELS, COLLECT, POLL_PROVIDER_RUN
 from app.modules.profile import service as profile_service
 from app.ports.job_board import AGGREGATOR_SOURCES, ATS_SOURCES
 from app.ports.provider_runner import (
@@ -177,6 +178,9 @@ async def _upsert(
     skill_ids = core_skills.sorted_ids(
         core_skills.normalize(f"{draft.title}\n{draft.description}")
     )
+    found = levels.extract(
+        draft.title, draft.description, seniority=draft.seniority, job_type=draft.job_type
+    )
     try:
         if await _draft_blocked(session, draft):
             raise ListingBlockedError
@@ -215,6 +219,9 @@ async def _upsert(
             collected_by=collected_by,
             contributes_to_pool=contributes_to_pool,
             fingerprint=key,
+            experience_min_years=found.experience_min_years,
+            experience_max_years=found.experience_max_years,
+            eligible_batches=found.eligible_batches,
         )
         lower = [c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank]
         if lower and result.visibility_owner_id is None:
@@ -633,6 +640,9 @@ class ScoringInput:
     skills: tuple[str, ...]
     vocab_version: str
     lexemes: tuple[str, ...]
+    # spec-experience-and-batch-filter: None / empty = not stated.
+    experience_min_years: int | None = None
+    eligible_batches: tuple[int, ...] = ()
 
 
 async def get_scoring_input(
@@ -643,8 +653,7 @@ async def get_scoring_input(
     row = await repo.get_visible_scoring_input(session, actor_id, listing_id)
     if row is None:
         raise NotFoundError(NOT_FOUND_DETAIL)
-    title, skills, vocab_version, lexemes = row
-    return _scoring_input(title, skills, vocab_version, lexemes)
+    return _scoring_input(*row)
 
 
 def _scoring_input(
@@ -652,6 +661,8 @@ def _scoring_input(
     skills: Iterable[str | None],
     vocab_version: str,
     lexemes: Iterable[str | None],
+    experience_min_years: int | None = None,
+    eligible_batches: Iterable[int | None] = (),
 ) -> ScoringInput:
     # Array elements may be NULL; drop them (and empty strings) so the scorer never sees one.
     return ScoringInput(
@@ -659,6 +670,8 @@ def _scoring_input(
         tuple(sorted({s for s in skills if s})),
         vocab_version,
         tuple(sorted({lx for lx in lexemes if lx})),
+        experience_min_years,
+        tuple(sorted({b for b in eligible_batches if b is not None})),
     )
 
 
@@ -669,10 +682,7 @@ async def scoring_inputs(
     expired (Story 3.4), in one query; others (unknown, expired, private to someone else) are
     silently left out. The same visibility as :func:`get_scoring_input`."""
     rows = await repo.get_visible_scoring_inputs(session, actor_id, sorted(set(listing_ids)))
-    return {
-        listing_id: _scoring_input(title, skills, vocab_version, lexemes)
-        for listing_id, title, skills, vocab_version, lexemes in rows
-    }
+    return {row[0]: _scoring_input(*row[1:]) for row in rows}
 
 
 @dataclass(frozen=True)
@@ -746,10 +756,7 @@ async def capped_candidate_set(
         threshold=get_settings().search_trigram_threshold,
         cap=cap,
     )
-    candidates = [
-        CandidateInput(listing_id, _scoring_input(title, skills, vocab_version, lexemes))
-        for listing_id, title, skills, vocab_version, lexemes in rows
-    ]
+    candidates = [CandidateInput(row[0], _scoring_input(*row[1:])) for row in rows]
     return candidates, over_cap
 
 
@@ -1746,6 +1753,154 @@ async def evict_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
         removed += changed
     await _record(EVICTED_EVENT, {"removed": removed, "active": active, "cap": cap})
     return removed
+
+
+# --------------------------------------------------------------------------- levels backfill
+
+LEVELS_BACKFILL_BATCH = 200
+# The job starts no new batch after this long (or 30 s before the running drain ends).
+LEVELS_BACKFILL_BUDGET_SECONDS = 60.0
+LEVELS_BACKFILL_EVENT = "listings.levels_backfilled"
+
+
+@dataclass
+class LevelsBackfillResult:
+    seen: int = 0
+    updated: int = 0
+    cursor: uuid.UUID | None = None
+    continued: bool = False
+
+
+def _row_levels(row: repo.LevelsRow) -> levels.Levels:
+    """A manual Listing's own description when it has one, else its ``search_doc``
+    lexemes (pool Listings never kept a description)."""
+    if row.private_description:
+        return levels.extract(row.title, row.private_description, job_type=row.job_type)
+    return levels.extract_from_lexemes(
+        row.title, levels.lexeme_text(row.lexemes), job_type=row.job_type
+    )
+
+
+async def backfill_levels(
+    *,
+    after: uuid.UUID | None = None,
+    batch: int = LEVELS_BACKFILL_BATCH,
+    budget: float = LEVELS_BACKFILL_BUDGET_SECONDS,
+) -> LevelsBackfillResult:
+    """The ``listings.backfill_levels`` job (enqueued by :func:`sweep_levels`): fills
+    ``experience_min_years``, ``experience_max_years`` and ``eligible_batches`` of every
+    Listing never extracted (``levels_source`` NULL), ``batch`` rows per committed
+    transaction in id order, and marks each one ``lexeme`` (values or not), so neither a
+    retry nor a re-run ever touches a row again, nor one an ingest has extracted meanwhile.
+    Each batch publishes one ``ListingsIngested`` (System) for the pool rows it marked and
+    one per owner for private manual ones, so every Student is re-scored once with the new
+    values and the new Match Score algorithm. After ``budget`` seconds (or near the end of
+    the running drain) it re-enqueues itself with the id cursor. Counts only in the
+    ``listings.levels_backfilled`` event."""
+    started = time.monotonic()
+    deadline = started + budget
+    left = drain_time_left()
+    if left is not None:
+        deadline = min(deadline, started + left - 30.0)
+    result = LevelsBackfillResult(cursor=after)
+    maker = get_sessionmaker()
+    more = False
+    while True:
+        async with maker() as session:
+            rows = await repo.levels_rows(session, after=result.cursor, limit=batch)
+            values: list[dict[str, Any]] = []
+            for row in rows:
+                found = _row_levels(row)
+                values.append(
+                    {
+                        "id": row.id,
+                        "experience_min_years": found.experience_min_years,
+                        "experience_max_years": found.experience_max_years,
+                        "eligible_batches": list(found.eligible_batches) or None,
+                    }
+                )
+            written = await repo.set_levels(session, values)
+            pool = tuple(r.id for r in rows if r.id in written and r.visibility_owner_id is None)
+            private: dict[uuid.UUID, list[uuid.UUID]] = {}
+            for r in rows:
+                if r.id in written and r.visibility_owner_id is not None:
+                    private.setdefault(r.visibility_owner_id, []).append(r.id)
+            if pool:
+                await core_events.publish(
+                    session, ListingsIngested(listing_ids=pool, collected_by=None)
+                )
+            for owner_id, ids in private.items():
+                await core_events.publish(
+                    session, ListingsIngested(listing_ids=tuple(ids), collected_by=owner_id)
+                )
+            await session.commit()
+        result.seen += len(rows)
+        result.updated += len(written)
+        if rows:
+            result.cursor = rows[-1].id
+        if len(rows) < batch:
+            break
+        if time.monotonic() >= deadline:
+            more = True
+            break
+    async with maker() as session:
+        if more and result.cursor is not None:
+            await enqueue(
+                session,
+                BACKFILL_LEVELS,
+                f"{BACKFILL_LEVELS}:after:{result.cursor}",
+                after_id=result.cursor,
+            )
+            result.continued = True
+        await record_event(
+            session,
+            LEVELS_BACKFILL_EVENT,
+            counts={
+                "seen": result.seen,
+                "updated": result.updated,
+                "continued": int(result.continued),
+                "ms": int((time.monotonic() - started) * 1000),
+            },
+        )
+        await session.commit()
+    return result
+
+
+LEVELS_SWEEP_EVENT = "listings.levels_sweep"
+LEVELS_BACKFILL_FAILED_EVENT = "listings.levels_backfill_failed"
+
+
+async def sweep_levels() -> bool:
+    """The hourly ``listings.levels_sweep`` job (a ``schedules`` row from migration 0023,
+    first due two hours after it, so only this release ever runs it): while a Listing has
+    never been extracted and no backfill is waiting or running, enqueue the
+    ``listings.backfill_levels`` chain (keyed by the hour). A chain that died after its
+    retries is picked up again here: unfinished rows are exactly those still unmarked.
+    Returns whether it enqueued."""
+    async with get_sessionmaker()() as session:
+        if not await repo.has_pending_levels(session):
+            return False
+        if await job_active(session, f"{BACKFILL_LEVELS}:"):
+            return False
+        scope = utcnow().strftime("%Y%m%dT%H")
+        await enqueue(session, BACKFILL_LEVELS, f"{BACKFILL_LEVELS}:system:0:{scope}")
+        await record_event(session, LEVELS_SWEEP_EVENT, counts={"enqueued": 1})
+        await session.commit()
+    return True
+
+
+async def levels_backfill_failed(*, after_id: uuid.UUID | None = None) -> None:
+    """The backfill chain's last retry failed: record ``listings.levels_backfill_failed``
+    (its cursor as the entity). The next :func:`sweep_levels` starts it again."""
+    async with get_sessionmaker()() as session:
+        await record_event(
+            session,
+            LEVELS_BACKFILL_FAILED_EVENT,
+            entity_type="listing",
+            entity_id=after_id,
+            counts={"failed": 1},
+        )
+        await session.commit()
 
 
 async def check_quota() -> bool:
