@@ -55,13 +55,19 @@ INDIA_CITIES: dict[str, str] = {
     "surat": "surat",
     "vadodara": "vadodara",
     "baroda": "vadodara",
+    "puducherry": "puducherry",
+    "pondicherry": "puducherry",
 }
+# Spellings that name a separate town folded into a metro's bucket (spec-feed-quality): a
+# search for the metro includes them, a search for one of them matches only itself ("Thane"
+# never returns all of Mumbai).
+SATELLITES: frozenset[str] = frozenset({"thane", "navi mumbai", "mohali", "gift city"})
 INDIA_STATES: tuple[str, ...] = (
     "andhra pradesh", "arunachal pradesh", "assam", "bihar", "chhattisgarh", "goa", "gujarat",
     "haryana", "himachal pradesh", "jharkhand", "karnataka", "kerala", "madhya pradesh",
     "maharashtra", "manipur", "meghalaya", "mizoram", "nagaland", "odisha", "orissa",
     "punjab", "rajasthan", "sikkim", "tamil nadu", "telangana", "tripura", "uttar pradesh",
-    "uttarakhand", "west bengal", "jammu", "kashmir", "puducherry", "pondicherry",
+    "uttarakhand", "west bengal", "jammu", "kashmir",
 )
 INDIA_OTHER: tuple[str, ...] = ("india", "bharat")
 INDIA_PLACES: tuple[str, ...] = (*INDIA_OTHER, *INDIA_CITIES, *INDIA_STATES)
@@ -85,4 +91,57 @@ def is_india(text: str) -> bool:
 def india_city(text: str) -> str | None:
     """The canonical name of the first Indian city in ``text``, or None."""
     match = _CITY.search(text)
-    return INDIA_CITIES[match.group(0).casefold()] if match else None
+    return INDIA_CITIES[_spelling(match.group(0))] if match else None
+
+
+def _spelling(found: str) -> str:
+    return " ".join(found.casefold().split())
+
+
+# Every spelling of each canonical city, longest first.
+_SPELLINGS: dict[str, tuple[str, ...]] = {}
+for _name, _city in INDIA_CITIES.items():
+    _SPELLINGS[_city] = (*_SPELLINGS.get(_city, ()), _name)
+_SPELLINGS = {
+    city: tuple(sorted(names, key=lambda n: (-len(n), n))) for city, names in _SPELLINGS.items()
+}
+# A city spelling inside free text: word-bounded, any run of whitespace between its words.
+_CITY_LOOSE = re.compile(
+    r"(?<![\w.])("
+    + "|".join(
+        r"\s+".join(re.escape(w) for w in name.split())
+        for name in sorted(INDIA_CITIES, key=len, reverse=True)
+    )
+    + r")(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def city_aliases(term: str) -> tuple[str, ...]:
+    """The spellings a location ``term`` should also match (spec-feed-quality): for each
+    Indian city it names (word-bounded), every spelling of that city ("bengaluru" ->
+    bangalore, bengaluru), or only itself for a :data:`SATELLITES` spelling. Lower-case,
+    de-duplicated, longest first; empty when the term names no Indian city."""
+    found: set[str] = set()
+    for match in _CITY_LOOSE.finditer(term):
+        spelling = _spelling(match.group(0))
+        if spelling in SATELLITES:
+            found.add(spelling)
+        else:
+            found.update(_SPELLINGS[INDIA_CITIES[spelling]])
+    return tuple(sorted(found, key=lambda n: (-len(n), n)))
+
+
+def alias_regex(aliases: tuple[str, ...] | list[str]) -> re.Pattern[str]:
+    """A case-insensitive, word-bounded Python pattern for ``aliases`` (the twin of
+    :func:`alias_sql_regex`)."""
+    body = "|".join(r"\s+".join(re.escape(w) for w in a.split()) for a in aliases)
+    return re.compile(rf"(?<!\w)(?:{body})(?!\w)", re.IGNORECASE)
+
+
+def alias_sql_regex(aliases: tuple[str, ...] | list[str]) -> str:
+    """A Postgres ARE for ``~*``: ``\\m(?:a|b)\\M``. Aliases are letters and spaces only (they
+    come from :data:`INDIA_CITIES`), so nothing needs escaping; a space matches any run of
+    whitespace."""
+    body = "|".join(r"[[:space:]]+".join(a.split()) for a in aliases)
+    return rf"\m(?:{body})\M"

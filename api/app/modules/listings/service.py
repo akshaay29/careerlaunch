@@ -59,9 +59,14 @@ from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import levels, repo
+from app.modules.listings import jobtype, levels, places, repo
 from app.modules.listings.models import Listing, ProviderRun
-from app.modules.listings.tasks import BACKFILL_LEVELS, COLLECT, POLL_PROVIDER_RUN
+from app.modules.listings.tasks import (
+    BACKFILL_LEVELS,
+    BACKFILL_QUALITY,
+    COLLECT,
+    POLL_PROVIDER_RUN,
+)
 from app.modules.profile import service as profile_service
 from app.ports.job_board import AGGREGATOR_SOURCES, ATS_SOURCES
 from app.ports.provider_runner import (
@@ -178,8 +183,10 @@ async def _upsert(
     skill_ids = core_skills.sorted_ids(
         core_skills.normalize(f"{draft.title}\n{draft.description}")
     )
+    # spec-feed-quality: an intern title is an internship whatever the source said.
+    job_type = jobtype.infer_job_type(draft.title, draft.job_type)
     found = levels.extract(
-        draft.title, draft.description, seniority=draft.seniority, job_type=draft.job_type
+        draft.title, draft.description, seniority=draft.seniority, job_type=job_type
     )
     try:
         if await _draft_blocked(session, draft):
@@ -209,7 +216,7 @@ async def _upsert(
             title=draft.title,
             company=draft.company_raw,
             location=draft.location_raw,
-            job_type=draft.job_type,
+            job_type=job_type,
             posted_at=draft.posted_at,
             deadline=draft.deadline,
             skills=skill_ids,
@@ -467,6 +474,34 @@ def search_tokens(query: str) -> list[str]:
     return [w[:SEARCH_MAX_TOKEN_CHARS] for w in words[:SEARCH_MAX_TOKENS]]
 
 
+def search_tsquery(tokens: list[str]) -> str:
+    """The prefix tsquery of :func:`search_tokens`: every token must match (``a:* & b:*``).
+    A token (or two adjacent tokens, "new delhi") naming an Indian city becomes an OR group of
+    its spellings (spec-feed-quality): ``(bengaluru:* | bangalore:*)``; a multi-word spelling
+    is a phrase (``(new:* <-> delhi:*)``). Only alphanumeric tokens and place names reach the
+    string, so it carries no tsquery syntax of the user's."""
+    parts: list[str] = []
+    i = 0
+    while i < len(tokens):
+        pair = " ".join(tokens[i : i + 2]) if i + 1 < len(tokens) else None
+        if pair is not None and pair in places.INDIA_CITIES:
+            name, step = pair, 2
+        else:
+            name, step = tokens[i], 1
+        aliases = places.city_aliases(name) if name in places.INDIA_CITIES else ()
+        if aliases:
+            spelled = [
+                "(" + " <-> ".join(f"{w}:*" for w in a.split()) + ")" if " " in a else f"{a}:*"
+                for a in aliases
+            ]
+            parts.append(spelled[0] if len(spelled) == 1 else "(" + " | ".join(spelled) + ")")
+        else:
+            parts.append(f"{tokens[i]}:*")
+            step = 1
+        i += step
+    return " & ".join(parts)
+
+
 @dataclass(frozen=True)
 class SearchPage:
     items: list[BrowseItem]
@@ -493,8 +528,8 @@ async def search(
         raise InvalidInputError(["query", "limit"], f"limit must be 1 to {SEARCH_MAX_LIMIT}.")
     if not 0 <= offset <= SEARCH_MAX_OFFSET:
         raise InvalidInputError(["query", "offset"], f"offset must be 0 to {SEARCH_MAX_OFFSET}.")
-    # Only alphanumeric tokens reach the string, so it carries no tsquery syntax.
-    tsquery = " & ".join(f"{t}:*" for t in tokens)
+    # Only alphanumeric tokens (and place names) reach the string: no tsquery syntax.
+    tsquery = search_tsquery(tokens)
     # A query of only stop words ("the", "to be") has no term to search for.
     if not await repo.tsquery_has_lexemes(session, tsquery):
         raise InvalidInputError(field, INVALID_QUERY)
@@ -643,6 +678,8 @@ class ScoringInput:
     # spec-experience-and-batch-filter: None / empty = not stated.
     experience_min_years: int | None = None
     eligible_batches: tuple[int, ...] = ()
+    # spec-feed-quality: an internship states its level (the Match Score's level fit).
+    job_type: str | None = None
 
 
 async def get_scoring_input(
@@ -663,6 +700,7 @@ def _scoring_input(
     lexemes: Iterable[str | None],
     experience_min_years: int | None = None,
     eligible_batches: Iterable[int | None] = (),
+    job_type: str | None = None,
 ) -> ScoringInput:
     # Array elements may be NULL; drop them (and empty strings) so the scorer never sees one.
     return ScoringInput(
@@ -672,6 +710,7 @@ def _scoring_input(
         tuple(sorted({lx for lx in lexemes if lx})),
         experience_min_years,
         tuple(sorted({b for b in eligible_batches if b is not None})),
+        job_type,
     )
 
 
@@ -1896,6 +1935,155 @@ async def levels_backfill_failed(*, after_id: uuid.UUID | None = None) -> None:
         await record_event(
             session,
             LEVELS_BACKFILL_FAILED_EVENT,
+            entity_type="listing",
+            entity_id=after_id,
+            counts={"failed": 1},
+        )
+        await session.commit()
+
+
+# --------------------------------------------------------------------------- quality backfill
+
+QUALITY_BACKFILL_BATCH = 200
+QUALITY_BACKFILL_BUDGET_SECONDS = 60.0
+QUALITY_BACKFILL_EVENT = "listings.quality_backfilled"
+QUALITY_SWEEP_EVENT = "listings.quality_sweep"
+QUALITY_BACKFILL_FAILED_EVENT = "listings.quality_backfill_failed"
+
+
+@dataclass
+class QualityBackfillResult:
+    seen: int = 0
+    updated: int = 0
+    # Rows whose job type changed (internship inferred) and rows given a fingerprint.
+    retyped: int = 0
+    fingerprinted: int = 0
+    cursor: uuid.UUID | None = None
+    continued: bool = False
+
+
+def _row_quality(row: repo.QualityRow) -> dict[str, Any]:
+    """The refined job type and, for a deduping Source without one, the fingerprint."""
+    key = None
+    if row.fingerprint is None and fingerprints.precedence(row.source) is not None:
+        key = fingerprints.fingerprint(row.company, row.title, row.location)
+    return {
+        "id": row.id,
+        "job_type": jobtype.infer_job_type(row.title, row.job_type),
+        "fingerprint": key,
+    }
+
+
+async def backfill_quality(
+    *,
+    after: uuid.UUID | None = None,
+    batch: int = QUALITY_BACKFILL_BATCH,
+    budget: float = QUALITY_BACKFILL_BUDGET_SECONDS,
+) -> QualityBackfillResult:
+    """The ``listings.backfill_quality`` job (enqueued by :func:`sweep_quality`,
+    spec-feed-quality): every Listing never refined (``quality_version`` NULL) gets the job
+    type inferred from its title (:func:`jobtype.infer_job_type`) and, when it has none and its
+    Source dedupes, its fingerprint; it is then marked, so neither a retry nor a re-run
+    touches it again, nor one an ingest has refined meanwhile. ``batch`` rows per committed
+    transaction in id order. Each batch publishes one ``ListingsIngested`` (System) for the
+    pool rows whose job type changed, and one per owner for private ones (a job-type
+    Preference may change who has them as candidates). After ``budget`` seconds (or near the
+    end of the running drain) it re-enqueues itself with the id cursor. Counts only in the
+    ``listings.quality_backfilled`` event."""
+    started = time.monotonic()
+    deadline = started + budget
+    left = drain_time_left()
+    if left is not None:
+        deadline = min(deadline, started + left - 30.0)
+    result = QualityBackfillResult(cursor=after)
+    maker = get_sessionmaker()
+    more = False
+    while True:
+        async with maker() as session:
+            rows = await repo.quality_rows(session, after=result.cursor, limit=batch)
+            values = [_row_quality(row) for row in rows]
+            written = await repo.set_quality(session, values)
+            retyped = [
+                row for row, value in zip(rows, values, strict=True)
+                if row.id in written and value["job_type"] != row.job_type
+            ]  # fmt: skip
+            result.fingerprinted += sum(
+                1 for v in values if v["id"] in written and v["fingerprint"] is not None
+            )
+            pool = tuple(r.id for r in retyped if r.visibility_owner_id is None)
+            private: dict[uuid.UUID, list[uuid.UUID]] = {}
+            for r in retyped:
+                if r.visibility_owner_id is not None:
+                    private.setdefault(r.visibility_owner_id, []).append(r.id)
+            if pool:
+                await core_events.publish(
+                    session, ListingsIngested(listing_ids=pool, collected_by=None)
+                )
+            for owner_id, ids in private.items():
+                await core_events.publish(
+                    session, ListingsIngested(listing_ids=tuple(ids), collected_by=owner_id)
+                )
+            await session.commit()
+        result.seen += len(rows)
+        result.updated += len(written)
+        result.retyped += len(retyped)
+        if rows:
+            result.cursor = rows[-1].id
+        if len(rows) < batch:
+            break
+        if time.monotonic() >= deadline:
+            more = True
+            break
+    async with maker() as session:
+        if more and result.cursor is not None:
+            await enqueue(
+                session,
+                BACKFILL_QUALITY,
+                f"{BACKFILL_QUALITY}:after:{result.cursor}",
+                after_id=result.cursor,
+            )
+            result.continued = True
+        await record_event(
+            session,
+            QUALITY_BACKFILL_EVENT,
+            counts={
+                "seen": result.seen,
+                "updated": result.updated,
+                "retyped": result.retyped,
+                "fingerprinted": result.fingerprinted,
+                "continued": int(result.continued),
+                "ms": int((time.monotonic() - started) * 1000),
+            },
+        )
+        await session.commit()
+    return result
+
+
+async def sweep_quality() -> bool:
+    """The hourly ``listings.quality_sweep`` job (a ``schedules`` row from migration 0024,
+    first due two hours after it, so only this release runs it): while a Listing has never
+    been refined and no backfill is waiting or running, enqueue the
+    ``listings.backfill_quality`` chain (keyed by the hour). A chain that died is picked up
+    again here. Returns whether it enqueued."""
+    async with get_sessionmaker()() as session:
+        if not await repo.has_pending_quality(session):
+            return False
+        if await job_active(session, f"{BACKFILL_QUALITY}:"):
+            return False
+        scope = utcnow().strftime("%Y%m%dT%H")
+        await enqueue(session, BACKFILL_QUALITY, f"{BACKFILL_QUALITY}:system:0:{scope}")
+        await record_event(session, QUALITY_SWEEP_EVENT, counts={"enqueued": 1})
+        await session.commit()
+    return True
+
+
+async def quality_backfill_failed(*, after_id: uuid.UUID | None = None) -> None:
+    """The quality chain's last retry failed: record ``listings.quality_backfill_failed``
+    (its cursor as the entity). The next :func:`sweep_quality` starts it again."""
+    async with get_sessionmaker()() as session:
+        await record_event(
+            session,
+            QUALITY_BACKFILL_FAILED_EVENT,
             entity_type="listing",
             entity_id=after_id,
             counts={"failed": 1},
