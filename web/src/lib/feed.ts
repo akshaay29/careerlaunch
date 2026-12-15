@@ -234,6 +234,27 @@ export function barLevel(
 
 /** "Clear filters": the default filters and sort, and the Preferences' level filters again;
  * the below-threshold toggle stays. */
+export const SHOW_ALL_LEVELS_LABEL = "Show all levels";
+
+/**
+ * "Show all levels": every level filter off for this session (`exp=any&unstated=show&batch=off`),
+ * whatever the Preferences say.
+ */
+export function showAllLevels(controls: FeedControls): FeedControls {
+  return { ...controls, experience: "any", unstated: "show", batch: "off" };
+}
+
+/** Whether the level filters the bar shows narrow the feed (so "Show all levels" is offered). */
+export function levelsNarrow(
+  controls: FeedControls,
+  level: FeedLevelFilter | null | undefined,
+): boolean {
+  const shown = barLevel(controls, level);
+  return (
+    shown.experience !== "any" || shown.hideUnstated || (shown.batch && shown.batchYear !== null)
+  );
+}
+
 export function clearFilters(controls: FeedControls): FeedControls {
   return { ...DEFAULT_FEED_CONTROLS, showBelow: controls.showBelow };
 }

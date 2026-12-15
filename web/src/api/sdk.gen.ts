@@ -318,7 +318,8 @@ export const getPreferences = <ThrowOnError extends boolean = false>(options?: O
  * Save Preferences
  *
  * Replace the whole Preferences object. Saving the same values again changes
- * nothing.
+ * nothing. ``experience_max_years``, ``hide_unstated_experience`` and ``batch_filter``
+ * keep their stored values when left out (an older client never wipes them).
  */
 export const savePreferences = <ThrowOnError extends boolean = false>(options: Options<SavePreferencesData, ThrowOnError>): RequestResult<SavePreferencesResponses, SavePreferencesErrors, ThrowOnError> => (options.client ?? client).put<SavePreferencesResponses, SavePreferencesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

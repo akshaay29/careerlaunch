@@ -32,6 +32,8 @@ import {
   barLevel,
   hasActiveFilters,
   hasLevelOverrides,
+  levelsNarrow,
+  showAllLevels,
   hiddenNotice,
   isFiltered,
   mergeFeedPages,
@@ -429,6 +431,31 @@ test("the bar shows overrides first, then the level the API applied", () => {
     batch: false,
     batchYear: null,
   });
+});
+
+test("Show all levels turns every level filter off in the URL", () => {
+  const applied = {
+    experience_max_years: 0,
+    hide_unstated_experience: true,
+    batch_filter: true,
+    batch_year: 2026,
+  };
+  assert.equal(levelsNarrow(DEFAULT_FEED_CONTROLS, applied), true);
+  const all = showAllLevels(DEFAULT_FEED_CONTROLS);
+  assert.equal(levelsNarrow(all, applied), false);
+  const search = new URLSearchParams(feedSearch(all));
+  assert.deepEqual(
+    [search.get("exp"), search.get("unstated"), search.get("batch")],
+    ["any", "show", "off"],
+  );
+  // Nothing narrows: no button.
+  assert.equal(levelsNarrow(DEFAULT_FEED_CONTROLS, null), false);
+  // The batch toggle without a graduation year narrows nothing.
+  assert.equal(
+    levelsNarrow({ ...DEFAULT_FEED_CONTROLS, batch: "on" }, { ...applied, batch_year: null,
+      experience_max_years: null, hide_unstated_experience: false }),
+    false,
+  );
 });
 
 test("the applied level filters count as filters for the empty message", () => {

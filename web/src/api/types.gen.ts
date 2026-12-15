@@ -1362,9 +1362,11 @@ export type SavedListings = {
  * * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
  * experience bucket ``student_max_years`` (5 points per year over, at most 15).
  * * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
- * graduation year ``batch_year`` (15 points).
+ * graduation year ``batch_year`` (15 points with my batch filter on; with it off an
+ * ``info`` line worth 0 points).
  *
- * A penalty never takes the score below 0, so it may be smaller than the rule says.
+ * A penalty never takes the score below 0, so it may be smaller than the rule says; one
+ * cut to nothing is left out. Only ``info`` lines have 0 points.
  */
 export type ScoreAdjustment = {
     /**
@@ -1375,6 +1377,10 @@ export type ScoreAdjustment = {
      * Points
      */
     points: number;
+    /**
+     * Info
+     */
+    info?: boolean;
     /**
      * Listing Min Years
      */

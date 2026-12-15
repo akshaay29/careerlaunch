@@ -137,5 +137,9 @@ export function adjustmentLine(adjustment: ScoreAdjustment): string {
   }
   const open = batchBadge(adjustment.eligible_batches) ?? "other batches";
   const year = adjustment.batch_year ?? "another year";
+  if (adjustment.info) {
+    // The batch filter is off: a hint, not a penalty.
+    return `Open to the ${open} only; you graduate in ${year} (no points taken: your batch filter is off)`;
+  }
   return `Open to the ${open} only; you graduate in ${year}: ${points}`;
 }
