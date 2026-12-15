@@ -32,6 +32,12 @@
   every unmarked Listing is read. When its last retry fails it records
   ``listings.levels_backfill_failed`` and the next sweep starts it again.
 
+* spec-feed-quality, the same pattern: ``listings.quality_sweep`` (a global hourly
+  ``schedules`` row from migration 0024, first due two hours after it) enqueues
+  ``listings.backfill_quality`` (optional ``after_id`` cursor) while a Listing has never been
+  refined (``quality_version`` NULL): the job type inferred from the title and a missing
+  fingerprint filled in. A chain that fails records ``listings.quality_backfill_failed``.
+
 All are idempotent: the run's ``run_key`` and status make a repeat a no-op.
 """
 
@@ -50,6 +56,8 @@ COLLECT_BOARDS = "listings.collect_boards"
 COLLECT_AGGREGATORS = "listings.collect_aggregators"
 BACKFILL_LEVELS = "listings.backfill_levels"
 LEVELS_SWEEP = "listings.levels_sweep"
+BACKFILL_QUALITY = "listings.backfill_quality"
+QUALITY_SWEEP = "listings.quality_sweep"
 
 # A poll that keeps hitting a transient Apify error must outlast the run's 3-hour window,
 # or the run would stay ``running`` with nobody polling it: 8 runs with waits of 4**n
@@ -160,3 +168,27 @@ async def levels_sweep() -> None:
     from app.modules.listings import service
 
     await service.sweep_levels()
+
+
+async def _quality_exhausted(*, after_id: uuid.UUID | None = None) -> None:
+    from app.modules.listings import service
+
+    await service.quality_backfill_failed(after_id=after_id)
+
+
+@task(
+    BACKFILL_QUALITY,
+    retry=RetryPolicy(max_attempts=3, exponential_wait=8),
+    on_final_failure=_quality_exhausted,
+)
+async def backfill_quality(*, after_id: uuid.UUID | None = None) -> None:
+    from app.modules.listings import service
+
+    await service.backfill_quality(after=after_id)
+
+
+@task(QUALITY_SWEEP)
+async def quality_sweep() -> None:
+    from app.modules.listings import service
+
+    await service.sweep_quality()
