@@ -3,7 +3,7 @@
 import uuid
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.modules.listings.schemas import ListingOut
 
@@ -23,32 +23,48 @@ class ScoreComponent(BaseModel):
     name: Literal["skills", "text"]
     points: int = Field(ge=0, le=100)
     max_points: int = Field(ge=0, le=100)
+    # spec-feed-quality (algo 3), ``skills`` only: the points the plain matched / listed
+    # ratio would give, when the Listing's short skills list made them count for less
+    # (``points`` is what counts). Null when the shrink cost nothing.
+    undamped_points: int | None = Field(default=None, ge=0, le=100)
 
 
 class ScoreAdjustment(BaseModel):
-    """A penalty taken off the components' points (``points`` is 0 or negative).
+    """A bonus or penalty on top of the components' points.
 
+    * ``level_fit`` (algo 3, ``points`` above 0): the Listing fits my level: it asks for
+      ``listing_min_years`` years, within my bucket ``student_max_years``, or (asking for none)
+      it is an ``internship``. ``inferred``: my experience is Any, so the bucket (Fresher) was
+      inferred from my recent graduation year. 10 points, capped at a score of 100.
     * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
       experience bucket ``student_max_years`` (5 points per year over, at most 15).
     * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
       graduation year ``batch_year`` (15 points with my batch filter on; with it off an
       ``info`` line worth 0 points).
 
-    A penalty never takes the score below 0, so it may be smaller than the rule says; one
-    cut to nothing is left out. Only ``info`` lines have 0 points."""
+    A penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller
+    than the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points."""
 
-    name: Literal["experience", "batch"]
-    points: int = Field(ge=-100, le=0)
+    name: Literal["level_fit", "experience", "batch"]
+    points: int = Field(ge=-100, le=100)
     info: bool = False
     listing_min_years: int | None = None
     student_max_years: int | None = None
     eligible_batches: list[int] = []
     batch_year: int | None = None
+    inferred: bool = False
+    internship: bool = False
+
+    @model_validator(mode="after")
+    def _only_level_fit_adds(self) -> "ScoreAdjustment":
+        if self.points > 0 and self.name != "level_fit":
+            raise ValueError("only a level_fit adjustment adds points")
+        return self
 
 
 class ScoreBreakdown(BaseModel):
     """Why a Listing scored what it did. The components' ``points`` plus the
-    ``adjustments``' (negative) points sum to the score. Skills are sorted by label:
+    ``adjustments``' points (a ``level_fit`` bonus, negative penalties) sum to the score. Skills are sorted by label:
     ``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones
     they do not."""
 

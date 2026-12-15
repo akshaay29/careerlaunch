@@ -8,10 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
+from sqlalchemy import case, delete, exists, false, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from app.modules.listings import fingerprint as fingerprints
+from app.modules.listings import places
 from app.modules.listings.models import Listing, Source
 from app.modules.matching.models import MatchScore, MatchScoreMissingSkill, MatchState
 
@@ -35,6 +38,17 @@ async def state_owner_ids(session: AsyncSession) -> list[uuid.UUID]:
     """Every owner with a ``match_state`` row."""
     result = await session.execute(select(MatchState.owner_id).order_by(MatchState.owner_id))
     return list(result.scalars())
+
+
+async def owners_with_older_scores(session: AsyncSession, algo_version: int) -> list[uuid.UUID]:
+    """Every owner with a stored score of an algorithm older than ``algo_version``."""
+    stmt = (
+        select(MatchScore.owner_id)
+        .where(MatchScore.algo_version < algo_version)
+        .distinct()
+        .order_by(MatchScore.owner_id)
+    )
+    return list((await session.execute(stmt)).scalars())
 
 
 async def db_clock(session: AsyncSession) -> datetime:
@@ -188,11 +202,11 @@ def _posted_key():  # noqa: ANN202 (SQL expression)
     return func.coalesce(Listing.posted_at, _NO_POST)
 
 
-def _shown(owner_id: uuid.UUID) -> tuple[Any, ...]:
+def _shown(owner_id: uuid.UUID, listing: Any = Listing) -> tuple[Any, ...]:
     """The feed's read-time guard: the Listing is visible to the owner and not expired."""
     return (
-        or_(Listing.visibility_owner_id.is_(None), Listing.visibility_owner_id == owner_id),
-        Listing.expired_at.is_(None),
+        or_(listing.visibility_owner_id.is_(None), listing.visibility_owner_id == owner_id),
+        listing.expired_at.is_(None),
     )
 
 
@@ -246,27 +260,37 @@ def _contains(column: Any, value: str) -> Any:
     return column.ilike(f"%{_like_escape(value)}%", escape="\\")
 
 
-def _filtered(filters: FeedFilters) -> list[Any]:
+def location_clause(column: Any, term: str) -> Any:
+    """The location filter: a case-insensitive substring of ``term``, or (spec-feed-quality)
+    a whole-word spelling of a city the term names (``places.city_aliases``: "Bengaluru" also
+    matches "Bangalore"). The Python twin is ``service.location_matches``."""
+    aliases = places.city_aliases(term)
+    if not aliases:
+        return _contains(column, term)
+    return or_(_contains(column, term), column.op("~*")(places.alias_sql_regex(aliases)))
+
+
+def _filtered(filters: FeedFilters, listing: Any = Listing) -> list[Any]:
     clauses: list[Any] = []
     if filters.job_types:
-        clauses.append(Listing.job_type.in_(list(filters.job_types)))
+        clauses.append(listing.job_type.in_(list(filters.job_types)))
     if filters.location:
-        clauses.append(_contains(Listing.location, filters.location))
+        clauses.append(location_clause(listing.location, filters.location))
     if filters.sources:
-        clauses.append(Listing.source.in_(list(filters.sources)))
+        clauses.append(listing.source.in_(list(filters.sources)))
     if filters.remote:
         clauses.append(
             or_(
                 *(
                     _contains(column, word)
                     for word in REMOTE_WORDS
-                    for column in (Listing.location, Listing.title)
+                    for column in (listing.location, listing.title)
                 )
             )
         )
-    stated = Listing.experience_min_years.is_not(None)
+    stated = listing.experience_min_years.is_not(None)
     if filters.max_experience_years is not None:
-        within = Listing.experience_min_years <= filters.max_experience_years
+        within = listing.experience_min_years <= filters.max_experience_years
         clauses.append(
             within if filters.hide_unstated_experience else or_(~stated, within)
         )
@@ -275,11 +299,72 @@ def _filtered(filters: FeedFilters) -> list[Any]:
     if filters.batch_year is not None:
         clauses.append(
             or_(
-                Listing.eligible_batches.is_(None),
-                Listing.eligible_batches.any(filters.batch_year),
+                listing.eligible_batches.is_(None),
+                listing.eligible_batches.any(filters.batch_year),
             )
         )
     return clauses
+
+
+# --------------------------------------------------------------------------- duplicates
+# spec-feed-quality: a requisition posted several times (same company, normalised title and
+# city: the same ``fingerprint``) shows as one card. Collapsed at read time, so nothing is
+# deleted or expired and every copy stays alive on its own board.
+
+
+def precedence_sql(listing: Any = Listing) -> Any:
+    """The Source's dedupe precedence (``fingerprint.SOURCE_PRECEDENCE``; 0 for ``manual``)."""
+    return case(
+        *(
+            (listing.source == source, rank)
+            for source, rank in sorted(fingerprints.SOURCE_PRECEDENCE.items())
+        ),
+        else_=0,
+    )
+
+
+def _not_shadowed(
+    owner_id: uuid.UUID,
+    filters: FeedFilters,
+    *,
+    min_score: int | None,
+    shown_at: int | None = None,
+) -> Any:
+    """The feed's duplicate collapse: keep the Listing unless it has no pin, has a
+    fingerprint, and a sibling with the same fingerprint that the owner has a stored score
+    for, can see, matches ``filters`` (and scores at least ``min_score``) is better: pinned
+    first, then the Source's precedence, the score, the newest ``first_seen_at`` and the
+    larger id. ``shown_at`` (the below-threshold count): a sibling scoring at least that is
+    shown in the feed, so it also hides this copy. A pinned copy is never hidden."""
+    other = aliased(Listing, name="sibling")
+    other_score = aliased(MatchScore, name="sibling_score")
+    better: Any = tuple_(
+        other.pin_count > 0,
+        precedence_sql(other),
+        other_score.score,
+        other.first_seen_at,
+        other.id,
+    ) > tuple_(
+        false(), precedence_sql(Listing), MatchScore.score, Listing.first_seen_at, Listing.id
+    )
+    if shown_at is not None:
+        better = or_(better, other_score.score >= shown_at)
+    sibling = (
+        select(other.id)
+        .select_from(other_score)
+        .join(other, other.id == other_score.listing_id)
+        .where(
+            other_score.owner_id == owner_id,
+            other.fingerprint == Listing.fingerprint,
+            other.id != Listing.id,
+            *_shown(owner_id, other),
+            *_filtered(filters, other),
+            better,
+        )
+    )
+    if min_score is not None:
+        sibling = sibling.where(other_score.score >= min_score)
+    return or_(Listing.fingerprint.is_(None), Listing.pin_count > 0, ~exists(sibling))
 
 
 async def feed_page(
@@ -295,16 +380,22 @@ async def feed_page(
     """One page of the owner's stored scores joined to their Listings and Sources, in one
     query (uses the ``(owner_id, score DESC)`` index): only Listings visible to the owner and
     not expired (a stale score row of an expired, taken-down or now-private Listing never
-    shows), matching ``filters``, ``score >= min_score`` unless None. Ordered ``score DESC,
-    posted_at DESC NULLS LAST, first_seen_at DESC, id DESC`` (``sort="score"``) or without the
-    score (``sort="newest"``); ``after`` is the exclusive keyset cursor of the same sort."""
+    shows), matching ``filters``, ``score >= min_score`` unless None, one card per duplicate
+    posting (:func:`_not_shadowed`). Ordered ``score DESC, posted_at DESC NULLS LAST,
+    first_seen_at DESC, id DESC`` (``sort="score"``) or without the score
+    (``sort="newest"``); ``after`` is the exclusive keyset cursor of the same sort."""
     posted = _posted_key()
     stmt = (
         select(Listing, Source.label, MatchScore.score)
         .select_from(MatchScore)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .join(Source, Source.id == Listing.source)
-        .where(MatchScore.owner_id == owner_id, *_shown(owner_id), *_filtered(filters))
+        .where(
+            MatchScore.owner_id == owner_id,
+            *_shown(owner_id),
+            *_filtered(filters),
+            _not_shadowed(owner_id, filters, min_score=min_score),
+        )
     )
     if min_score is not None:
         stmt = stmt.where(MatchScore.score >= min_score)
@@ -354,7 +445,8 @@ async def count_below(
 ) -> int:
     """How many of the owner's stored scores the feed could show (the same predicates and
     ``filters`` as :func:`feed_page`) are under ``below``, in one query (uses the
-    ``(owner_id, score DESC)`` index)."""
+    ``(owner_id, score DESC)`` index). A duplicate posting counts once, and not at all when
+    one of its copies is shown above the threshold."""
     stmt = (
         select(func.count())
         .select_from(MatchScore)
@@ -364,6 +456,7 @@ async def count_below(
             MatchScore.score < below,
             *_shown(owner_id),
             *_filtered(filters),
+            _not_shadowed(owner_id, filters, min_score=None, shown_at=below),
         )
     )
     return int((await session.execute(stmt)).scalar_one())

@@ -43,12 +43,14 @@ from app.core.events import (
 )
 from app.core.jobs import DEFAULT_QUEUE, PRIORITY_QUEUE, enqueue, job_pending
 from app.core.ops import record_event, record_event_once
+from app.modules.listings import fingerprint as fingerprints
+from app.modules.listings import places
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo
 from app.modules.matching.schemas import MatchSource, ScoreBreakdown
 from app.modules.matching.scoring import ScoringListing, ScoringProfile, score
 from app.modules.matching.tasks import RECOMPUTE
-from app.modules.matching.weights import current_weights
+from app.modules.matching.weights import ALGO_VERSION, current_weights
 from app.modules.profile import service as profile_service
 from app.modules.profile.models import Preferences, SkillProfile
 from app.modules.profile.schemas import has_control_chars
@@ -86,14 +88,36 @@ class ScoreItem:
     source: MatchSource
 
 
+# Algo 3 (spec-feed-quality): with experience "Any", a Student who graduates this year or
+# later, or graduated last year, counts as a Fresher for the level-fit bonus.
+FRESHER_INFERRED_YEARS = 0
+RECENT_GRADUATE_YEARS = 1
+
+
+def inferred_level_years(preferences: Preferences | None, today: date) -> int | None:
+    """The bucket inferred from the graduation year (``FRESHER_INFERRED_YEARS``) when the
+    experience is Any and the year is at least last year; else None."""
+    if preferences is None or preferences.experience_max_years is not None:
+        return None
+    year = preferences.batch_year
+    if year is None or year < today.year - RECENT_GRADUATE_YEARS:
+        return None
+    return FRESHER_INFERRED_YEARS
+
+
 def build_profile(
-    skill_profile: SkillProfile | None, preferences: Preferences | None
+    skill_profile: SkillProfile | None,
+    preferences: Preferences | None,
+    *,
+    today: date | None = None,
 ) -> ScoringProfile:
     """The :class:`ScoringProfile` of a loaded Skill Profile and Preferences (either may be
-    None): the one profile builder of the endpoint and the recompute job."""
+    None): the one profile builder of the endpoint and the recompute job. ``today`` (UTC by
+    default) dates the graduation-year inference (:func:`inferred_level_years`)."""
     # Array elements may be NULL; drop them (and empty strings) so the scorer never sees one.
     skills = {s for s in profile_service.effective_skills(skill_profile) if s}
     roles = preferences.role_titles if preferences is not None else []
+    day = today if today is not None else utcnow().date()
     return ScoringProfile(
         skills=frozenset(skills),
         vocab_version=skill_profile.vocab_version if skill_profile is not None else None,
@@ -103,6 +127,7 @@ def build_profile(
         ),
         batch_year=preferences.batch_year if preferences is not None else None,
         batch_filter=bool(getattr(preferences, "batch_filter", False)),
+        inferred_level_years=inferred_level_years(preferences, day),
     )
 
 
@@ -122,6 +147,7 @@ def _scoring_listing(listing: listings_service.ScoringInput) -> ScoringListing:
         lexemes=frozenset(lx for lx in listing.lexemes if lx),
         experience_min_years=listing.experience_min_years,
         eligible_batches=frozenset(listing.eligible_batches),
+        job_type=listing.job_type,
     )
 
 
@@ -326,6 +352,24 @@ async def on_listings_ingested(session: AsyncSession, event: ListingsIngested) -
         owners.update(await repo.state_owner_ids(session))
         owners.update(await profile_service.owner_ids_with_matching_setup(session))
     await mark_stale(session, owner_ids=owners, reason="listings_ingested", priority=False)
+
+
+RESCORE_REASON = "algo_upgrade"
+
+
+async def rescore_outdated() -> int:
+    """The hourly ``matching.rescore_sweep`` job (migration 0024, spec-feed-quality): every
+    Student with a stored score of an older algorithm than :data:`ALGO_VERSION` is marked
+    stale on the ``default`` queue (reason ``algo_upgrade``), so a formula change re-scores
+    everyone once, from the new code. A Student whose job is still pending is folded by its
+    queueing lock; once every score is current this does nothing. Returns owners marked."""
+    async with get_sessionmaker()() as session:
+        owners = await repo.owners_with_older_scores(session, ALGO_VERSION)
+        marked = await mark_stale(
+            session, owner_ids=owners, reason=RESCORE_REASON, priority=False
+        )
+        await session.commit()
+    return marked
 
 
 # --------------------------------------------------------------------------- recompute (3.2)
@@ -671,6 +715,15 @@ def _contains(haystack: str | None, needle: str) -> bool:
     return needle.lower() in (haystack or "").lower()
 
 
+def location_matches(location: str | None, term: str) -> bool:
+    """The Python twin of ``repo.location_clause``: a substring, or a whole-word spelling of
+    a city ``term`` names (spec-feed-quality)."""
+    if _contains(location, term):
+        return True
+    aliases = places.city_aliases(term)
+    return bool(aliases) and places.alias_regex(aliases).search(location or "") is not None
+
+
 def _level_matches(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
     """The Python twin of the SQL experience and batch filters."""
     listing = item.listing
@@ -691,7 +744,7 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
     listing = item.listing
     if filters.job_types and listing.job_type not in filters.job_types:
         return False
-    if filters.location and not _contains(listing.location, filters.location):
+    if filters.location and not location_matches(listing.location, filters.location):
         return False
     if filters.sources and listing.source not in filters.sources:
         return False
@@ -702,6 +755,56 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
         for word in repo.REMOTE_WORDS
         for text in (listing.location, listing.title)
     )
+
+
+def _copy_rank(item: listings_service.BrowseItem, value: int) -> tuple:
+    """The duplicate collapse's order (the twin of ``repo._not_shadowed``): pinned, the
+    Source's precedence, the score, the newest ``first_seen_at``, the larger id."""
+    listing = item.listing
+    return (
+        listing.pin_count > 0,
+        fingerprints.precedence(listing.source) or 0,
+        value,
+        listing.first_seen_at,
+        listing.id,
+    )
+
+
+def collapse_duplicates(
+    items: list[listings_service.BrowseItem],
+    scored: dict[uuid.UUID, int],
+    *,
+    min_score: int | None,
+    shown_at: int | None = None,
+) -> list[listings_service.BrowseItem]:
+    """The Python twin of ``repo._not_shadowed`` over ``items`` (already filtered): an item
+    is dropped when it has no pin, has a fingerprint, and another item with that fingerprint
+    (scoring at least ``min_score``) ranks above it (:func:`_copy_rank`), or, with
+    ``shown_at``, scores at least that. Order is kept."""
+    groups: dict[str, list[listings_service.BrowseItem]] = {}
+    for item in items:
+        if item.listing.fingerprint is not None:
+            groups.setdefault(item.listing.fingerprint, []).append(item)
+    kept: list[listings_service.BrowseItem] = []
+    for item in items:
+        listing = item.listing
+        if listing.fingerprint is None or listing.pin_count > 0:
+            kept.append(item)
+            continue
+        mine = _copy_rank(item, scored[listing.id])
+        shadowed = False
+        for other in groups[listing.fingerprint]:
+            if other is item:
+                continue
+            value = scored[other.listing.id]
+            if min_score is not None and value < min_score:
+                continue
+            if _copy_rank(other, value) > mine or (shown_at is not None and value >= shown_at):
+                shadowed = True
+                break
+        if not shadowed:
+            kept.append(item)
+    return kept
 
 
 async def _needs_priority_mark(session: AsyncSession, owner_id: uuid.UUID) -> bool:
@@ -838,16 +941,26 @@ async def feed(
         for item in await listings_service.visible_items(session, owner_id, scored)
         if matches_filters(item, filters)
     ]
+    # One card per duplicate posting (spec-feed-quality), as the stored feed does.
+    min_score = None if show_below_threshold else threshold
+    shown = collapse_duplicates(
+        [i for i in matching if min_score is None or scored[i.listing.id] >= min_score],
+        scored,
+        min_score=min_score,
+    )
     hidden = (
         0
         if show_below_threshold
-        else sum(1 for item in matching if scored[item.listing.id] < threshold)
+        else sum(
+            1
+            for item in collapse_duplicates(matching, scored, min_score=None, shown_at=threshold)
+            if scored[item.listing.id] < threshold
+        )
     )
     entries = sorted(
         (
             FeedEntry(item, scored[item.listing.id], scored[item.listing.id] < threshold)
-            for item in matching
-            if show_below_threshold or scored[item.listing.id] >= threshold
+            for item in shown
         ),
         key=lambda entry: _feed_sort_key(entry, sort),
         reverse=True,
