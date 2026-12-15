@@ -33,6 +33,9 @@ function prefs(overrides: Partial<PreferencesOut> = {}): PreferencesOut {
     threshold: 60,
     alert_frequency: "daily",
     timezone: "Asia/Kolkata",
+    experience_max_years: null,
+    hide_unstated_experience: false,
+    batch_filter: false,
     saved: false,
     updated_at: null,
     ...overrides,
@@ -59,8 +62,24 @@ test("the defaults map to a form and back to the same payload, with nothing fill
       threshold: 60,
       alert_frequency: "daily",
       timezone: "Asia/Kolkata",
+      experience_max_years: null,
+      hide_unstated_experience: false,
+      batch_filter: false,
     },
   });
+});
+
+test("the experience bucket maps to years; an unknown value is a field error", () => {
+  const fresher = toPayload(form({ experience: "0" }));
+  assert.ok(fresher.ok);
+  assert.equal(fresher.payload.experience_max_years, 0);
+  const any = toPayload(form({ experience: "" }));
+  assert.ok(any.ok);
+  assert.equal(any.payload.experience_max_years, null);
+  const bad = toPayload(form({ experience: "5" }));
+  assert.equal(bad.ok, false);
+  assert.ok(!bad.ok && bad.errors.experience_max_years);
+  assert.equal(toForm(prefs({ experience_max_years: 3 })).experience, "3");
 });
 
 test("stored Preferences round-trip through the form", () => {
@@ -76,6 +95,9 @@ test("stored Preferences round-trip through the form", () => {
     threshold: 75,
     alert_frequency: "weekly",
     timezone: "Europe/London",
+    experience_max_years: 2,
+    hide_unstated_experience: true,
+    batch_filter: true,
     saved: true,
     updated_at: "2026-11-14T00:00:00Z",
   });
@@ -233,6 +255,9 @@ test("thresholdPayload saves the first-form defaults before the first save", () 
     threshold: 35,
     alert_frequency: "daily",
     timezone: "Asia/Kolkata",
+    experience_max_years: null,
+    hide_unstated_experience: false,
+    batch_filter: false,
   });
   // Locations the API already returns are kept.
   assert.deepEqual(thresholdPayload(prefs({ locations: ["Pune"] }), 35).locations, ["Pune"]);
@@ -267,6 +292,9 @@ test("payloadFrom is the full body with the changes applied", () => {
     threshold: 50,
     alert_frequency: "daily",
     timezone: "Asia/Kolkata",
+    experience_max_years: null,
+    hide_unstated_experience: false,
+    batch_filter: false,
   });
   assert.equal("saved" in body, false);
   assert.equal(payloadFrom(stored).threshold, 81);

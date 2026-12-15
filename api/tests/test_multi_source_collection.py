@@ -691,9 +691,16 @@ def test_migration_downgrade_refuses_while_new_source_listings_are_pinned(
     mdb: MaintenanceDb,  # noqa: F811
 ) -> None:
     mdb.add("gh:pinned", source="greenhouse", pins=1)
-    with pytest.raises(Exception, match="pinned or tracked"):
-        command.downgrade(alembic_config(), "0021_retention")
-    assert mdb.execute("SELECT to_regclass('app.company_boards')") != [(None,)]
+    cfg = alembic_config()
+    try:
+        # One transaction per migration: step down to 0022 first, so the refusal is the only
+        # step that runs (and rolls back) below.
+        command.downgrade(cfg, "0022_multi_source")
+        with pytest.raises(Exception, match="pinned or tracked"):
+            command.downgrade(cfg, "0021_retention")
+        assert mdb.execute("SELECT to_regclass('app.company_boards')") != [(None,)]
+    finally:
+        command.upgrade(cfg, "head")
 
 
 def test_migration_schedules_are_never_already_due(mdb: MaintenanceDb) -> None:  # noqa: F811

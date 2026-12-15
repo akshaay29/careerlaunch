@@ -134,7 +134,7 @@ async def test_scores_a_visible_listing_with_breakdown(
     assert skills_component == {"name": "skills", "points": 47, "max_points": 70}
     # "backend", "engineer" (stem "engin") and "python" are lexemes of the search_doc.
     assert breakdown["components"][1]["points"] > 15
-    assert breakdown["algo_version"] == 1
+    assert breakdown["algo_version"] == 2
     assert breakdown["weights_version"] == 1
     assert breakdown["vocab_version"] == skills.VOCAB_VERSION
 
@@ -227,6 +227,7 @@ async def test_openapi_exposes_the_breakdown(client: AsyncClient) -> None:
         "matched_skills",
         "missing_skills",
         "components",
+        "adjustments",
     }
 
 
@@ -314,7 +315,9 @@ async def test_scoring_profile_drops_null_and_blank_values(
         removed_skills=[],
         vocab_version="2026.11.1",
     )
-    preferences = SimpleNamespace(role_titles=[None, "", "  ", "Backend Intern"])
+    preferences = SimpleNamespace(
+        role_titles=[None, "", "  ", "Backend Intern"], experience_max_years=None, batch_year=None
+    )
 
     async def fake_skill_profile(_session, _owner_id):
         return skill_profile

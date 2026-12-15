@@ -436,6 +436,7 @@ export type Feed = {
      * Next Cursor
      */
     next_cursor: string | null;
+    level_filter: FeedLevelFilter;
 };
 
 /**
@@ -499,6 +500,18 @@ export type FeedItem = {
      */
     first_seen_at: string;
     /**
+     * Experience Min Years
+     */
+    experience_min_years?: number | null;
+    /**
+     * Experience Max Years
+     */
+    experience_max_years?: number | null;
+    /**
+     * Eligible Batches
+     */
+    eligible_batches?: Array<number>;
+    /**
      * Score
      */
     score: number;
@@ -506,6 +519,34 @@ export type FeedItem = {
      * Below Threshold
      */
     below_threshold: boolean;
+};
+
+/**
+ * FeedLevelFilter
+ *
+ * The experience and batch filters this feed applied: my Preferences, with the
+ * request's ``experience``, ``hide_unstated_experience`` and ``batch_filter`` on top.
+ * ``experience_max_years``: the bucket (0 = Fresher, up to 3; null = Any).
+ * ``batch_year``: my graduation year from Preferences; ``batch_filter`` does nothing
+ * without one.
+ */
+export type FeedLevelFilter = {
+    /**
+     * Experience Max Years
+     */
+    experience_max_years: number | null;
+    /**
+     * Hide Unstated Experience
+     */
+    hide_unstated_experience: boolean;
+    /**
+     * Batch Filter
+     */
+    batch_filter: boolean;
+    /**
+     * Batch Year
+     */
+    batch_year: number | null;
 };
 
 /**
@@ -628,6 +669,18 @@ export type ListingOut = {
      * First Seen At
      */
     first_seen_at: string;
+    /**
+     * Experience Min Years
+     */
+    experience_min_years?: number | null;
+    /**
+     * Experience Max Years
+     */
+    experience_max_years?: number | null;
+    /**
+     * Eligible Batches
+     */
+    eligible_batches?: Array<number>;
 };
 
 /**
@@ -808,8 +861,9 @@ export type Me = {
  * PreferencesIn
  *
  * The whole Preferences object (a full replace; every field is required, nullable ones
- * may be null). Role titles and locations are trimmed, blanks dropped and duplicates
- * (ignoring case) dropped; at most 10 of 80 characters each.
+ * may be null, except the three level fields, which default to null / false / false).
+ * Role titles and locations are trimmed, blanks dropped and duplicates (ignoring case)
+ * dropped; at most 10 of 80 characters each.
  */
 export type PreferencesIn = {
     /**
@@ -856,6 +910,18 @@ export type PreferencesIn = {
      * Timezone
      */
     timezone: string;
+    /**
+     * Experience Max Years
+     */
+    experience_max_years?: number | null;
+    /**
+     * Hide Unstated Experience
+     */
+    hide_unstated_experience?: boolean;
+    /**
+     * Batch Filter
+     */
+    batch_filter?: boolean;
 };
 
 /**
@@ -910,6 +976,18 @@ export type PreferencesOut = {
      * Timezone
      */
     timezone: string;
+    /**
+     * Experience Max Years
+     */
+    experience_max_years: number | null;
+    /**
+     * Hide Unstated Experience
+     */
+    hide_unstated_experience: boolean;
+    /**
+     * Batch Filter
+     */
+    batch_filter: boolean;
     /**
      * Saved
      */
@@ -1277,11 +1355,57 @@ export type SavedListings = {
 };
 
 /**
+ * ScoreAdjustment
+ *
+ * A penalty taken off the components' points (``points`` is 0 or negative).
+ *
+ * * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
+ * experience bucket ``student_max_years`` (5 points per year over, at most 15).
+ * * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
+ * graduation year ``batch_year`` (15 points with my batch filter on; with it off an
+ * ``info`` line worth 0 points).
+ *
+ * A penalty never takes the score below 0, so it may be smaller than the rule says; one
+ * cut to nothing is left out. Only ``info`` lines have 0 points.
+ */
+export type ScoreAdjustment = {
+    /**
+     * Name
+     */
+    name: 'experience' | 'batch';
+    /**
+     * Points
+     */
+    points: number;
+    /**
+     * Info
+     */
+    info?: boolean;
+    /**
+     * Listing Min Years
+     */
+    listing_min_years?: number | null;
+    /**
+     * Student Max Years
+     */
+    student_max_years?: number | null;
+    /**
+     * Eligible Batches
+     */
+    eligible_batches?: Array<number>;
+    /**
+     * Batch Year
+     */
+    batch_year?: number | null;
+};
+
+/**
  * ScoreBreakdown
  *
- * Why a Listing scored what it did. The components' ``points`` sum to the score. Skills
- * are sorted by label: ``matched_skills`` are the Listing's skills the Student has,
- * ``missing_skills`` the ones they do not.
+ * Why a Listing scored what it did. The components' ``points`` plus the
+ * ``adjustments``' (negative) points sum to the score. Skills are sorted by label:
+ * ``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones
+ * they do not.
  */
 export type ScoreBreakdown = {
     /**
@@ -1308,6 +1432,10 @@ export type ScoreBreakdown = {
      * Components
      */
     components: Array<ScoreComponent>;
+    /**
+     * Adjustments
+     */
+    adjustments?: Array<ScoreAdjustment>;
 };
 
 /**
@@ -2825,6 +2953,18 @@ export type GetFeedData = {
          * Source
          */
         source?: Array<string> | null;
+        /**
+         * Experience
+         */
+        experience?: 'any' | '0' | '1' | '2' | '3' | null;
+        /**
+         * Hide Unstated Experience
+         */
+        hide_unstated_experience?: boolean | null;
+        /**
+         * Batch Filter
+         */
+        batch_filter?: boolean | null;
     };
     url: '/api/v1/feed';
 };

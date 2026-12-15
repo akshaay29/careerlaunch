@@ -30,7 +30,7 @@ import { MANUAL_SOURCE, formatDate, formatJobType, formatTimestampDate } from "@
 
 import { DeleteManualListing } from "./delete-manual-listing";
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
-import { SkillChips } from "./listing-card";
+import { LevelBadges, SkillChips } from "./listing-card";
 
 type Load =
   | { kind: "loading" }
@@ -213,6 +213,7 @@ export function ListingDetail({ id }: { id: string }) {
               {listing.company}
             </p>
           ) : null}
+          <LevelBadges listing={listing} />
         </div>
         {match && match.listing_id === listing.id ? (
           <MatchScoreBadge listingId={listing.id} score={match.score} initial={match} />

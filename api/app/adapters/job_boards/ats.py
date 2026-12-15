@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from app.adapters.job_boards import text as t
 from app.ports.job_board import Board, Posting
-from app.ports.source_adapter import JobType, ListingDraft
+from app.ports.source_adapter import MAX_SENIORITY_CHARS, JobType, ListingDraft
 
 GREENHOUSE_API = "https://boards-api.greenhouse.io/v1/boards"
 LEVER_API = "https://api.lever.co/v0/postings"
@@ -64,6 +64,7 @@ def make_posting(
     description: str = "",
     entry_level: bool = False,
     needs_detail: bool = False,
+    seniority: object = "",
 ) -> Posting | None:
     """A :class:`Posting`, or None when the item cannot be a valid draft."""
     clean_id = t.job_id(job_id)
@@ -81,6 +82,8 @@ def make_posting(
             job_type=job_type,
             description=description,
             posted_at=t.parse_datetime(posted_at),
+            # The board's own level label: a fallback signal for the experience extractor.
+            seniority=t.clean(seniority, MAX_SENIORITY_CHARS),
         )
     except ValidationError:
         return None
@@ -287,6 +290,7 @@ def map_smartrecruiters(board: Board, items: list[Any]) -> list[Posting]:
             posted_at=job.get("releasedDate"),
             entry_level=any(marker in experience_id for marker in _SR_ENTRY),
             needs_detail=True,
+            seniority=experience.get("label") or experience.get("id") or "",
         )
 
     return _mapped(items, one)

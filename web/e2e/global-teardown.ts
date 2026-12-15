@@ -29,6 +29,9 @@ const PREF_FIELDS = [
   "threshold",
   "alert_frequency",
   "timezone",
+  "experience_max_years",
+  "hide_unstated_experience",
+  "batch_filter",
 ] as const;
 
 type Prefs = Record<(typeof PREF_FIELDS)[number], unknown> & { saved?: boolean };
