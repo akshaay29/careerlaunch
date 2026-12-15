@@ -1,6 +1,8 @@
 """The experience and batch extractor (spec-experience-and-batch-filter): a table of real
 phrasings from Indian and US postings, including the false positives it must ignore."""
 
+import time
+
 import pytest
 
 from app.modules.listings.levels import (
@@ -61,12 +63,22 @@ EXPERIENCE_CASES: list[tuple[str, str, tuple[int | None, int | None]]] = [
     ("Software Engineer", "Freshers welcome!", (0, N)),
     ("Software Engineer", "Freshers can apply.", (0, N)),
     ("Software Engineer", "Both freshers and experienced candidates may apply.", (0, N)),
+    # A strong marker lowers a stated minimum of at most 1 to 0 and keeps its maximum.
     ("Software Engineer", "1-3 years of experience. Freshers with strong projects can apply.",
-     (0, N)),
+     (0, 3)),
+    ("Software Engineer", "Freshers can apply. 1-3 years of experience.", (0, 3)),
+    # ...but never overrides a larger stated minimum.
+    ("Software Engineer", "We hire freshers too, but this role needs 5 years of experience.",
+     (5, N)),
+    ("Internship Program Manager", "8+ years of experience running programs.", (8, N)),
+    ("Internship Program Manager", "", (N, N)),
+    ("Intern Recruiter", "", (N, N)),
+    ("Head of Internships", "", (N, N)),
     ("Software Engineer", "0-2 years of experience. Freshers are welcome.", (0, 2)),
     ("Fresher - Java Developer", "", (0, N)),
     ("Software Engineering Intern", "", (0, N)),
-    ("Software Engineering Intern", "2+ years of experience with React.", (0, N)),
+    ("Software Engineering Intern", "2+ years of experience with React.", (2, N)),
+    ("Software Engineering Intern", "1 year of experience with React.", (0, N)),
     ("Data Science Internship", "Duration: 6 months", (0, N)),
     ("Graduate Engineer Trainee", "", (0, N)),
     ("Apprentice - Cloud", "", (0, N)),
@@ -235,7 +247,8 @@ def test_lexeme_text_rebuilds_a_word_stream() -> None:
     assert text == (
         "required 0-2 years experience 0 to 2 yrs at least 3 years 2025/2026 batch class 2026"
     )
-    assert extract_from_lexemes("Software Engineer", text) == Levels(0, 2, (2025, 2026))
+    # Lexeme mode: the largest stated minimum, and no batches.
+    assert extract_from_lexemes("Software Engineer", text) == Levels(3, None, ())
 
 
 def test_lexeme_text_years_gap_reads_and() -> None:
@@ -254,7 +267,8 @@ def test_lexeme_text_adjacent_rising_numbers_read_as_a_range() -> None:
 def test_lexeme_text_spells_out_month_stems() -> None:
     text = lexeme_text([(1, "graduat"), (2, "decemb"), (3, "2027")])
     assert text == "graduating december 2027"
-    assert extract_from_lexemes("Software Engineering Intern", text).eligible_batches == (2027,)
+    # Batches come only from full text at ingest.
+    assert extract_from_lexemes("Software Engineering Intern", text) == Levels(0, None, ())
 
 
 def test_lexeme_text_month_after_a_year_reads_as_a_range() -> None:
@@ -263,11 +277,8 @@ def test_lexeme_text_month_after_a_year_reads_as_a_range() -> None:
         [(1, "graduat"), (2, "date"), (3, "decemb"), (4, "2027"), (5, "june"), (6, "2029")]
     )
     assert text == "graduating date december 2027 to june 2029"
-    assert extract_from_lexemes("Software Engineering Intern", text).eligible_batches == (
-        2027,
-        2028,
-        2029,
-    )
+    assert batches("SDE", text) == (2027, 2028, 2029)
+    assert extract_from_lexemes("Software Engineering Intern", text).eligible_batches == ()
 
 
 @pytest.mark.parametrize(
@@ -288,6 +299,114 @@ def test_overall_requirement_wins(description: str, expected: tuple[int, int | N
     assert experience("Engineer", description) == expected
 
 
-def test_extract_from_lexemes_freshers() -> None:
+def test_extract_from_lexemes_ignores_description_markers() -> None:
+    # "Freshers need not apply" loses "need not" (stop words): lexeme mode reads no markers.
     text = lexeme_text([(1, "fresher"), (2, "welcom"), (4, "graduat"), (6, "2026")])
-    assert extract_from_lexemes("Software Engineer", text) == Levels(0, None, (2026,))
+    assert extract_from_lexemes("Software Engineer", text) == Levels(None, None, ())
+    assert extract_from_lexemes("Software Engineer", lexeme_text([(1, "fresher")])) == Levels()
+    # The title and the job type are real text and still count.
+    assert extract_from_lexemes("Data Intern", text) == Levels(0, None, ())
+    assert extract_from_lexemes("Analyst", text, job_type="internship") == Levels(0, None, ())
+
+
+def test_extract_from_lexemes_keeps_the_largest_minimum() -> None:
+    # "0-2 years ... 5 years preferred": "preferred" leaks across phrases without punctuation.
+    text = lexeme_text(
+        [(1, "0"), (2, "-2"), (3, "year"), (4, "experi"), (6, "5"), (7, "year"),
+         (8, "experi"), (9, "prefer"), (11, "includ"), (12, "1"), (13, "year"), (14, "experi")]
+    )  # fmt: skip
+    assert "including" in text
+    assert extract_from_lexemes("Engineer", text) == Levels(5, None, ())
+
+
+# --------------------------------------------------------------------------- review fixes
+
+GLUED_AND_MIXED: list[tuple[str, tuple[int | None, int | None]]] = [
+    ("1yr of experience", (1, N)),
+    ("0-1yrs experience", (0, 1)),
+    ("2-5yrs of experience in Java", (2, 5)),
+    ("3yrs experience in Python", (3, N)),
+    ("2years of experience", (2, N)),
+    ("2-3Years of experience", (2, 3)),
+    ("6months of experience", (0, N)),
+    ("Backend role (3-5yrs) experience", (3, 5)),
+    ("2 years 6 months of experience", (2, N)),
+    ("2y6m experience", (2, N)),
+    ("6 months - 2 years of experience", (0, 2)),
+    ("6 months to 2 years of experience", (0, 2)),
+    ("6 months of internship experience. 3-5 years of experience in Go.", (3, 5)),
+    ("6+ months of experience", (0, N)),
+    ("5+ years in total, 2 years of experience in Python", (5, N)),
+    ("Qualification: B.Tech (4 years) with experience in Java", (N, N)),
+    ("Java 8 years experience", (N, N)),
+]
+
+
+@pytest.mark.parametrize(("description", "expected"), GLUED_AND_MIXED)
+def test_glued_units_and_mixed_phrases(
+    description: str, expected: tuple[int | None, int | None]
+) -> None:
+    assert experience("Engineer", description) == expected
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        ("MBA 2024 - 5 years of experience", ()),
+        ("2020 batch onwards", ()),
+        ("2020 onwards batch", ()),
+        ("2024 or later graduates", ()),
+        ("Graduates of 2024 and above", ()),
+        ("Batch 2022 or earlier", ()),
+        ("Graduating by 2026", ()),
+        ("Graduating before 2026", ()),
+        ("Passouts from 2020", ()),
+        ("2015-2030 batch", ()),  # wider than MAX_BATCHES: unknown, not its endpoints
+        ("Our CTO graduated in 2016 from IIT", ()),
+        ("Batches from 2024 to 2026", (2024, 2025, 2026)),
+        ("2023, 2024 and 2025 batches", (2023, 2024, 2025)),
+    ],
+)
+def test_batch_review_cases(description: str, expected: tuple[int, ...]) -> None:
+    assert batches("SDE", description) == expected
+
+
+def test_whitespace_is_normalised() -> None:
+    assert experience("SDE", "at least\t\t3   years  of experience") == (3, N)
+    assert batches("SDE", "batch   of\t2026") == (2026,)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "batch" + " " * 4000 + "x",
+        "batch" + " " * 1000,
+        "at least" + " " * 4000 + "3",
+        "3" + " " * 4000 + "years",
+        "graduation" + " \t " * 2000 + "of",
+    ],
+)
+def test_no_catastrophic_backtracking(text: str) -> None:
+    started = time.perf_counter()
+    extract("SDE", text)
+    assert time.perf_counter() - started < 0.2
+
+
+def test_a_long_single_sentence_is_linear() -> None:
+    # 100k characters, one sentence (no punctuation), many numbers and cue words.
+    chunk = "we want 2 years experience with python and 2025 batch graduates plus freshers "
+    text = (chunk * (100_000 // len(chunk) + 1))[:100_000]
+    started = time.perf_counter()
+    extract("Software Engineer", text)
+    assert time.perf_counter() - started < 0.2
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["2025/" * 20_000 + "batch", "B.Tech/" * 15_000 + "2025", "1-2-3-4-" * 12_000 + "years"],
+)
+def test_long_year_and_degree_lists_stay_linear(text: str) -> None:
+    # Each start position of a huge list once rescanned the whole list (90 s).
+    started = time.perf_counter()
+    extract("SDE", text)
+    assert time.perf_counter() - started < 1.5
