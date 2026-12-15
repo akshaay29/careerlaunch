@@ -1,5 +1,25 @@
 // Area 10: Settings pages. Read-only: nothing is saved, uploaded, deleted or revoked here.
+// The one exception: the Preferences level fields test saves changes and restores them exactly.
+import { apiFor } from "./support/auth";
 import { expect, test } from "./support/fixtures";
+import { hydrated } from "./support/ui";
+
+const PREF_FIELDS = [
+  "role_titles",
+  "locations",
+  "job_types",
+  "batch_year",
+  "cgpa",
+  "degree",
+  "degree_other",
+  "work_authorisation",
+  "threshold",
+  "alert_frequency",
+  "timezone",
+  "experience_max_years",
+  "hide_unstated_experience",
+  "batch_filter",
+];
 
 test.describe("settings", () => {
   test("hub lists every settings page", async ({ page }) => {
@@ -34,6 +54,60 @@ test.describe("settings", () => {
     await expect(page.getByTestId("preferences-save")).toBeEnabled();
   });
 
+  test("experience, unstated, batch and graduation year: set → saved → restored", async ({ page, context }) => {
+    const api = await apiFor(context);
+    const before = await (await api.get("/api/v1/preferences")).json();
+    const pick = (p: Record<string, unknown>) => Object.fromEntries(PREF_FIELDS.map((k) => [k, p[k]]));
+    try {
+      await page.goto("/settings/preferences");
+      const form = page.getByTestId("preferences");
+      await expect(form).toBeVisible({ timeout: 30_000 });
+      await hydrated(page, '[data-testid="preferences-save"]');
+      const experience = form.getByLabel("Experience", { exact: true });
+      const hide = form.getByLabel("Hide jobs that don't state experience");
+      const batch = form.getByLabel(/Only show jobs open to my graduation year/);
+      const year = form.getByRole("textbox", { name: "Graduation year" });
+
+      // The form shows the stored values.
+      await expect(experience).toHaveValue(before.experience_max_years === null ? "" : String(before.experience_max_years));
+      await expect(hide).toBeChecked({ checked: before.hide_unstated_experience });
+      await expect(batch).toBeChecked({ checked: before.batch_filter });
+      await expect(year).toHaveValue(before.batch_year === null ? "" : String(before.batch_year));
+
+      const newExperience = before.experience_max_years === 1 ? 2 : 1;
+      const newYear = before.batch_year === 2026 ? 2027 : 2026;
+      await experience.selectOption(String(newExperience));
+      await hide.setChecked(!before.hide_unstated_experience);
+      await batch.setChecked(!before.batch_filter);
+      await year.fill(String(newYear));
+      await page.getByTestId("preferences-save").click();
+      await expect(form.getByRole("status").filter({ hasText: "Saved." })).toBeVisible({ timeout: 30_000 });
+
+      const saved = await (await api.get("/api/v1/preferences")).json();
+      expect(saved.experience_max_years).toBe(newExperience);
+      expect(saved.hide_unstated_experience).toBe(!before.hide_unstated_experience);
+      expect(saved.batch_filter).toBe(!before.batch_filter);
+      expect(saved.batch_year).toBe(newYear);
+
+      await page.reload();
+      await expect(form).toBeVisible({ timeout: 30_000 });
+      await expect(experience).toHaveValue(String(newExperience));
+      await expect(hide).toBeChecked({ checked: !before.hide_unstated_experience });
+      await expect(batch).toBeChecked({ checked: !before.batch_filter });
+      await expect(year).toHaveValue(String(newYear));
+    } finally {
+      const res = await api.put("/api/v1/preferences", { data: pick(before) });
+      const after = await (await api.get("/api/v1/preferences")).json();
+      const same = JSON.stringify(pick(after)) === JSON.stringify(pick(before));
+      test.info().annotations.push({
+        type: "restore",
+        description: `experience ${before.experience_max_years}, unstated ${before.hide_unstated_experience}, batch filter ${before.batch_filter}, year ${before.batch_year} -> restored (PUT ${res.status()}, all fields equal: ${same})`,
+      });
+      await api.dispose();
+      expect(same, "Preferences restored exactly").toBe(true);
+    }
+  });
+
   test("Skill Profile shows the skills (read-only)", async ({ page }) => {
     await page.goto("/settings/skills");
     await expect(page.getByTestId("skill-profile")).toBeVisible({ timeout: 30_000 });
@@ -43,6 +117,37 @@ test.describe("settings", () => {
     const chips = page.getByTestId("skill-chips");
     if (await chips.count()) await expect(chips.getByRole("listitem").first()).toBeVisible();
     await expect(page.getByTestId("skill-input")).toBeVisible();
+  });
+
+  test("settings pages do not overflow the phone screen sideways @mobile", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "Phone layout is checked on the mobile project.");
+    // The Skills page was 665 px wide on a 412 px phone (long resume lines did not wrap).
+    for (const [path, ready] of [
+      ["/settings/skills", "skill-profile"],
+      ["/settings/preferences", null],
+      ["/settings/resumes", "resume-manager"],
+      ["/settings/documents", null],
+    ] as const) {
+      await page.goto(path);
+      if (ready) await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });
+      else await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1000);
+      const m = await page.evaluate(() => ({
+        screen: Math.round(window.visualViewport?.width ?? window.innerWidth),
+        document: document.documentElement.scrollWidth,
+      }));
+      test.info().annotations.push({ type: "note", description: `${path}: ${JSON.stringify(m)}` });
+      expect(m.document, `${path} width on a ${m.screen}px screen`).toBeLessThanOrEqual(m.screen);
+    }
+  });
+
+  test("Skill Profile shows no PDF glyph codes", async ({ page }) => {
+    await page.goto("/settings/skills");
+    await expect(page.getByTestId("skill-profile")).toBeVisible({ timeout: 30_000 });
+    for (const id of ["education", "experience"]) {
+      const list = page.getByTestId(id);
+      if (await list.count()) await expect(list).not.toContainText(/\(cid:\d+\)/);
+    }
   });
 
   test("Resumes page renders", async ({ page }) => {

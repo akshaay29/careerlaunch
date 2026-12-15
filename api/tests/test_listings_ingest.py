@@ -165,7 +165,7 @@ async def test_duplicate_refreshes_one_row(
         engine,
         draft(
             1,
-            title="Backend Intern (Updated)",
+            title="Backend Engineer (Updated)",
             company_raw="Acme Corporation",
             location_raw="Remote",
             job_type="full_time",
@@ -181,7 +181,7 @@ async def test_duplicate_refreshes_one_row(
     assert before is not None and after is not None
     assert after["last_seen_at"] > before["last_seen_at"]
     assert after["first_seen_at"] == before["first_seen_at"]
-    assert after["title"] == "Backend Intern (Updated)"
+    assert after["title"] == "Backend Engineer (Updated)"
     assert after["company"] == "Acme Corporation"
     assert after["location"] == "Remote" and after["job_type"] == "full_time"
     assert after["url"].endswith("?refreshed=1")

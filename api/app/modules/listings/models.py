@@ -82,6 +82,9 @@ class Listing(Base):
     # Where those values came from: "ingest" (full text), "lexeme" (the backfill), NULL =
     # never extracted (the backfill's to do).
     levels_source: Mapped[str | None] = mapped_column(Text)
+    # spec-feed-quality (0024): the refinement rules (internship from the title, a filled-in
+    # fingerprint) this row was last written with; NULL = never (the quality backfill's to do).
+    quality_version: Mapped[int | None] = mapped_column(SmallInteger)
 
 
 class ProviderRun(Base):

@@ -52,6 +52,37 @@ test.describe("signed out", () => {
     await expect(page.getByRole("button", { name: /Google/ })).toHaveCount(0);
   });
 
+  test("Forgot password? on /login opens /forgot-password (never submitted)", async ({ page }) => {
+    await page.goto("/login");
+    const link = page.getByRole("link", { name: "Forgot password?" });
+    await expect(link).toHaveAttribute("href", "/forgot-password");
+    await link.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/forgot-password");
+    await expect(page).toHaveTitle(/Reset your password/);
+    await expect(page.getByText("Reset your password", { exact: true }).first()).toBeVisible();
+    // The login form can still be in the DOM during the route transition: use the reset form's own field.
+    const email = page.locator("#forgot-email");
+    await expect(email).toBeVisible();
+    await expect(email).toHaveAttribute("type", "email");
+    await expect(email).toHaveAttribute("required", "");
+    await expect(page.getByRole("button", { name: "Send reset link" })).toBeEnabled();
+    // The form is never submitted (it would email the owner). Back to log in returns.
+    await page.getByRole("link", { name: "Back to log in" }).click();
+    await expect(page).toHaveURL((url) => url.pathname === "/login");
+  });
+
+  test("/reset-password without a recovery session says the link is invalid or expired", async ({ page }) => {
+    await page.goto("/reset-password");
+    await expect(page).toHaveTitle(/Choose a new password/);
+    await expect(page.getByText(/This reset link is invalid or has expired\./)).toBeVisible({ timeout: 20_000 });
+    // No password form is offered without a session.
+    await expect(page.locator("#reset-password")).toHaveCount(0);
+    const again = page.getByRole("link", { name: "Send a new reset link" });
+    await expect(again).toHaveAttribute("href", "/forgot-password");
+    await again.click();
+    await expect(page).toHaveURL((url) => url.pathname === "/forgot-password");
+  });
+
   for (const path of [
     "/dashboard",
     "/feed?below=1",

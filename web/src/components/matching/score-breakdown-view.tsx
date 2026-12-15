@@ -18,6 +18,7 @@ import {
   MISSING_HEADING,
   WHY_BUTTON_LABEL,
   componentLine,
+  dampedSkillsNote,
   noSkillsNote,
   sourceNote,
 } from "@/lib/breakdown";
@@ -115,7 +116,7 @@ function BreakdownBody({ load, onRetry }: { load: Load; onRetry: () => void }) {
   }
   const { match } = load;
   const { breakdown } = match;
-  const note = noSkillsNote(breakdown);
+  const note = noSkillsNote(breakdown) ?? dampedSkillsNote(breakdown);
   const scored = sourceNote(match.source);
   return (
     <div className="flex flex-col gap-5" data-testid="score-breakdown">
@@ -139,8 +140,15 @@ function BreakdownBody({ load, onRetry }: { load: Load; onRetry: () => void }) {
           {breakdown.adjustments.map((adjustment) => (
             <li
               key={adjustment.name}
-              className={`flex items-start gap-2 ${adjustment.info ? "text-info" : "text-warning"}`}
+              className={`flex items-start gap-2 ${
+                adjustment.info
+                  ? "text-info"
+                  : adjustment.points > 0
+                    ? "text-success"
+                    : "text-warning"
+              }`}
               data-info={adjustment.info ? "true" : undefined}
+              data-bonus={adjustment.points > 0 ? "true" : undefined}
             >
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span className="text-foreground">{adjustmentLine(adjustment)}</span>

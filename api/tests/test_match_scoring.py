@@ -74,9 +74,13 @@ def test_full_skill_match() -> None:
         W,
     )
     comps = _components(breakdown)
-    assert comps["skills"] == (70, 70)
+    # Algo 3: 2 of 2 skills is little evidence, so the ratio is min(2/2, 4/6): 47 of 70,
+    # with the undamped 70 kept for "Why this score".
+    assert comps["skills"] == (47, 70)
+    skills_component = next(c for c in breakdown.components if c.name == "skills")
+    assert skills_component.undamped_points == 70
     assert comps["text"][1] == 30 and comps["text"][0] >= 27
-    assert value >= 90
+    assert value >= 74
     assert _labels(breakdown.matched_skills) == ["Django", "Python"]
     assert breakdown.missing_skills == []
     _check_sum_rule(value, breakdown)
@@ -203,14 +207,14 @@ def test_unknown_skill_ids_compare_as_themselves() -> None:
 def test_weights_versions() -> None:
     assert WEIGHTS[1] == Weights(version=1, skill=0.7, text=0.3)
     assert CURRENT_WEIGHTS_VERSION == 1 and current_weights() is WEIGHTS[1]
-    assert ALGO_VERSION == 2
+    assert ALGO_VERSION == 3
     with pytest.raises(KeyError):
         WEIGHTS[999]
     with pytest.raises(TypeError):
         weights_module.WEIGHTS[2] = Weights(version=2, skill=0.5, text=0.5)  # type: ignore[index]
     _, breakdown = score(_profile({"python"}), _listing(skill_ids={"python"}), W)
     assert breakdown.weights_version == 1
-    assert breakdown.algo_version == 2
+    assert breakdown.algo_version == 3
 
 
 @pytest.mark.parametrize(
@@ -281,11 +285,12 @@ print(json.dumps({"score": value, "breakdown": breakdown.model_dump()}, sort_key
 """
 
 
-# 4 of 7 Listing skills: 40.0 of 70; text 13 of 30.
+# 4 of 7 Listing skills: 40.0 of 70 (7 skills is not a short list, so algo 3 does not shrink
+# it); text 13 of 30.
 GOLDEN_SCORE = 53
 GOLDEN_COMPONENTS = [
-    {"name": "skills", "points": 40, "max_points": 70},
-    {"name": "text", "points": 13, "max_points": 30},
+    {"name": "skills", "points": 40, "max_points": 70, "undamped_points": None},
+    {"name": "text", "points": 13, "max_points": 30, "undamped_points": None},
 ]
 
 

@@ -606,6 +606,23 @@ async def test_invalid_schedule_is_paused_valid_one_still_runs(accounts: Account
     assert await scheduler_tick() == 0
 
 
+async def test_paused_global_schedule_of_a_known_kind_resumes(accounts: AccountFactory) -> None:
+    # An older release paused it as schedule.invalid (it did not know the kind); this one
+    # knows it, so the tick resumes and runs it. An owner's paused row stays paused.
+    sid = await _add_schedule(owner=None, due=True, paused=True)
+    owned = await _add_schedule(owner=accounts.create(), due=True, paused=True)
+    unknown = await _add_schedule(owner=None, due=True, paused=True, kind="tests.no_such_task")
+
+    assert await scheduler_tick() == 1
+
+    rows = {r.id: r.paused for r in await _rows("SELECT id, paused FROM schedules")}
+    assert rows == {sid: False, owned: True, unknown: True}
+    events = await _rows("SELECT entity_id FROM ops_events WHERE kind = 'schedule.resumed'")
+    assert events == [(sid,)]
+    key = await _scalar("SELECT key FROM job_outbox")
+    assert key.startswith(f"tests.scheduled:schedule:{sid}:")
+
+
 async def test_priority_scheduled_task_lands_on_priority_queue() -> None:
     await _add_schedule(owner=None, due=True, kind="tests.scheduled_priority")
     assert await scheduler_tick() == 1

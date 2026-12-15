@@ -13,6 +13,20 @@
   Listing's minimum experience is over the Student's bucket (at most 15), and minus 15 when
   its graduation batches leave out the Student's year; never below 0.
 
+Algo 3 (spec-feed-quality):
+
+* **skill evidence**: a short skills list (fewer than :data:`SHORT_SKILL_LIST`) says little
+  about fit, so its skill ratio is shrunk toward 50 % by :data:`SKILL_PRIOR_SKILLS`
+  pseudo-skills, and never raised: ``min(m / n, (m + 2) / (n + 4))``. 2 of 2 counts 67 %,
+  5 of 5 counts 78 %, 1 of 4 stays 25 %; 6 or more skills count as they are. The skills
+  component reports ``undamped_points`` when this cost points;
+* **level fit**: plus :data:`LEVEL_FIT_BONUS` (capped at 100) for a Listing already scoring
+  above 0 that fits the Student's level: its stated minimum is within the bucket, or
+  (stating none) it is an internship and the bucket is at most 1 year. The bucket is the
+  Preferences experience, or, with that on Any, Fresher inferred from a recent graduation
+  year (``ScoringProfile.inferred_level_years``, set by the caller); the inferred bucket
+  gives the bonus only, never a penalty.
+
 No I/O, clock, randomness, environment or mutable global state, and no reliance on set or
 dict iteration order: every collection is sorted before use. Both skill sets are mapped
 through the current alias map first, whatever their ``vocab_version``. The caller loads the
@@ -42,6 +56,17 @@ MAX_SCORE = 100
 EXPERIENCE_PENALTY_PER_YEAR = 5
 EXPERIENCE_PENALTY_MAX = 15
 BATCH_PENALTY = 15
+# Algo 3 (spec-feed-quality): the skill ratio counts as if the Listing listed this many more
+# skills, SKILL_PRIOR_RATIO of them matched (it only ever lowers the ratio); and the bonus
+# for a Listing that fits the Student's level.
+SKILL_PRIOR_SKILLS = 4
+SKILL_PRIOR_RATIO = 0.5
+# Only a list shorter than this is shrunk (a 6+ skill list is evidence enough).
+SHORT_SKILL_LIST = 6
+LEVEL_FIT_BONUS = 10
+# The internship branch of the level fit is for a bucket of at most this many years.
+INTERNSHIP_FIT_MAX_YEARS = 1
+INTERNSHIP = "internship"
 # A lexeme matches a longer query term as its prefix only when it is at least this long.
 MIN_PREFIX = 4
 # Query terms are words of letters or digits at least this long.
@@ -79,6 +104,9 @@ class ScoringProfile:
     experience_max_years: int | None = None
     batch_year: int | None = None
     batch_filter: bool = False
+    # Algo 3: the bucket inferred from the graduation year when the experience is Any (0 for
+    # a recent graduate or a student), else None. Gives the level-fit bonus only.
+    inferred_level_years: int | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +122,8 @@ class ScoringListing:
     lexemes: frozenset[str]
     experience_min_years: int | None = None
     eligible_batches: frozenset[int] = frozenset()
+    # Algo 3: an internship fits a student's level when it states no experience.
+    job_type: str | None = None
 
 
 # --------------------------------------------------------------------------- helpers
@@ -166,6 +196,20 @@ def lexeme_coverage(terms: list[str], lexemes: Iterable[str]) -> float:
     return covered / len(terms)
 
 
+def skill_evidence_ratio(matched: int, listed: int) -> float:
+    """The skill ratio a Listing's list can vouch for (algo 3): for a short list (fewer than
+    :data:`SHORT_SKILL_LIST` skills) ``matched / listed`` shrunk toward
+    :data:`SKILL_PRIOR_RATIO` by :data:`SKILL_PRIOR_SKILLS` pseudo-skills, never raised; a
+    longer list counts as it is (0 with no list)."""
+    if listed <= 0:
+        return 0.0
+    raw = matched / listed
+    if listed >= SHORT_SKILL_LIST:
+        return raw
+    shrunk = (matched + SKILL_PRIOR_SKILLS * SKILL_PRIOR_RATIO) / (listed + SKILL_PRIOR_SKILLS)
+    return min(raw, shrunk)
+
+
 def apportion(exact: list[float], total: int) -> list[int]:
     """Integer parts of ``exact`` summing to ``total`` (largest remainder; ties go to the
     earlier entry)."""
@@ -177,6 +221,13 @@ def apportion(exact: list[float], total: int) -> list[int]:
 
 
 # --------------------------------------------------------------------------- the scorer
+
+
+def _points(skill_exact: float, text_exact: float) -> tuple[int, int, int]:
+    """The skills and text points and their total (rounded half up, at most 100)."""
+    base = min(MAX_SCORE, max(0, math.floor(skill_exact + text_exact + 0.5)))
+    skill_points, text_points = apportion([skill_exact, text_exact], base)
+    return skill_points, text_points, base
 
 
 def score(
@@ -193,7 +244,8 @@ def score(
     skill_max = round(MAX_SCORE * weights.skill) if listing_skills else 0
     text_max = MAX_SCORE - skill_max
 
-    skill_ratio = len(matched) / len(listing_skills) if listing_skills else 0.0
+    raw_ratio = len(matched) / len(listing_skills) if listing_skills else 0.0
+    skill_ratio = skill_evidence_ratio(len(matched), len(listing_skills))
     if profile.role_titles or profile_skills:
         title = title_similarity(profile.role_titles, listing.title)
         coverage = lexeme_coverage(
@@ -203,9 +255,13 @@ def score(
     else:
         text_ratio = 0.0
 
-    exact = [skill_ratio * skill_max, text_ratio * text_max]
-    base = min(MAX_SCORE, max(0, math.floor(sum(exact) + 0.5)))
-    skill_points, text_points = apportion(exact, base)
+    skill_points, text_points, base = _points(skill_ratio * skill_max, text_ratio * text_max)
+    # What the raw ratio would have given (the same rounding and apportioning), shown only
+    # when the short-list shrink lowered the ratio and so cost points.
+    undamped = None
+    if skill_ratio < raw_ratio:
+        raw_points = _points(raw_ratio * skill_max, text_ratio * text_max)[0]
+        undamped = raw_points if raw_points > skill_points else None
     adjustments = level_adjustments(profile, listing, base)
     total = base + sum(a.points for a in adjustments)
 
@@ -216,7 +272,12 @@ def score(
         matched_skills=_refs(matched),
         missing_skills=_refs(missing),
         components=[
-            ScoreComponent(name="skills", points=skill_points, max_points=skill_max),
+            ScoreComponent(
+                name="skills",
+                points=skill_points,
+                max_points=skill_max,
+                undamped_points=undamped,
+            ),
             ScoreComponent(name="text", points=text_points, max_points=text_max),
         ],
         adjustments=adjustments,
@@ -224,16 +285,61 @@ def score(
     return total, breakdown
 
 
+def level_years(profile: ScoringProfile) -> tuple[int | None, bool]:
+    """The Student's bucket for the level fit and whether it was inferred: the Preferences
+    experience, else the bucket inferred from the graduation year, else ``(None, False)``."""
+    if profile.experience_max_years is not None:
+        return profile.experience_max_years, False
+    if profile.inferred_level_years is not None:
+        return profile.inferred_level_years, True
+    return None, False
+
+
+def level_fit(
+    profile: ScoringProfile, listing: ScoringListing, base: int
+) -> ScoreAdjustment | None:
+    """The level-fit bonus (algo 3): :data:`LEVEL_FIT_BONUS`, capped so the score stays at
+    most 100, when the Listing's stated minimum is within the Student's bucket, or when it
+    states none, is an internship and the bucket is at most
+    :data:`INTERNSHIP_FIT_MAX_YEARS`. Only for a Listing that already scores above 0 (an
+    irrelevant internship gets nothing). None otherwise (unstated is neutral)."""
+    years, inferred = level_years(profile)
+    if years is None or base <= 0:
+        return None
+    want = listing.experience_min_years
+    internship = listing.job_type == INTERNSHIP
+    if want is not None:
+        fits = want <= years
+    else:
+        fits = internship and years <= INTERNSHIP_FIT_MAX_YEARS
+    points = min(LEVEL_FIT_BONUS, MAX_SCORE - base)
+    if not fits or points <= 0:
+        return None
+    return ScoreAdjustment(
+        name="level_fit",
+        points=points,
+        listing_min_years=want,
+        student_max_years=years,
+        inferred=inferred,
+        internship=internship,
+    )
+
+
 def level_adjustments(
     profile: ScoringProfile, listing: ScoringListing, base: int
 ) -> list[ScoreAdjustment]:
-    """The experience and batch penalties (algo 2), cut so the score never goes below 0.
-    Unknown values (no bucket, no graduation year, a Listing that states nothing) never
-    penalise, and a penalty cut to nothing is left out. The batch penalty applies only with
-    the Student's batch filter on; with it off a batch mismatch is an ``info`` line worth 0
-    points."""
+    """The level-fit bonus (algo 3, :func:`level_fit`), then the experience and batch
+    penalties (algo 2), cut so the score never goes below 0. Unknown values (no bucket, no
+    graduation year, a Listing that states nothing) never penalise, and a penalty cut to
+    nothing is left out. The experience penalty needs the Preferences bucket (an inferred one
+    only gives the bonus). The batch penalty applies only with the Student's batch filter on;
+    with it off a batch mismatch is an ``info`` line worth 0 points."""
     adjustments: list[ScoreAdjustment] = []
     left = base
+    bonus = level_fit(profile, listing, base)
+    if bonus is not None:
+        adjustments.append(bonus)
+        left += bonus.points
     want, have = listing.experience_min_years, profile.experience_max_years
     if want is not None and have is not None and want > have:
         points = min(EXPERIENCE_PENALTY_MAX, EXPERIENCE_PENALTY_PER_YEAR * (want - have), left)
