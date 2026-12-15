@@ -102,6 +102,7 @@ def build_profile(
             preferences.experience_max_years if preferences is not None else None
         ),
         batch_year=preferences.batch_year if preferences is not None else None,
+        batch_filter=bool(getattr(preferences, "batch_filter", False)),
     )
 
 

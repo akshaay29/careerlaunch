@@ -390,8 +390,13 @@ async def save_preferences(
     body: PreferencesIn, actor: CurrentActor, session: Session, background: BackgroundTasks
 ) -> PreferencesOut:
     """Replace the whole Preferences object. Saving the same values again changes
-    nothing."""
-    prefs, changed = await service.save_preferences(session, actor.id, body.model_dump())
+    nothing. ``experience_max_years``, ``hide_unstated_experience`` and ``batch_filter``
+    keep their stored values when left out (an older client never wipes them)."""
+    values = body.model_dump()
+    for name in service.KEPT_WHEN_OMITTED:
+        if name not in body.model_fields_set:
+            values.pop(name, None)
+    prefs, changed = await service.save_preferences(session, actor.id, values)
     if changed:
         await session.commit()
         background.add_task(drain_priority)

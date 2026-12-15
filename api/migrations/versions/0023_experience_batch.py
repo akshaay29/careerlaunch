@@ -4,15 +4,18 @@
   stated): the years of experience the role asks for, 0-30, the max never below the min and
   only with one.
 * ``listings.eligible_batches`` (smallint[], NULL = no batch information, never empty): the
-  graduation years the role is open to, 1-10 years of 2000-2100.
+  graduation years the role is open to, 1-10 years of 2000-2100, sorted and distinct.
+* ``listings.levels_source`` (text, NULL = never extracted): ``ingest`` when the values came
+  from a collection's full text, ``lexeme`` when the backfill read them from the stored
+  ``search_doc``. The backfill only ever touches NULL rows, so it never overwrites an ingest.
+  A partial index finds the rows still to do.
 * ``preferences.experience_max_years`` (smallint 0-3, NULL = Any), ``hide_unstated_experience``
   and ``batch_filter`` (boolean, default false). The graduation year is the existing
   ``preferences.batch_year`` (0008).
-* One ``job_outbox`` row: the one-off ``listings.backfill_levels`` job, which fills the new
-  Listing columns in batches from each row's ``search_doc`` lexemes (pool Listings never kept
-  a description, AD-7) and re-enqueues itself with a cursor, so it fits the drain. The
-  columns are added without a backfill here: Listings collected after the deploy get them
-  from their full description at ingest.
+* A global hourly ``schedules`` row, ``listings.levels_sweep``: while any Listing has no
+  ``levels_source`` it enqueues the ``listings.backfill_levels`` chain. Its first run is an
+  hour away, so the old release (which has no such task; its scheduler would pause the row
+  as invalid) is long gone by then; the backfill is never queued by this migration itself.
 
 Adding the columns is metadata-only (no default, or a constant one); the CHECK constraints
 scan ``listings`` once (about 1-3k rows).
@@ -31,8 +34,19 @@ down_revision: str | None = "0022_multi_source"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
-BACKFILL_TASK = "listings.backfill_levels"
-BACKFILL_KEY = "listings.backfill_levels:system:0"
+SWEEP_TASK = "listings.levels_sweep"
+SWEEP_SCHEDULE_ID = "0193a6c0-0000-7000-8000-000000000023"
+MAX_BATCHES = 10
+
+
+def _sorted_distinct() -> str:
+    """Each element strictly below the next (an array of at most ``MAX_BATCHES``); written
+    out, since a CHECK cannot hold a subquery."""
+    return "\n                AND ".join(
+        f"(cardinality(eligible_batches) < {i + 1} "
+        f"OR eligible_batches[{i}] < eligible_batches[{i + 1}])"
+        for i in range(1, MAX_BATCHES)
+    )
 
 
 def upgrade() -> None:
@@ -41,7 +55,8 @@ def upgrade() -> None:
         ALTER TABLE app.listings
             ADD COLUMN experience_min_years smallint,
             ADD COLUMN experience_max_years smallint,
-            ADD COLUMN eligible_batches smallint[]
+            ADD COLUMN eligible_batches smallint[],
+            ADD COLUMN levels_source text
         """
     )
     op.execute(
@@ -55,16 +70,26 @@ def upgrade() -> None:
         """
     )
     op.execute(
-        """
+        f"""
         ALTER TABLE app.listings ADD CONSTRAINT listings_eligible_batches_check CHECK (
             eligible_batches IS NULL
             OR (array_ndims(eligible_batches) = 1
-                AND cardinality(eligible_batches) BETWEEN 1 AND 10
+                AND array_lower(eligible_batches, 1) = 1
+                AND cardinality(eligible_batches) BETWEEN 1 AND {MAX_BATCHES}
                 AND array_position(eligible_batches, NULL) IS NULL
                 AND 2000 <= ALL (eligible_batches)
-                AND 2100 >= ALL (eligible_batches))
+                AND 2100 >= ALL (eligible_batches)
+                AND {_sorted_distinct()})
         )
         """
+    )
+    op.execute(
+        "ALTER TABLE app.listings ADD CONSTRAINT listings_levels_source_check "
+        "CHECK (levels_source IN ('ingest', 'lexeme'))"
+    )
+    op.execute(
+        "CREATE INDEX listings_levels_pending_idx ON app.listings (id) "
+        "WHERE levels_source IS NULL"
     )
     op.execute(
         """
@@ -78,18 +103,22 @@ def upgrade() -> None:
         "ALTER TABLE app.preferences ADD CONSTRAINT preferences_experience_max_years_check "
         "CHECK (experience_max_years BETWEEN 0 AND 3)"
     )
-    # The one-off backfill (the drain flushes the outbox into Procrastinate). Its key is the
-    # queueing lock, so a re-run of this migration never queues it twice while it waits.
     op.execute(
         f"""
-        INSERT INTO app.job_outbox (id, task, key, queue, args)
-        VALUES (gen_random_uuid(), '{BACKFILL_TASK}', '{BACKFILL_KEY}', 'default', '{{}}')
+        INSERT INTO app.schedules (id, kind, owner_id, next_run_at, "interval")
+        VALUES ('{SWEEP_SCHEDULE_ID}', '{SWEEP_TASK}', NULL,
+                date_trunc('hour', now()) + interval '2 hours', interval '1 hour')
+        ON CONFLICT ON CONSTRAINT schedules_kind_owner_key DO NOTHING
         """
     )
 
 
 def downgrade() -> None:
-    op.execute(f"DELETE FROM app.job_outbox WHERE task = '{BACKFILL_TASK}'")
+    op.execute(f"DELETE FROM app.schedules WHERE kind = '{SWEEP_TASK}' AND owner_id IS NULL")
+    op.execute(
+        "DELETE FROM app.job_outbox WHERE task IN ('listings.backfill_levels', "
+        f"'{SWEEP_TASK}')"
+    )
     op.execute(
         "ALTER TABLE app.preferences "
         "DROP CONSTRAINT IF EXISTS preferences_experience_max_years_check, "
@@ -97,10 +126,13 @@ def downgrade() -> None:
         "DROP COLUMN IF EXISTS hide_unstated_experience, "
         "DROP COLUMN IF EXISTS experience_max_years"
     )
+    op.execute("DROP INDEX IF EXISTS app.listings_levels_pending_idx")
     op.execute(
         "ALTER TABLE app.listings "
+        "DROP CONSTRAINT IF EXISTS listings_levels_source_check, "
         "DROP CONSTRAINT IF EXISTS listings_eligible_batches_check, "
         "DROP CONSTRAINT IF EXISTS listings_experience_check, "
+        "DROP COLUMN IF EXISTS levels_source, "
         "DROP COLUMN IF EXISTS eligible_batches, "
         "DROP COLUMN IF EXISTS experience_max_years, "
         "DROP COLUMN IF EXISTS experience_min_years"

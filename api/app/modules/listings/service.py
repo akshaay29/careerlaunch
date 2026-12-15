@@ -1787,14 +1787,16 @@ async def backfill_levels(
     batch: int = LEVELS_BACKFILL_BATCH,
     budget: float = LEVELS_BACKFILL_BUDGET_SECONDS,
 ) -> LevelsBackfillResult:
-    """The one-off ``listings.backfill_levels`` job (migration 0023): fills
+    """The ``listings.backfill_levels`` job (enqueued by :func:`sweep_levels`): fills
     ``experience_min_years``, ``experience_max_years`` and ``eligible_batches`` of every
-    Listing stored before they existed, ``batch`` rows per committed transaction in id order.
-    Only changed rows are written, and a row upserted since it was read keeps its ingest's
-    values. Each batch that changed a pool Listing publishes one ``ListingsIngested`` (System),
-    so Students are re-scored with the new values. After ``budget`` seconds (or near the end
-    of the running drain) it re-enqueues itself with the id cursor. Idempotent: a repeat
-    rewrites nothing. Counts only in the ``listings.levels_backfilled`` event."""
+    Listing never extracted (``levels_source`` NULL), ``batch`` rows per committed
+    transaction in id order, and marks each one ``lexeme`` (values or not), so neither a
+    retry nor a re-run ever touches a row again, nor one an ingest has extracted meanwhile.
+    Each batch publishes one ``ListingsIngested`` (System) for the pool rows it marked and
+    one per owner for private manual ones, so every Student is re-scored once with the new
+    values and the new Match Score algorithm. After ``budget`` seconds (or near the end of
+    the running drain) it re-enqueues itself with the id cursor. Counts only in the
+    ``listings.levels_backfilled`` event."""
     started = time.monotonic()
     deadline = started + budget
     left = drain_time_left()
@@ -1806,34 +1808,34 @@ async def backfill_levels(
     while True:
         async with maker() as session:
             rows = await repo.levels_rows(session, after=result.cursor, limit=batch)
-            changes: list[dict[str, Any]] = []
-            pool_changed: list[uuid.UUID] = []
+            values: list[dict[str, Any]] = []
             for row in rows:
                 found = _row_levels(row)
-                current = levels.Levels(
-                    row.experience_min_years, row.experience_max_years, row.eligible_batches
-                )
-                if found == current:
-                    continue
-                changes.append(
+                values.append(
                     {
                         "id": row.id,
-                        "last_seen_at": row.last_seen_at,
                         "experience_min_years": found.experience_min_years,
                         "experience_max_years": found.experience_max_years,
                         "eligible_batches": list(found.eligible_batches) or None,
                     }
                 )
-                if row.visibility_owner_id is None:
-                    pool_changed.append(row.id)
-            await repo.set_levels(session, changes)
-            if pool_changed:
+            written = await repo.set_levels(session, values)
+            pool = tuple(r.id for r in rows if r.id in written and r.visibility_owner_id is None)
+            private: dict[uuid.UUID, list[uuid.UUID]] = {}
+            for r in rows:
+                if r.id in written and r.visibility_owner_id is not None:
+                    private.setdefault(r.visibility_owner_id, []).append(r.id)
+            if pool:
                 await core_events.publish(
-                    session, ListingsIngested(listing_ids=tuple(pool_changed), collected_by=None)
+                    session, ListingsIngested(listing_ids=pool, collected_by=None)
+                )
+            for owner_id, ids in private.items():
+                await core_events.publish(
+                    session, ListingsIngested(listing_ids=tuple(ids), collected_by=owner_id)
                 )
             await session.commit()
         result.seen += len(rows)
-        result.updated += len(changes)
+        result.updated += len(written)
         if rows:
             result.cursor = rows[-1].id
         if len(rows) < batch:
@@ -1862,6 +1864,43 @@ async def backfill_levels(
         )
         await session.commit()
     return result
+
+
+LEVELS_SWEEP_EVENT = "listings.levels_sweep"
+LEVELS_BACKFILL_FAILED_EVENT = "listings.levels_backfill_failed"
+
+
+async def sweep_levels() -> bool:
+    """The hourly ``listings.levels_sweep`` job (a ``schedules`` row from migration 0023,
+    first due two hours after it, so only this release ever runs it): while a Listing has
+    never been extracted and no backfill is waiting or running, enqueue the
+    ``listings.backfill_levels`` chain (keyed by the hour). A chain that died after its
+    retries is picked up again here: unfinished rows are exactly those still unmarked.
+    Returns whether it enqueued."""
+    async with get_sessionmaker()() as session:
+        if not await repo.has_pending_levels(session):
+            return False
+        if await job_active(session, f"{BACKFILL_LEVELS}:"):
+            return False
+        scope = utcnow().strftime("%Y%m%dT%H")
+        await enqueue(session, BACKFILL_LEVELS, f"{BACKFILL_LEVELS}:system:0:{scope}")
+        await record_event(session, LEVELS_SWEEP_EVENT, counts={"enqueued": 1})
+        await session.commit()
+    return True
+
+
+async def levels_backfill_failed(*, after_id: uuid.UUID | None = None) -> None:
+    """The backfill chain's last retry failed: record ``listings.levels_backfill_failed``
+    (its cursor as the entity). The next :func:`sweep_levels` starts it again."""
+    async with get_sessionmaker()() as session:
+        await record_event(
+            session,
+            LEVELS_BACKFILL_FAILED_EVENT,
+            entity_type="listing",
+            entity_id=after_id,
+            counts={"failed": 1},
+        )
+        await session.commit()
 
 
 async def check_quota() -> bool:

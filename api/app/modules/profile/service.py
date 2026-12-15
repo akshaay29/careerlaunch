@@ -587,6 +587,12 @@ PREFERENCE_DEFAULTS: dict[str, Any] = {
     "batch_filter": False,
 }
 PREFERENCE_FIELDS: tuple[str, ...] = tuple(PREFERENCE_DEFAULTS)
+# Added with spec-experience-and-batch-filter: a save that leaves them out keeps them.
+KEPT_WHEN_OMITTED: frozenset[str] = frozenset(
+    {"experience_max_years", "hide_unstated_experience", "batch_filter"}
+)
+# Only the feed reads them; changing just these needs no re-score.
+FILTER_ONLY_FIELDS: frozenset[str] = frozenset({"hide_unstated_experience"})
 
 
 def _cgpa(value: float | Decimal | None) -> Decimal | None:
@@ -622,22 +628,28 @@ async def save_preferences(
     session: AsyncSession, owner_id: uuid.UUID, values: dict[str, Any]
 ) -> tuple[Preferences, bool]:
     """Replace the owner's Preferences with ``values`` (already validated and normalised by
-    the API schema; every field present). Returns ``(prefs, changed)``.
+    the API schema). Returns ``(prefs, changed)``. A field of :data:`KEPT_WHEN_OMITTED`
+    left out of ``values`` keeps its stored value (or the default); every other field must
+    be present.
 
     When nothing was stored yet, or the values differ from the stored ones, the row is
-    upserted and ``PreferencesChanged`` is published in the caller's transaction. Otherwise
-    nothing is written or published.
+    upserted. ``PreferencesChanged`` (which re-scores) is published in the caller's
+    transaction unless only a filter-only field (:data:`FILTER_ONLY_FIELDS`) changed.
+    Otherwise nothing is written or published.
     """
-    new = {name: values[name] for name in PREFERENCE_FIELDS}
+    await repo.lock_owner_preferences(session, owner_id)
+    stored = await repo.get_preferences(session, owner_id)
+    old = preference_values(stored)
+    new = {name: values.get(name, old[name]) for name in PREFERENCE_FIELDS}
     new["role_titles"] = list(new["role_titles"])
     new["locations"] = list(new["locations"])
     new["job_types"] = list(new["job_types"])
     new["cgpa"] = _cgpa(new["cgpa"])
 
-    await repo.lock_owner_preferences(session, owner_id)
-    stored = await repo.get_preferences(session, owner_id)
-    if stored is not None and preference_values(stored) == new:
+    if stored is not None and old == new:
         return stored, False
     prefs = await repo.upsert_preferences(session, owner_id, new)
-    await publish(session, PreferencesChanged(owner_id=owner_id))
+    changed = {name for name in PREFERENCE_FIELDS if old[name] != new[name]}
+    if stored is None or not changed <= FILTER_ONLY_FIELDS:
+        await publish(session, PreferencesChanged(owner_id=owner_id))
     return prefs, True
