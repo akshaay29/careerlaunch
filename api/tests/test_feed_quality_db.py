@@ -199,21 +199,96 @@ async def test_duplicates_below_the_threshold_count_once(
     assert len(_ids(below)) == 2
 
 
-async def test_a_pinned_copy_is_never_hidden(
-    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+def _save(db: MatchDb, owner: uuid.UUID, listing_id: uuid.UUID) -> None:
+    """The viewer saves a Listing to their Tracker (an ``applications`` row)."""
+    db.execute(
+        "INSERT INTO app.applications (id, owner_id, listing_id, status, title) "
+        "VALUES (%s, %s, %s, 'saved', 'Saved')",
+        (uuid.uuid7(), owner, listing_id),
+    )
+
+
+async def test_a_copy_the_viewer_saved_is_never_hidden_and_never_hides(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student,
+    accounts: AccountFactory,
 ) -> None:
     owner, headers = student
     _setup(db, owner)
     older, newer = await _bosch(engine, db, 1), await _bosch(engine, db, 2)
-    db.execute("UPDATE app.listings SET pin_count = 1 WHERE id = %s", (older,))
     for listing_id in (older, newer):
         _put_score(db, owner, listing_id, 80)
+    # Saved by someone else (the global pin count): one card, the newer copy.
+    db.execute("UPDATE app.listings SET pin_count = 1 WHERE id = %s", (older,))
+    other = accounts.create()
+    _save(db, other, older)
     body = (await client.get(FEED, headers=headers)).json()
-    # The pinned copy wins the group: the newer, unpinned one is hidden.
-    assert _ids(body) == [str(older)]
-    db.execute("UPDATE app.listings SET pin_count = 1 WHERE id = %s", (newer,))
+    assert _ids(body) == [str(newer)]
+    # Saved by this viewer: it shows, and it does not hide the other copy either.
+    _save(db, owner, older)
     body = (await client.get(FEED, headers=headers)).json()
     assert sorted(_ids(body)) == sorted([str(older), str(newer)])
+    browse = (await client.get(LISTINGS, headers=headers)).json()
+    assert sorted(_ids(browse)) == sorted([str(older), str(newer)])
+
+
+async def test_show_below_never_swaps_a_card_above_the_threshold(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    _setup(db, owner, threshold=70)
+    # Another title at ingest (an equal fingerprint would retire the LinkedIn copy there),
+    # then the same posting as far as the read-time collapse can tell.
+    linkedin = await _add(
+        engine, db, 1, title="ADAS Engineer LI", company_raw="Bosch",
+        location_raw="Pune, India", job_type="full_time",
+    )
+    ats = await _bosch(engine, db, 2, location="Pune, India", title="ADAS Engineer")
+    db.execute("UPDATE app.listings SET fingerprint = %s WHERE id = %s",
+               (db.listing(ats)["fingerprint"], linkedin))
+    _put_score(db, owner, linkedin, 80)
+    _put_score(db, owner, ats, 50)
+    shown = (await client.get(FEED, headers=headers)).json()
+    below = (
+        await client.get(FEED, params={"show_below_threshold": "true"}, headers=headers)
+    ).json()
+    # Score ranks before the Source: the 80 card stays with the toggle on or off.
+    assert _ids(shown) == _ids(below) == [str(linkedin)]
+    assert shown["hidden_below_threshold_count"] == 0
+
+
+async def test_same_source_copies_in_different_areas_stay_apart(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    _setup(db, owner)
+    city = await _bosch(engine, db, 1, location="Bangalore, Karnataka, India")
+    area = await _bosch(engine, db, 2, location="Koramangala, Bangalore, India")
+    for listing_id in (city, area):
+        _put_score(db, owner, listing_id, 80)
+    assert db.listing(city)["fingerprint"] == db.listing(area)["fingerprint"]
+    body = (await client.get(FEED, headers=headers)).json()
+    assert sorted(_ids(body)) == sorted([str(city), str(area)])
+
+
+async def test_the_provisional_feed_collapses_and_counts_once(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    owner, headers = student
+    _setup(db, owner, threshold=0)
+    copies = [
+        await _bosch(engine, db, n, title="Backend Engineer ADAS") for n in (1, 2, 3)
+    ]
+    single = await _add(engine, db, 9, title="Backend Engineer", company_raw="Other")
+    body = (await client.get(FEED, headers=headers)).json()
+    assert body["state"] == "provisional"
+    ids = _ids(body)
+    assert len([i for i in copies if str(i) in ids]) == 1 and str(single) in ids
+    assert len(ids) == 2
+    # Everything below the threshold: the three copies count once.
+    db.execute("UPDATE app.preferences SET threshold = 100 WHERE owner_id = %s", (owner,))
+    hidden = (await client.get(FEED, headers=headers)).json()
+    assert hidden["state"] == "provisional" and _ids(hidden) == []
+    assert hidden["hidden_below_threshold_count"] == 2
 
 
 async def test_a_filter_never_hides_the_only_matching_copy(
@@ -301,13 +376,15 @@ async def test_quality_backfill_retypes_and_fingerprints(
     assert [c[0]["retyped"] for c in counts] == [1, 0]
 
 
-async def test_quality_backfill_keeps_an_existing_fingerprint_and_skips_manual(
+async def test_quality_backfill_recomputes_fingerprints_and_skips_manual(
     engine: AsyncEngine, db: MatchDb, accounts: AccountFactory
 ) -> None:
     owner = accounts.create()
-    pool = await _add(engine, db, 1, title="Backend Engineer")
+    pool = await _add(engine, db, 1, title="Backend Engineer", location_raw="Pondicherry")
+    # Stored before Puducherry was a city bucket: its first segment then.
     db.execute(
-        "UPDATE app.listings SET quality_version = NULL, fingerprint = 'kept' WHERE id = %s",
+        "UPDATE app.listings SET quality_version = NULL, "
+        "fingerprint = 'acme|backend engineer|pondicherry' WHERE id = %s",
         (pool,),
     )
     async with AsyncSession(engine) as session:
@@ -316,12 +393,14 @@ async def test_quality_backfill_keeps_an_existing_fingerprint_and_skips_manual(
             location=None, job_type=None, deadline=None, description=None,
         )
         await session.commit()
-    assert db.listing(manual)["job_type"] == "internship"  # inferred at ingest too
+    # A Student's own Listing is never retyped, at ingest or by the backfill.
+    assert db.listing(manual)["job_type"] is None
     _unrefine(db, manual, job_type=None)
-    await listings_service.backfill_quality()
-    assert db.listing(pool)["fingerprint"] == "kept"
+    result = await listings_service.backfill_quality()
+    assert db.listing(pool)["fingerprint"] == "acme|backend engineer|puducherry"
+    assert result.fingerprinted == 1
     assert db.listing(manual)["fingerprint"] is None  # manual Listings never dedupe
-    assert db.listing(manual)["job_type"] == "internship"
+    assert db.listing(manual)["job_type"] is None
 
 
 async def test_quality_backfill_continues_with_a_cursor(engine: AsyncEngine, db: MatchDb) -> None:
@@ -408,6 +487,47 @@ async def test_rescore_sweep_marks_students_with_older_scores(
     assert db.outbox() == []
 
 
+async def test_rescore_sweep_waits_for_the_quality_backfill(
+    engine: AsyncEngine, db: MatchDb, accounts: AccountFactory
+) -> None:
+    old = accounts.create()
+    listing_id = await _add(engine, db, 1, title="Backend Engineer")
+    _put_score(db, old, listing_id, 50, algo=ALGO_VERSION - 1)
+    db.execute("UPDATE app.listings SET quality_version = NULL WHERE id = %s", (listing_id,))
+    db.clear_outbox()
+    # Job types may still change: scoring now would score everyone twice.
+    assert await matching_service.rescore_outdated() == 0
+    assert db.outbox() == []
+    await listings_service.backfill_quality()
+    db.clear_outbox()
+    assert await matching_service.rescore_outdated() == 1
+
+
+async def test_rescore_sweep_marks_students_whose_inferred_fresher_lapsed(
+    engine: AsyncEngine, db: MatchDb, accounts: AccountFactory
+) -> None:
+    lapsed, current = accounts.create(), accounts.create()
+    listing_id = await _add(engine, db, 1, title="Backend Engineer")
+    year = matching_service.inference_today().year
+    inferred = json.dumps({"adjustments": [
+        {"name": "level_fit", "points": 10, "inferred": True, "student_max_years": 0},
+    ]})
+    for owner, batch in ((lapsed, year - 2), (current, year - 1)):
+        db.set_preferences(owner, ["Backend"])
+        db.execute("UPDATE app.preferences SET batch_year = %s WHERE owner_id = %s",
+                   (batch, owner))
+        db.execute(
+            "INSERT INTO app.match_scores (owner_id, listing_id, score, breakdown, "
+            "algo_version, weights_version, vocab_version, computed_at) "
+            "VALUES (%s, %s, 60, CAST(%s AS jsonb), %s, 1, 'test', now())",
+            (owner, listing_id, inferred, ALGO_VERSION),
+        )
+    db.clear_outbox()
+    # Graduated two years ago: the bonus no longer holds. Last year's graduate keeps it.
+    assert await matching_service.rescore_outdated() == 1
+    assert [k for k, _, _ in db.outbox()] == [f"matching.recompute:student:{lapsed}"]
+
+
 async def test_recompute_stores_the_level_fit(
     engine: AsyncEngine, db: MatchDb, accounts: AccountFactory
 ) -> None:
@@ -442,7 +562,8 @@ def test_migration_0024_schedules_both_sweeps_and_queues_nothing(clean_jobs: str
         ).fetchone()
         schedules = conn.execute(
             "SELECT kind, owner_id, paused, \"interval\", "
-            "next_run_at > now() + interval '59 minutes' FROM app.schedules "
+            "next_run_at BETWEEN now() + interval '119 minutes' "
+            "AND now() + interval '121 minutes' FROM app.schedules "
             "WHERE kind IN ('listings.quality_sweep', 'matching.rescore_sweep') ORDER BY kind"
         ).fetchall()
     assert outbox == (0,)

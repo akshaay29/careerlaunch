@@ -14,6 +14,7 @@ from app.modules.matching import router as matching_router
 from app.modules.matching.schemas import ScoreBreakdown
 from app.modules.matching.scoring import (
     BATCH_PENALTY,
+    LEVEL_FIT_BONUS,
     ScoringListing,
     ScoringProfile,
     level_adjustments,
@@ -360,26 +361,41 @@ def test_no_adjustment_without_a_bucket_or_year() -> None:
     )
     assert breakdown.adjustments == []
     assert value == breakdown.total
-    assert breakdown.algo_version == ALGO_VERSION == 2
+    assert breakdown.algo_version == ALGO_VERSION == 3
 
 
 @pytest.mark.parametrize(
-    ("bucket", "listing_min", "penalty"),
-    [(0, 0, 0), (0, 1, 5), (1, 3, 10), (0, 3, 15), (0, 9, 15), (3, 2, 0), (2, None, 0)],
+    ("bucket", "listing_min", "penalty", "fits"),
+    [
+        (0, 0, 0, True),
+        (0, 1, 5, False),
+        (1, 3, 10, False),
+        (0, 3, 15, False),
+        (0, 9, 15, False),
+        (3, 2, 0, True),
+        (2, None, 0, False),
+    ],
 )
-def test_experience_penalty(bucket: int, listing_min: int | None, penalty: int) -> None:
+def test_experience_penalty(
+    bucket: int, listing_min: int | None, penalty: int, fits: bool
+) -> None:
     base, _ = score(_profile(), _listing(), current_weights())
     value, breakdown = score(
         _profile(experience_max_years=bucket),
         _listing(experience_min_years=listing_min),
         current_weights(),
     )
-    assert value == base - penalty
+    # Algo 3: a stated minimum within the bucket earns the level-fit bonus instead.
+    bonus = min(LEVEL_FIT_BONUS, 100 - base) if fits else 0
+    assert value == base - penalty + bonus
     assert value == breakdown.total
     if penalty:
         (adj,) = breakdown.adjustments
         assert adj.name == "experience" and adj.points == -penalty
         assert (adj.listing_min_years, adj.student_max_years) == (listing_min, bucket)
+    elif fits:
+        (adj,) = breakdown.adjustments
+        assert adj.name == "level_fit" and adj.points == bonus
     else:
         assert breakdown.adjustments == []
 

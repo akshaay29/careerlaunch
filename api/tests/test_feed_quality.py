@@ -34,9 +34,11 @@ from app.modules.profile.extraction import clean_text, interpret, split_sections
         ("Madras", ("chennai", "madras")),
         ("Calcutta", ("calcutta", "kolkata")),
         ("Secunderabad", ("secunderabad", "hyderabad")),
-        ("New Delhi", ("delhi ncr", "new delhi", "delhi", "ncr")),
+        # A bare "NCR" is never added (it also names Gurugram and Noida jobs) ...
+        ("New Delhi", ("delhi ncr", "new delhi", "delhi")),
+        # ... unless the term is "NCR" itself.
         ("NCR", ("delhi ncr", "new delhi", "delhi", "ncr")),
-        ("Greater Noida", ("greater noida", "noida")),
+        ("Noida", ("greater noida", "noida")),
         ("Trivandrum", ("thiruvananthapuram", "trivandrum")),
         ("Cochin", ("cochin", "kochi")),
         ("Mysore", ("mysore", "mysuru")),
@@ -45,6 +47,10 @@ from app.modules.profile.extraction import clean_text, interpret, split_sections
         # A satellite matches only itself.
         ("Thane", ("thane",)),
         ("Navi Mumbai", ("navi mumbai",)),
+        ("Greater Noida", ("greater noida",)),
+        # Accents folded; "_" is a boundary.
+        ("Bengalūru", ("bangalore", "bengaluru")),
+        ("bengaluru_office", ("bangalore", "bengaluru")),
         # Not a city (or only part of one): no expansion.
         ("Beng", ()),
         ("Remote", ()),
@@ -58,7 +64,7 @@ def test_city_aliases(term: str, expected: tuple[str, ...]) -> None:
 
 def test_city_aliases_of_two_cities_and_odd_spacing() -> None:
     assert places.city_aliases("Pune or  new delhi") == (
-        "delhi ncr", "new delhi", "delhi", "pune", "ncr",
+        "delhi ncr", "new delhi", "delhi", "pune",
     )
 
 
@@ -66,10 +72,13 @@ def test_alias_regex_is_word_bounded() -> None:
     pattern = places.alias_regex(places.city_aliases("Delhi"))
     assert pattern.search("New Delhi, Delhi, India")
     assert pattern.search("Delhi  NCR")
-    assert pattern.search("NCR")
-    assert not pattern.search("Incredible place")  # "ncr" inside a word
+    assert pattern.search("delhi_ncr_office")  # "_" is a boundary
+    assert not pattern.search("NCR")  # never added by expansion
     assert not pattern.search("Gurugram, Haryana")
-    assert places.alias_sql_regex(("delhi ncr", "ncr")) == r"\m(?:delhi[[:space:]]+ncr|ncr)\M"
+    assert not places.alias_regex(("ncr",)).search("Incredible place")  # inside a word
+    assert places.alias_sql_regex(("delhi ncr", "ncr")) == (
+        r"(^|[^[:alnum:]])(?:delhi[[:space:]]+ncr|ncr)($|[^[:alnum:]])"
+    )
 
 
 def test_the_fingerprint_reads_puducherry_as_a_city() -> None:
@@ -90,6 +99,11 @@ def test_the_fingerprint_reads_puducherry_as_a_city() -> None:
         ("Mumbai", "Thane", False),
         ("Pune", "Bengaluru", False),
         ("Noida", "Delhi", False),
+        ("Greater Noida", "Noida", True),
+        ("Noida", "Greater Noida", False),
+        ("Bengaluru_Office", "Bangalore", True),
+        ("Bengalūru", "Bangalore", True),
+        ("Gurugram, NCR", "Delhi", False),
         (None, "Bengaluru", False),
     ],
 )
@@ -101,17 +115,31 @@ def test_location_matches(location: str | None, term: str, expected: bool) -> No
     ("query", "expected"),
     [
         ("backend", "backend:*"),
-        ("backend bangalore", "backend:* & (bangalore:* | bengaluru:*)"),
+        # A city's spellings match the title and company only (weights A, B), never the
+        # description; the location is matched apart (search_plan).
+        ("backend bangalore", "backend:* & (bangalore:*AB | bengaluru:*AB)"),
         # Multi-word spellings are phrases of prefixes; "new delhi" is read as one city.
         (
             "new delhi sde",
-            "((delhi:* <-> ncr:*) | (new:* <-> delhi:*) | delhi:* | ncr:*) & sde:*",
+            "sde:* & ((delhi:*AB <-> ncr:*AB) | (new:*AB <-> delhi:*AB) | delhi:*AB)",
         ),
-        ("thane", "thane:*"),
+        ("thane", "thane:*AB"),
     ],
 )
 def test_search_tsquery_expands_city_tokens(query: str, expected: str) -> None:
     assert listings_service.search_tsquery(listings_service.search_tokens(query)) == expected
+
+
+def test_search_plan_splits_words_cities_and_phrases() -> None:
+    plan = listings_service.search_plan(["backend", "bengaluru"])
+    assert plan.words == "backend:*"
+    assert plan.cities == ((("bangalore", "bengaluru"), "(bangalore:*AB | bengaluru:*AB)"),)
+    # The typed spelling first, then each other spelling: the trigram leg sees all of them.
+    assert plan.phrases == ("backend bengaluru", "backend bangalore")
+    other = listings_service.search_plan(["backend", "bangalore"])
+    assert set(other.phrases) == set(plan.phrases) and other.cities == plan.cities
+    only_city = listings_service.search_plan(["pune"])
+    assert only_city.words == "" and only_city.tsquery == "pune:*AB"
 
 
 # --------------------------------------------------------------------------- 3. internship
@@ -128,11 +156,31 @@ def test_search_tsquery_expands_city_tokens(query: str, expected: str) -> None:
         ("SDE Interns (6 months)", None, "internship"),
         ("Business Development Interns, DevOps Intern (AWS)", None, "internship"),
         ("Industrial Training - Embedded", "full_time", "internship"),
-        # Weak terms fill a missing type only.
-        ("Apprentice - Engineer", None, "internship"),
+        # Trainee and apprentice roles are usually permanent full-time jobs in India.
+        ("Apprentice - Engineer", None, None),
         ("Apprentice - Engineer", "full_time", "full_time"),
-        ("Graduate Trainee Engineer", None, "internship"),
-        ("Graduate Trainee Engineer", "full_time", "full_time"),
+        ("Graduate Trainee Engineer", None, None),
+        ("Management Trainee", None, None),
+        ("GET - Mechanical", None, None),
+        ("MT - Sales", None, None),
+        ("Trainee Software Engineer", "full_time", "full_time"),
+        # Negated, on the raw title.
+        ("Non-Intern Software Engineer", None, None),
+        ("Ex-Intern Software Engineer", "full_time", "full_time"),
+        ("Post-Internship Software Engineer", None, None),
+        ("Pre-internship Training Coordinator", None, None),
+        ("Software Engineer (non intern)", None, None),
+        # "intern" naming a programme feature.
+        ("Software Engineer - Intern Conversion", None, None),
+        ("Intern converts welcome: Software Engineer", None, None),
+        ("Intern Platform Engineer", "full_time", "full_time"),
+        ("Software Engineer, Intern to Full Time", None, None),
+        # A staff word anywhere: the role runs, hires or mentors interns.
+        ("Manager, Interns", None, None),
+        ("Campus Hiring - Interns", None, None),
+        ("Recruiter (Interns)", "full_time", "full_time"),
+        ("Senior Engineer - Mentor Interns", None, None),
+        ("University Recruiting Coordinator - Internships", None, None),
         # Word-bounded; staff roles; other types kept.
         ("Internal Tools Engineer", None, None),
         ("International Sales Engineer", "full_time", "full_time"),
@@ -147,6 +195,12 @@ def test_search_tsquery_expands_city_tokens(query: str, expected: str) -> None:
 )
 def test_infer_job_type(title: str, job_type: str | None, expected: str | None) -> None:
     assert jobtype.infer_job_type(title, job_type) == expected
+
+
+def test_a_manual_listing_is_never_retyped() -> None:
+    assert jobtype.infer_for_source("manual", "Software Engineer Intern", None) is None
+    assert jobtype.infer_for_source("manual", "SDE Intern", "full_time") == "full_time"
+    assert jobtype.infer_for_source("linkedin", "SDE Intern", "full_time") == "internship"
 
 
 # --------------------------------------------------------------------------- 2. Match Score
@@ -185,8 +239,9 @@ def test_algo_version_is_3() -> None:
 
 @pytest.mark.parametrize(
     ("matched", "listed", "expected"),
-    [(2, 2, 4 / 6), (1, 1, 3 / 5), (8, 10, 10 / 14), (15, 24, 17 / 28), (3, 10, 0.3),
-     (0, 2, 0.0), (1, 2, 0.5), (0, 0, 0.0)],
+    # Only a list of fewer than 6 skills is shrunk.
+    [(2, 2, 4 / 6), (1, 1, 3 / 5), (5, 5, 7 / 9), (4, 5, 6 / 9), (6, 6, 1.0), (8, 10, 0.8),
+     (15, 24, 15 / 24), (3, 10, 0.3), (0, 2, 0.0), (1, 2, 0.5), (1, 4, 0.25), (0, 0, 0.0)],
 )
 def test_skill_evidence_ratio(matched: int, listed: int, expected: float) -> None:
     assert scoring.skill_evidence_ratio(matched, listed) == pytest.approx(expected)
@@ -206,7 +261,21 @@ def test_two_of_two_counts_less_than_eight_of_ten() -> None:
     assert small_skills.points < large_skills.points
     # 2 of 2: 67 % of 70 = 47, not 70; explained by undamped_points.
     assert small_skills.points == 47 and small_skills.undamped_points == 70
-    assert large_skills.points == 50 and large_skills.undamped_points == 56
+    assert large_skills.points == 56 and large_skills.undamped_points is None
+
+
+def test_undamped_points_only_when_the_shrink_lowered_the_ratio() -> None:
+    # 1 of 4 skills: the shrunk ratio (3/8) is above the raw one (1/4), so nothing was
+    # damped, whatever the text part scores.
+    profile = _profile(skills=frozenset({"python"}), role_titles=("Backend Engineer",))
+    listing = _listing(
+        {"python", "go", "rust", "java"},
+        title="Backend Engineer",
+        lexemes=frozenset({"backend"}),
+    )
+    _, breakdown = score(profile, listing, W)
+    component = _skills_component(breakdown)
+    assert component.points == 18 and component.undamped_points is None
 
 
 def test_a_low_ratio_is_never_raised() -> None:
@@ -244,11 +313,25 @@ def test_an_unstated_listing_is_neutral_unless_it_is_an_internship() -> None:
     _, intern = score(fresher, _listing({"python"}, job_type="internship"), W)
     (bonus,) = intern.adjustments
     assert bonus.name == "level_fit" and bonus.internship and bonus.listing_min_years is None
+    # The internship branch is for a bucket of at most 1 year.
+    internship = _listing({"python"}, job_type="internship")
+    _, upto1 = score(_profile(experience_max_years=1), internship, W)
+    assert [a.name for a in upto1.adjustments] == ["level_fit"]
+    _, upto2 = score(_profile(experience_max_years=2), internship, W)
+    assert upto2.adjustments == []
     # A stated minimum wins over the type: an internship asking for 2 years does not fit.
     _, senior_intern = score(
         fresher, _listing({"python"}, job_type="internship", experience_min_years=2), W
     )
     assert [a.name for a in senior_intern.adjustments] == ["experience"]
+
+
+def test_an_irrelevant_listing_gets_no_bonus() -> None:
+    # Nothing matches (base 0): an internship for a fresher still gets nothing.
+    value, breakdown = score(
+        _profile(experience_max_years=0), _listing({"go"}, job_type="internship"), W
+    )
+    assert value == 0 and breakdown.adjustments == []
 
 
 def test_no_bucket_no_level_fit() -> None:
@@ -331,56 +414,79 @@ def test_build_profile_carries_the_inferred_bucket() -> None:
 # --------------------------------------------------------------------------- 4. collapse
 
 
-def _item(fp: str | None, *, source: str = "smartrecruiters", pin: int = 0,
+BOSCH_BLR = "bosch|application engineering adas|bengaluru"
+
+
+def _item(fp: str | None, *, source: str = "smartrecruiters", location: str = "Bangalore, India",
           seen: int = 0) -> listings_service.BrowseItem:
     listing = SimpleNamespace(
-        id=uuid.uuid7(), fingerprint=fp, source=source, pin_count=pin,
+        id=uuid.uuid7(), fingerprint=fp, source=source, location=location, pin_count=0,
         first_seen_at=datetime(2026, 12, 1, tzinfo=UTC) + timedelta(days=seen),
     )
     return listings_service.BrowseItem(listing, "label")  # type: ignore[arg-type]
 
 
-def test_collapse_keeps_one_copy_per_fingerprint() -> None:
-    a, b, c = _item("bosch|adas|bengaluru"), _item("bosch|adas|bengaluru", seen=1), _item(
-        "bosch|adas|bengaluru", seen=2
-    )
-    pune = _item("bosch|adas|pune")
+def _collapse(items: list, scored: dict, *, min_score: int | None = None,
+              pinned: frozenset = frozenset()) -> list:  # fmt: skip
+    return matching_service.collapse_duplicates(items, scored, min_score=min_score, pinned=pinned)
+
+
+def test_collapse_keeps_one_copy_per_posting() -> None:
+    a, b, c = (_item(BOSCH_BLR, seen=n) for n in range(3))
+    pune = _item("bosch|application engineering adas|pune", location="Pune, India")
     none = _item(None)
     scored = {i.listing.id: 16 for i in (a, b, c, pune, none)}
-    kept = matching_service.collapse_duplicates([a, b, c, pune, none], scored, min_score=None)
-    # The newest copy of the Bengaluru group, the Pune one and the one with no fingerprint.
-    assert kept == [c, pune, none]
+    # Equal scores and Sources: the newest copy of the Bengaluru group, the Pune one, and
+    # the one with no fingerprint.
+    assert _collapse([a, b, c, pune, none], scored) == [c, pune, none]
 
 
-def test_collapse_prefers_pin_then_precedence_then_score() -> None:
+def test_same_source_copies_need_the_same_full_location() -> None:
+    blr = _item(BOSCH_BLR, location="Bangalore, Karnataka, India")
+    koramangala = _item(BOSCH_BLR, location="Koramangala, Bangalore, India", seen=1)
+    same = _item(BOSCH_BLR, location="bangalore,  karnataka india", seen=2)
+    scored = {i.listing.id: 50 for i in (blr, koramangala, same)}
+    # Same Source: only an equal folded location merges; another area of the city stays.
+    assert _collapse([blr, koramangala, same], scored) == [koramangala, same]
+
+
+@pytest.mark.parametrize("bucket", ["in", "remote", ""])
+def test_same_source_copies_never_merge_on_a_coarse_bucket(bucket: str) -> None:
+    fp = f"acme|engineer|{bucket}"
+    a, b = _item(fp, location="India"), _item(fp, location="India", seen=1)
+    scored = {a.listing.id: 50, b.listing.id: 50}
+    assert _collapse([a, b], scored) == [a, b]
+    # Across Sources the bucket rule holds.
+    ats = _item(fp, source="greenhouse", location="Remote")
+    scored[ats.listing.id] = 50
+    assert ats in _collapse([a, ats], scored) and len(_collapse([a, ats], scored)) == 1
+
+
+def test_collapse_ranks_score_before_precedence() -> None:
+    # "Show below my threshold" must never swap an 80 card for a 50 one.
     linkedin = _item("x|y|z", source="linkedin", seen=5)
     ats = _item("x|y|z", source="greenhouse")
-    scored = {linkedin.listing.id: 90, ats.listing.id: 60}
-    assert matching_service.collapse_duplicates(
-        [linkedin, ats], scored, min_score=None
-    ) == [ats]
-    # Below the threshold the better copy is not shown, so it does not hide the other.
-    assert linkedin in matching_service.collapse_duplicates([linkedin, ats], scored, min_score=70)
-    pinned = _item("x|y|z", source="linkedin", pin=1)
-    scored[pinned.listing.id] = 10
-    kept = matching_service.collapse_duplicates([linkedin, ats, pinned], scored, min_score=None)
-    # A pinned copy always shows; it also outranks the rest.
-    assert kept == [pinned]
+    scored = {linkedin.listing.id: 80, ats.listing.id: 50}
+    assert _collapse([linkedin, ats], scored) == [linkedin]
+    assert _collapse([linkedin, ats], scored, min_score=70) == [linkedin]
+    # Equal scores: the Source's precedence decides.
+    scored[ats.listing.id] = 80
+    assert _collapse([linkedin, ats], scored) == [ats]
 
 
-def test_collapse_never_hides_a_pinned_copy() -> None:
-    first, second = _item("k", pin=1), _item("k", pin=2, seen=1)
-    scored = {first.listing.id: 50, second.listing.id: 50}
-    assert matching_service.collapse_duplicates([first, second], scored, min_score=None) == [
-        first, second,
-    ]
-
-
-def test_collapse_with_shown_at_hides_copies_of_a_shown_job() -> None:
-    high, low = _item("k", source="linkedin"), _item("k", source="greenhouse")
-    scored = {high.listing.id: 80, low.listing.id: 50}
-    kept = matching_service.collapse_duplicates([high, low], scored, min_score=None, shown_at=70)
-    assert low not in kept
+def test_a_copy_the_viewer_saved_is_never_hidden_and_never_hides() -> None:
+    better, saved = _item("k", source="greenhouse"), _item("k", source="linkedin")
+    scored = {better.listing.id: 90, saved.listing.id: 40}
+    # Both show: the saved copy is not hidden, and it does not hide the other either.
+    kept = _collapse([better, saved], scored, pinned=frozenset({saved.listing.id}))
+    assert kept == [better, saved]
+    worse = _item("k", source="linkedin", seen=1)
+    scored[worse.listing.id] = 30
+    kept = _collapse([saved, worse], scored, pinned=frozenset({saved.listing.id}))
+    assert kept == [saved, worse]
+    # Pinned by someone else (the global pin count) changes nothing.
+    better.listing.pin_count = worse.listing.pin_count = 3
+    assert _collapse([better, worse], scored) == [better]
 
 
 # --------------------------------------------------------------------------- 5. resume text
@@ -437,3 +543,51 @@ def test_tidy_entries_fixes_stored_entries() -> None:
         "Data Analyst Intern",
     ]
     assert tidy_entries(["A" * 400]) == ["A" * 300]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # A code inside a word is the ligature that spells a known word ...
+        ("Pro(cid:976)ciency in English", "Proficiency in English"),
+        ("e(cid:30)cient pipelines", "efficient pipelines"),
+        ("Certi(cid:12)ed", "Certified"),
+        # ... or a classic TeX ligature code between letters ...
+        ("Ma(cid:14)x", "Maffix"),
+        # ... else the letters are kept without it, never mangled.
+        ("Wor(cid:999)king", "Working"),
+        ("Django(cid:12)", "Django"),
+        # Between non-letters a code is dropped.
+        ("Python (cid:3) Go", "Python Go"),
+        ("2019(cid:5)2021", "20192021"),
+    ],
+)
+def test_clean_text_reads_glyph_codes_as_ligatures(text: str, expected: str) -> None:
+    assert clean_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("lines", "expected"),
+    [
+        # A line ending in "+" (C++) or "A" (a grade) is not cut mid-sentence.
+        (["• Tech stack: Python, C++", "• Built REST APIs"],
+         ["• Tech stack: Python, C++\n• Built REST APIs"]),
+        (["Grade A +", "Class XII"], ["Grade A +\nClass XII"]),
+        (["Scored Grade A", "Class XII, 2021"], ["Scored Grade A\nClass XII, 2021"]),
+        # A brand that starts in lower case begins a new line.
+        (["Built apps for", "iOS Developer, Acme"], ["Built apps for\niOS Developer, Acme"]),
+        (["Published packages", "npm and pip"], ["Published packages\nnpm and pip"]),
+        (["Sold on", "eBay"], ["Sold on\neBay"]),
+        # A heading after a joiner is not its continuation.
+        (["Worked with", "Software Engineer, Google"], ["Worked with\nSoftware Engineer, Google"]),
+        (["Led teams in", "Data Intern – Acme Corp"], ["Led teams in\nData Intern – Acme Corp"]),
+        # A word broken at its hyphen is re-joined without a space.
+        (["Built high-", "performance services"], ["Built high-performance services"]),
+        # A real continuation still joins.
+        (["Led a team of", "five engineers"], ["Led a team of five engineers"]),
+        (["Built APIs using Django and", "PostgreSQL"], ["Built APIs using Django and PostgreSQL"]),
+    ],
+)
+def test_entries_join_conservatively(lines: list[str], expected: list[str]) -> None:
+    text = "Experience\n" + "\n".join(lines) + "\n"
+    assert split_sections(clean_text(text))["experience"] == expected

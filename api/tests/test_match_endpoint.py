@@ -131,10 +131,14 @@ async def test_scores_a_visible_listing_with_breakdown(
     ]
     assert breakdown["missing_skills"] == [{"id": "docker", "label": "Docker"}]
     skills_component = breakdown["components"][0]
-    assert skills_component == {"name": "skills", "points": 47, "max_points": 70}
+    # Algo 3: 2 of 3 is a short list, so the ratio is min(2/3, 4/7): 40 of 70, and the
+    # undamped 47 is kept for "Why this score".
+    assert skills_component == {
+        "name": "skills", "points": 40, "max_points": 70, "undamped_points": 47,
+    }
     # "backend", "engineer" (stem "engin") and "python" are lexemes of the search_doc.
     assert breakdown["components"][1]["points"] > 15
-    assert breakdown["algo_version"] == 2
+    assert breakdown["algo_version"] == 3
     assert breakdown["weights_version"] == 1
     assert breakdown["vocab_version"] == skills.VOCAB_VERSION
 
@@ -156,8 +160,8 @@ async def test_student_without_profile_or_preferences_gets_a_valid_score(
     assert breakdown["matched_skills"] == []
     assert [s["id"] for s in breakdown["missing_skills"]] == ["docker", "postgresql", "python"]
     assert breakdown["components"] == [
-        {"name": "skills", "points": 0, "max_points": 70},
-        {"name": "text", "points": 0, "max_points": 30},
+        {"name": "skills", "points": 0, "max_points": 70, "undamped_points": None},
+        {"name": "text", "points": 0, "max_points": 30, "undamped_points": None},
     ]
 
 
@@ -174,7 +178,9 @@ async def test_listing_without_skills_puts_all_weight_on_text(
     resp = await client.get(f"{LISTINGS}/{listing_id}/match", headers=headers)
     assert resp.status_code == 200, resp.text
     value, breakdown = _match(resp.json())
-    assert breakdown["components"][0] == {"name": "skills", "points": 0, "max_points": 0}
+    assert breakdown["components"][0] == {
+        "name": "skills", "points": 0, "max_points": 0, "undamped_points": None,
+    }
     assert breakdown["components"][1]["max_points"] == 100
     assert value == 100  # identical title, both words are lexemes
 
@@ -267,8 +273,8 @@ async def test_listing_without_lexemes_scores_text_from_title_only(
     value, breakdown = _match(resp.json())
     # Title similarity 1.0, lexeme coverage 0: half of the 30 text points.
     assert breakdown["components"] == [
-        {"name": "skills", "points": 0, "max_points": 70},
-        {"name": "text", "points": 15, "max_points": 30},
+        {"name": "skills", "points": 0, "max_points": 70, "undamped_points": None},
+        {"name": "text", "points": 15, "max_points": 30, "undamped_points": None},
     ]
     assert value == 15
 
@@ -378,9 +384,10 @@ async def test_stored_score_and_breakdown_are_returned(
     assert body["score"] == 42
     assert body["breakdown"]["vocab_version"] == "test"
     assert body["breakdown"]["matched_skills"] == [{"id": "python", "label": "Python"}]
+    # A stored algo-1 breakdown reads with the new field empty.
     assert body["breakdown"]["components"] == [
-        {"name": "skills", "points": 30, "max_points": 70},
-        {"name": "text", "points": 12, "max_points": 30},
+        {"name": "skills", "points": 30, "max_points": 70, "undamped_points": None},
+        {"name": "text", "points": 12, "max_points": 30, "undamped_points": None},
     ]
 
 

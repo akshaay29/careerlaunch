@@ -285,10 +285,11 @@ print(json.dumps({"score": value, "breakdown": breakdown.model_dump()}, sort_key
 """
 
 
-# 4 of 7 Listing skills (algo 3): min(4/7, 6/11) of 70 = 38 (undamped 40); text 13 of 30.
-GOLDEN_SCORE = 51
+# 4 of 7 Listing skills: 40.0 of 70 (7 skills is not a short list, so algo 3 does not shrink
+# it); text 13 of 30.
+GOLDEN_SCORE = 53
 GOLDEN_COMPONENTS = [
-    {"name": "skills", "points": 38, "max_points": 70, "undamped_points": 40},
+    {"name": "skills", "points": 40, "max_points": 70, "undamped_points": None},
     {"name": "text", "points": 13, "max_points": 30, "undamped_points": None},
 ]
 
