@@ -130,6 +130,15 @@ export function batchToggleLabel(batchYear: number | null | undefined): string |
 /** One "Why this score" line for a Match Score adjustment. */
 export function adjustmentLine(adjustment: ScoreAdjustment): string {
   const points = `${adjustment.points} points`;
+  if (adjustment.name === "level_fit") {
+    const bonus = `+${adjustment.points} points`;
+    const you = adjustment.inferred
+      ? "you're a fresher (from your graduation year)"
+      : `you chose ${experienceChoiceLabel(adjustment.student_max_years).toLowerCase()}`;
+    const asks = experienceBadge(adjustment.listing_min_years, null);
+    if (asks === null) return `An internship fits your level; ${you}: ${bonus}`;
+    return `${asks === "Freshers welcome" ? asks : `Asks for ${asks}`}; ${you}: ${bonus}`;
+  }
   if (adjustment.name === "experience") {
     const asks = experienceBadge(adjustment.listing_min_years, null) ?? "more experience";
     const chose = experienceChoiceLabel(adjustment.student_max_years).toLowerCase();

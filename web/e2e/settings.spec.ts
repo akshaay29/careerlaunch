@@ -119,6 +119,37 @@ test.describe("settings", () => {
     await expect(page.getByTestId("skill-input")).toBeVisible();
   });
 
+  test("settings pages do not overflow the phone screen sideways @mobile", async ({ page, isMobile }) => {
+    test.skip(!isMobile, "Phone layout is checked on the mobile project.");
+    // The Skills page was 665 px wide on a 412 px phone (long resume lines did not wrap).
+    for (const [path, ready] of [
+      ["/settings/skills", "skill-profile"],
+      ["/settings/preferences", null],
+      ["/settings/resumes", "resume-manager"],
+      ["/settings/documents", null],
+    ] as const) {
+      await page.goto(path);
+      if (ready) await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });
+      else await expect(page.getByRole("heading", { level: 1 })).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1000);
+      const m = await page.evaluate(() => ({
+        screen: Math.round(window.visualViewport?.width ?? window.innerWidth),
+        document: document.documentElement.scrollWidth,
+      }));
+      test.info().annotations.push({ type: "note", description: `${path}: ${JSON.stringify(m)}` });
+      expect(m.document, `${path} width on a ${m.screen}px screen`).toBeLessThanOrEqual(m.screen);
+    }
+  });
+
+  test("Skill Profile shows no PDF glyph codes", async ({ page }) => {
+    await page.goto("/settings/skills");
+    await expect(page.getByTestId("skill-profile")).toBeVisible({ timeout: 30_000 });
+    for (const id of ["education", "experience"]) {
+      const list = page.getByTestId(id);
+      if (await list.count()) await expect(list).not.toContainText(/\(cid:\d+\)/);
+    }
+  });
+
   test("Resumes page renders", async ({ page }) => {
     await page.goto("/settings/resumes");
     await expect(page.getByRole("heading", { level: 1, name: "Resumes" })).toBeVisible();

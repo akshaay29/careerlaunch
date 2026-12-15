@@ -200,6 +200,29 @@ test.describe("feed", () => {
     }
   });
 
+  test("an empty feed names its filters and offers the ways out (URL only)", async ({ page }) => {
+    // A location no Listing has empties the feed; Fresher is a level override.
+    await page.goto("/feed?loc=Zzqxville&exp=0");
+    await feedReady(page);
+    const empty = page.getByTestId("feed-empty");
+    await expect(empty).toBeVisible({ timeout: 30_000 });
+    await expect(empty).toContainText(/No jobs match .*Zzqxville.*Fresher/);
+    const lower = page.getByTestId("feed-empty-lower-threshold");
+    const threshold = Number(await page.getByTestId("feed-threshold").textContent());
+    if (threshold > 0) {
+      await expect(empty).toContainText(`at your threshold of ${threshold}.`);
+      await expect(lower).toHaveText(`Lower your threshold (${threshold})`);
+      await lower.click();
+      await expect(page.getByTestId("feed-threshold-slider").getByRole("slider")).toBeFocused();
+    } else {
+      await expect(lower).toHaveCount(0);
+    }
+    await expect(page.getByTestId("feed-empty-clear-filters")).toBeVisible();
+    await page.getByTestId("feed-empty-show-all-levels").click();
+    await expect(page).toHaveURL(/exp=any/);
+    await expect(page).toHaveURL(/loc=Zzqxville/);
+  });
+
   test("Load more appends the next page", async ({ page }) => {
     await page.goto("/feed?below=1");
     await feedReady(page);

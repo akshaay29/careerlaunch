@@ -1357,22 +1357,26 @@ export type SavedListings = {
 /**
  * ScoreAdjustment
  *
- * A penalty taken off the components' points (``points`` is 0 or negative).
+ * A bonus or penalty on top of the components' points.
  *
+ * * ``level_fit`` (algo 3, ``points`` above 0): the Listing fits my level: it asks for
+ * ``listing_min_years`` years, within my bucket ``student_max_years``, or (asking for none)
+ * it is an ``internship``. ``inferred``: my experience is Any, so the bucket (Fresher) was
+ * inferred from my recent graduation year. 10 points, capped at a score of 100.
  * * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
  * experience bucket ``student_max_years`` (5 points per year over, at most 15).
  * * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
  * graduation year ``batch_year`` (15 points with my batch filter on; with it off an
  * ``info`` line worth 0 points).
  *
- * A penalty never takes the score below 0, so it may be smaller than the rule says; one
- * cut to nothing is left out. Only ``info`` lines have 0 points.
+ * A penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller
+ * than the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points.
  */
 export type ScoreAdjustment = {
     /**
      * Name
      */
-    name: 'experience' | 'batch';
+    name: 'level_fit' | 'experience' | 'batch';
     /**
      * Points
      */
@@ -1397,13 +1401,21 @@ export type ScoreAdjustment = {
      * Batch Year
      */
     batch_year?: number | null;
+    /**
+     * Inferred
+     */
+    inferred?: boolean;
+    /**
+     * Internship
+     */
+    internship?: boolean;
 };
 
 /**
  * ScoreBreakdown
  *
  * Why a Listing scored what it did. The components' ``points`` plus the
- * ``adjustments``' (negative) points sum to the score. Skills are sorted by label:
+ * ``adjustments``' points (a ``level_fit`` bonus, negative penalties) sum to the score. Skills are sorted by label:
  * ``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones
  * they do not.
  */
@@ -1458,6 +1470,10 @@ export type ScoreComponent = {
      * Max Points
      */
     max_points: number;
+    /**
+     * Undamped Points
+     */
+    undamped_points?: number | null;
 };
 
 /**

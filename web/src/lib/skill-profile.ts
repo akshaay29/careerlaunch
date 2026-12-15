@@ -14,6 +14,28 @@ export const SKILL_TERM_MAX_CHARS = 50;
 /** Fewer characters than this are not worth asking the server for suggestions. */
 export const SUGGEST_MIN_CHARS = 1;
 
+// PDF extraction leftovers (the API cleans at the source and on read; this is a display-side
+// guard for anything older): "(cid:127)" glyph codes (a bullet at a line start, else dropped),
+// zero-width characters and soft hyphens, and odd horizontal whitespace.
+const CID_AT_LINE_START = /^[ \t]*\(cid:\d+\)[ \t]*/gm;
+const CID = /\(cid:\d+\)/g;
+const INVISIBLE = /[­​-‍⁠﻿]/g;
+const ODD_SPACE = /[^\S\n]+/g;
+
+/** One Education or Experience entry as shown: glyph codes and invisible characters removed,
+ * runs of spaces collapsed, each line trimmed, blank lines dropped. */
+export function cleanResumeText(entry: string): string {
+  return entry
+    .replace(CID_AT_LINE_START, "• ")
+    .replace(CID, "")
+    .replace(INVISIBLE, "")
+    .replace(ODD_SPACE, " ")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && line !== "•")
+    .join("\n");
+}
+
 /** True while a pending profile should be fetched again. */
 export function shouldKeepPolling(
   status: SkillProfileOut["status"],
