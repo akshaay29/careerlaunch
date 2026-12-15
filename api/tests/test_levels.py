@@ -336,6 +336,7 @@ GLUED_AND_MIXED: list[tuple[str, tuple[int | None, int | None]]] = [
     ("6 months to 2 years of experience", (0, 2)),
     ("6 months of internship experience. 3-5 years of experience in Go.", (3, 5)),
     ("6+ months of experience", (0, N)),
+    ("6 plus years experience in systems engineering", (6, N)),  # prod sample
     ("5+ years in total, 2 years of experience in Python", (5, N)),
     ("Qualification: B.Tech (4 years) with experience in Java", (N, N)),
     ("Java 8 years experience", (N, N)),
