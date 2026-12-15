@@ -693,8 +693,21 @@ async def _varied(engine: AsyncEngine, db: MatchDb) -> dict[str, uuid.UUID]:
         engine,
         [
             draft(1, job_type="internship", location_raw="BENGALURU, India", posted_at=now),
-            draft(2, job_type="full_time", location_raw="Pune", posted_at=now - timedelta(days=1)),
-            draft(3, job_type=None, location_raw="Remote", posted_at=now - timedelta(days=2)),
+            # Not intern titles: an intern title would make these internships (algo 3 ingest).
+            draft(
+                2,
+                job_type="full_time",
+                title="Backend Engineer 2",
+                location_raw="Pune",
+                posted_at=now - timedelta(days=1),
+            ),
+            draft(
+                3,
+                job_type=None,
+                title="Backend Engineer 3",
+                location_raw="Remote",
+                posted_at=now - timedelta(days=2),
+            ),
             draft(
                 4,
                 job_type="internship",
@@ -702,7 +715,13 @@ async def _varied(engine: AsyncEngine, db: MatchDb) -> dict[str, uuid.UUID]:
                 title="Backend Intern Work From Home",
                 posted_at=now - timedelta(days=3),
             ),
-            draft(5, job_type="full_time", location_raw="Bengaluru 100%", posted_at=None),
+            draft(
+                5,
+                job_type="full_time",
+                title="Backend Engineer 5",
+                location_raw="Bengaluru 100%",
+                posted_at=None,
+            ),
         ],
     )
     return {
