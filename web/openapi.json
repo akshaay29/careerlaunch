@@ -1100,7 +1100,7 @@
           "profile"
         ],
         "summary": "Save Preferences",
-        "description": "Replace the whole Preferences object. Saving the same values again changes\nnothing.",
+        "description": "Replace the whole Preferences object. Saving the same values again changes\nnothing. ``experience_max_years``, ``hide_unstated_experience`` and ``batch_filter``\nkeep their stored values when left out (an older client never wipes them).",
         "operationId": "savePreferences",
         "requestBody": {
           "content": {
@@ -5191,6 +5191,11 @@
             "minimum": -100.0,
             "title": "Points"
           },
+          "info": {
+            "type": "boolean",
+            "title": "Info",
+            "default": false
+          },
           "listing_min_years": {
             "anyOf": [
               {
@@ -5239,7 +5244,7 @@
           "points"
         ],
         "title": "ScoreAdjustment",
-        "description": "A penalty taken off the components' points (``points`` is 0 or negative).\n\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points).\n\nA penalty never takes the score below 0, so it may be smaller than the rule says."
+        "description": "A penalty taken off the components' points (``points`` is 0 or negative).\n\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points with my batch filter on; with it off an\n  ``info`` line worth 0 points).\n\nA penalty never takes the score below 0, so it may be smaller than the rule says; one\ncut to nothing is left out. Only ``info`` lines have 0 points."
       },
       "ScoreBreakdown": {
         "properties": {

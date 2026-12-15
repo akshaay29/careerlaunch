@@ -15,6 +15,9 @@ const PREF_FIELDS = [
   "threshold",
   "alert_frequency",
   "timezone",
+  "experience_max_years",
+  "hide_unstated_experience",
+  "batch_filter",
 ];
 
 async function feedReady(page: import("@playwright/test").Page) {
@@ -136,6 +139,55 @@ test.describe("feed", () => {
     await expect(page.getByTestId("feed-type-internship")).toHaveAttribute("aria-pressed", "false");
     await expect(page.getByTestId("feed-location")).toHaveValue("");
     await expect(page.getByTestId("feed-clear-filters")).toHaveCount(0);
+  });
+
+  test("experience, unstated and batch live in the URL, survive a reload, never touch Preferences", async ({
+    page,
+    context,
+  }) => {
+    const api = await apiFor(context);
+    const before = await (await api.get("/api/v1/preferences")).json();
+    try {
+      await page.goto("/feed?below=1&exp=0&unstated=hide");
+      await feedReady(page);
+      await expect(page.getByTestId("feed-experience")).toHaveValue("0");
+      await expect(page.getByTestId("feed-hide-unstated")).toHaveAttribute("aria-checked", "true");
+
+      await page.getByTestId("feed-experience").selectOption("2");
+      await expect(page).toHaveURL(/exp=2/);
+      await page.getByTestId("feed-hide-unstated").click();
+      await expect(page).toHaveURL(/unstated=show/);
+      const batch = page.getByTestId("feed-batch");
+      const hasBatch = (await batch.count()) > 0;
+      if (hasBatch) {
+        await batch.click();
+        await expect(page).toHaveURL(/batch=(on|off)/);
+      }
+
+      await page.reload();
+      await feedReady(page);
+      await expect(page.getByTestId("feed-experience")).toHaveValue("2");
+      await expect(page.getByTestId("feed-hide-unstated")).toHaveAttribute("aria-checked", "false");
+
+      // "Show all levels" sets every level filter off for the session.
+      await page.getByTestId("feed-show-all-levels").click();
+      await expect(page).toHaveURL(/exp=any/);
+      await expect(page).toHaveURL(/unstated=show/);
+      await expect(page).toHaveURL(/batch=off/);
+      await expect(page.getByTestId("feed-experience")).toHaveValue("any");
+      await expect(page.getByTestId("feed-show-all-levels")).toHaveCount(0);
+
+      // Overrides are per session: the stored Preferences are unchanged.
+      const now = await (await api.get("/api/v1/preferences")).json();
+      for (const field of ["experience_max_years", "hide_unstated_experience", "batch_filter"]) {
+        expect(now[field]).toBe(before[field]);
+      }
+    } finally {
+      const body = Object.fromEntries(PREF_FIELDS.map((k) => [k, before[k]]));
+      const res = await api.put("/api/v1/preferences", { data: body });
+      test.info().annotations.push({ type: "restore", description: `Preferences PUT ${res.status()}` });
+      await api.dispose();
+    }
   });
 
   test("Load more appends the next page", async ({ page }) => {

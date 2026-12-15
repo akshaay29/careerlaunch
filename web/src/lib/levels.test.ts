@@ -104,4 +104,14 @@ test("adjustment lines explain the penalty", () => {
     adjustmentLine({ name: "batch", points: -15, eligible_batches: [2024, 2025], batch_year: 2026 }),
     "Open to the 2024–25 batch only; you graduate in 2026: -15 points",
   );
+  assert.equal(
+    adjustmentLine({
+      name: "batch",
+      points: 0,
+      info: true,
+      eligible_batches: [2025],
+      batch_year: 2026,
+    }),
+    "Open to the 2025 batch only; you graduate in 2026 (no points taken: your batch filter is off)",
+  );
 });

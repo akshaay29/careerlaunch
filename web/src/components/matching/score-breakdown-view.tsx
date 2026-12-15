@@ -137,7 +137,11 @@ function BreakdownBody({ load, onRetry }: { load: Load; onRetry: () => void }) {
       {breakdown.adjustments && breakdown.adjustments.length > 0 ? (
         <ul className="flex flex-col gap-1.5 text-sm" data-testid="score-adjustments">
           {breakdown.adjustments.map((adjustment) => (
-            <li key={adjustment.name} className="flex items-start gap-2 text-warning">
+            <li
+              key={adjustment.name}
+              className={`flex items-start gap-2 ${adjustment.info ? "text-info" : "text-warning"}`}
+              data-info={adjustment.info ? "true" : undefined}
+            >
               <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
               <span className="text-foreground">{adjustmentLine(adjustment)}</span>
             </li>

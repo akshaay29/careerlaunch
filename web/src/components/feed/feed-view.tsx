@@ -66,6 +66,9 @@ import {
   hasActiveFilters,
   hiddenNotice,
   isFiltered,
+  levelsNarrow,
+  SHOW_ALL_LEVELS_LABEL,
+  showAllLevels,
   toggleSource,
   toggleType,
 } from "@/lib/feed";
@@ -75,6 +78,7 @@ import {
   type ExperienceChoice,
   HIDE_UNSTATED_LABEL,
   batchToggleLabel,
+  levelFilterActive,
 } from "@/lib/levels";
 import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
 import {
@@ -532,6 +536,17 @@ function FilterBar({
           </label>
         </div>
       ) : null}
+      {levelsNarrow(controls, level) ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => emit(showAllLevels(controls))}
+          data-testid="feed-show-all-levels"
+        >
+          {SHOW_ALL_LEVELS_LABEL}
+        </Button>
+      ) : null}
       {active ? (
         <Button
           type="button"
@@ -562,6 +577,9 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // The controls as a stable string: the fetch effect depends on it, not on the object.
   const search = feedSearch(controls);
   const [load, setLoad] = useState<Load>({ kind: "loading" });
+  // The level filter of the last response: a failed load still shows what was applied.
+  const [lastLevel, setLastLevel] = useState<FeedLevelFilter | null>(null);
+  if (load.kind === "ok" && load.level !== lastLevel) setLastLevel(load.level);
   // The controls the shown results are for: when they differ from the URL's, a first-page
   // fetch is running while the previous results stay on screen.
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
@@ -793,11 +811,12 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         </AlertDescription>
       </Alert>
     );
-    // With filters set, they stay visible (and clearable): they may be why it failed.
-    if (!hasActiveFilters(controls)) return alert;
+    // With filters set (here or by Preferences), they stay visible and clearable, with the
+    // level filter last applied: they may be why it failed.
+    if (!hasActiveFilters(controls) && !levelFilterActive(lastLevel)) return alert;
     return (
       <div className="flex flex-col gap-5">
-        <FilterBar controls={controls} level={null} onChange={navigate} />
+        <FilterBar controls={controls} level={lastLevel} onChange={navigate} />
         {alert}
       </div>
     );
