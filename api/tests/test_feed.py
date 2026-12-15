@@ -19,6 +19,12 @@ from tests.match_fixtures import MatchDb, ingest, mark, recompute
 pytestmark = pytest.mark.usefixtures("clean_jobs")
 
 FEED = "/api/v1/feed"
+NO_LEVEL_FILTER = {
+    "experience_max_years": None,
+    "hide_unstated_experience": False,
+    "batch_filter": False,
+    "batch_year": None,
+}
 PROBLEM = "application/problem+json"
 
 Student = tuple[uuid.UUID, dict[str, str]]
@@ -218,6 +224,7 @@ async def test_everything_below_threshold_is_an_empty_ready_feed(
         "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
+        "level_filter": NO_LEVEL_FILTER,
     }
 
 
@@ -372,6 +379,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
+        "level_filter": NO_LEVEL_FILTER,
     }
 
     # An empty Preferences row and an empty Skill Profile are still no setup.
@@ -387,6 +395,7 @@ async def test_setup_needed_without_preferences_or_skills(
         "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
+        "level_filter": NO_LEVEL_FILTER,
     }
     assert db.outbox() == [] and drains == []
 
@@ -483,6 +492,7 @@ async def test_provisional_with_no_candidates_is_empty(
         "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
+        "level_filter": NO_LEVEL_FILTER,
     }
     assert len(db.outbox()) == 1
 
@@ -553,6 +563,7 @@ async def test_a_cursor_never_falls_back_to_the_provisional_page(
         "hidden_below_threshold_capped": False,
         "items": [],
         "next_cursor": None,
+        "level_filter": NO_LEVEL_FILTER,
     }
     assert db.outbox() == []
 

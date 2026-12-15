@@ -62,6 +62,13 @@ class ListingOut(BaseModel):
     source_label: str
     skills: list[ListingSkill]
     first_seen_at: datetime
+    # The years of experience the posting asks for, read from its text when collected:
+    # ``experience_min_years`` null = not stated ("Experience not stated"); 0 = freshers
+    # welcome. ``experience_max_years`` null = open-ended ("2+ yrs"). ``eligible_batches``:
+    # the graduation years it is open to, oldest first; empty = it does not say.
+    experience_min_years: int | None = None
+    experience_max_years: int | None = None
+    eligible_batches: list[int] = []
 
     @classmethod
     def from_listing(cls, listing: "Listing", source_label: str, **extra: Any) -> Self:
@@ -81,6 +88,9 @@ class ListingOut(BaseModel):
             source_label=source_label,
             skills=[ListingSkill(id=s, label=skills.label(s)) for s in listing.skills],
             first_seen_at=listing.first_seen_at,
+            experience_min_years=listing.experience_min_years,
+            experience_max_years=listing.experience_max_years,
+            eligible_batches=sorted(b for b in listing.eligible_batches or [] if b is not None),
             **extra,
         )
 

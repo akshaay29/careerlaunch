@@ -118,6 +118,7 @@ def map_himalayas(jobs: list[Any]) -> list[Posting]:
             description=t.html_to_text(job.get("description")),
             entry_level=any("entry" in s for s in seniority)
             or str(employment or "").casefold() == "intern",
+            seniority=", ".join(seniority),
         )
         if posting is not None:
             out.append(posting)
@@ -154,6 +155,7 @@ def map_jobicy(jobs: list[Any]) -> list[Posting]:
             posted_at=job.get("pubDate"),
             description=t.html_to_text(job.get("jobDescription")),
             entry_level="entry" in level or "junior" in level,
+            seniority=level,
         )
         if posting is not None:
             out.append(posting)

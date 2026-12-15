@@ -70,6 +70,7 @@ from app.ports.source_adapter import (
     MAX_COMPANY_CHARS,
     MAX_DESCRIPTION_CHARS,
     MAX_LOCATION_CHARS,
+    MAX_SENIORITY_CHARS,
     MAX_TITLE_CHARS,
     JobType,
     ListingDraft,
@@ -335,6 +336,7 @@ def _draft(
     job_type: Any,
     posted: Any,
     description: Any,
+    seniority: Any = None,
 ) -> ListingDraft | None:
     if job_id is None:
         return None
@@ -349,6 +351,8 @@ def _draft(
             location_raw=_text(location, MAX_LOCATION_CHARS),
             job_type=_job_type(job_type),
             description=_text(description, MAX_DESCRIPTION_CHARS),
+            # LinkedIn's "Seniority level" ("Entry level", "Internship"): a fallback signal.
+            seniority=_text(seniority, MAX_SENIORITY_CHARS),
             posted_at=_when(posted),
             deadline=None,  # no actor exposes an application deadline (expireAt is not one)
         )
@@ -365,6 +369,7 @@ def _curious_coder_item(item: dict[str, Any]) -> ListingDraft | None:
         job_type=item.get("employmentType"),
         posted=item.get("postedAt") or item.get("postedAtTimestamp"),
         description=item.get("descriptionText"),
+        seniority=item.get("seniorityLevel"),
     )
 
 
@@ -384,6 +389,7 @@ def _harvestapi_item(item: dict[str, Any]) -> ListingDraft | None:
         job_type=item.get("employmentType"),
         posted=item.get("postedDate"),
         description=item.get("descriptionText"),
+        seniority=item.get("experienceLevel") or item.get("seniorityLevel"),
     )
 
 

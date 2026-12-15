@@ -7,7 +7,7 @@ Never edit a version: a change adds a new one and bumps :data:`CURRENT_WEIGHTS_V
 from dataclasses import dataclass
 from types import MappingProxyType
 
-ALGO_VERSION = 1
+ALGO_VERSION = 2  # 2: experience and batch adjustments (spec-experience-and-batch-filter)
 # How far skill + text may be from 1 (float rounding).
 SUM_TOLERANCE = 1e-9
 

@@ -260,6 +260,14 @@ class PreferencesFields(BaseModel):
     threshold: int
     alert_frequency: AlertFrequency
     timezone: str
+    # spec-experience-and-batch-filter. ``experience_max_years``: my experience bucket, 0
+    # (Fresher) to 3 years; null = Any. The feed shows a Listing when it asks for at most this
+    # many years. ``hide_unstated_experience``: hide Listings that state no experience.
+    # ``batch_filter``: hide Listings whose graduation batches leave out my ``batch_year``
+    # (my graduation year; Listings that name no batch stay). These are the feed's defaults.
+    experience_max_years: int | None
+    hide_unstated_experience: bool
+    batch_filter: bool
 
 
 class PreferencesOut(PreferencesFields):
@@ -273,8 +281,9 @@ class PreferencesOut(PreferencesFields):
 
 class PreferencesIn(BaseModel):
     """The whole Preferences object (a full replace; every field is required, nullable ones
-    may be null). Role titles and locations are trimmed, blanks dropped and duplicates
-    (ignoring case) dropped; at most 10 of 80 characters each."""
+    may be null, except the three level fields, which default to null / false / false).
+    Role titles and locations are trimmed, blanks dropped and duplicates (ignoring case)
+    dropped; at most 10 of 80 characters each."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -292,6 +301,11 @@ class PreferencesIn(BaseModel):
     threshold: Annotated[int, Field(strict=True, ge=0, le=100)]
     alert_frequency: AlertFrequency
     timezone: Annotated[str, Field(max_length=64), AfterValidator(_timezone)]
+    # Added later (spec-experience-and-batch-filter): optional, so an older client's full
+    # replace stays valid; left out they reset to Any / off / off.
+    experience_max_years: Annotated[int, Field(strict=True, ge=0, le=3)] | None = None
+    hide_unstated_experience: Annotated[bool, Field(strict=True)] = False
+    batch_filter: Annotated[bool, Field(strict=True)] = False
 
     @field_validator("cgpa")
     @classmethod

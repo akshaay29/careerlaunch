@@ -219,12 +219,20 @@ class FeedFilters:
     """Optional feed filters. ``job_types``: any of them (a NULL job type matches only when
     empty). ``location``: a case-insensitive substring of the location. ``remote``: the
     location or title mentions one of :data:`REMOTE_WORDS` (a heuristic). ``sources``: any of
-    these Source ids (spec-multi-source-collection)."""
+    these Source ids (spec-multi-source-collection).
+
+    spec-experience-and-batch-filter: ``max_experience_years`` N keeps Listings whose
+    ``experience_min_years`` is at most N, and those that state none unless
+    ``hide_unstated_experience`` (which alone keeps only Listings that state one).
+    ``batch_year`` keeps Listings whose ``eligible_batches`` include it or are NULL."""
 
     job_types: tuple[str, ...] = ()
     location: str | None = None
     remote: bool = False
     sources: tuple[str, ...] = ()
+    max_experience_years: int | None = None
+    hide_unstated_experience: bool = False
+    batch_year: int | None = None
 
 
 NO_FILTERS = FeedFilters()
@@ -254,6 +262,21 @@ def _filtered(filters: FeedFilters) -> list[Any]:
                     for word in REMOTE_WORDS
                     for column in (Listing.location, Listing.title)
                 )
+            )
+        )
+    stated = Listing.experience_min_years.is_not(None)
+    if filters.max_experience_years is not None:
+        within = Listing.experience_min_years <= filters.max_experience_years
+        clauses.append(
+            within if filters.hide_unstated_experience else or_(~stated, within)
+        )
+    elif filters.hide_unstated_experience:
+        clauses.append(stated)
+    if filters.batch_year is not None:
+        clauses.append(
+            or_(
+                Listing.eligible_batches.is_(None),
+                Listing.eligible_batches.any(filters.batch_year),
             )
         )
     return clauses

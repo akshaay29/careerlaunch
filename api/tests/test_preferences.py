@@ -38,6 +38,9 @@ DEFAULTS = {
     "threshold": 60,
     "alert_frequency": "daily",
     "timezone": "Asia/Kolkata",
+    "experience_max_years": None,
+    "hide_unstated_experience": False,
+    "batch_filter": False,
 }
 
 VALID = {
@@ -52,6 +55,9 @@ VALID = {
     "threshold": 60,
     "alert_frequency": "weekly",
     "timezone": "Asia/Kolkata",
+    "experience_max_years": 1,
+    "hide_unstated_experience": True,
+    "batch_filter": True,
 }
 
 
