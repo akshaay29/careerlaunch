@@ -128,7 +128,7 @@ async def test_search_finds_either_spelling(
     owner, _ = student
     one = await _add(engine, db, 1, title="Backend Engineer Bengaluru")
     two = await _add(engine, db, 2, title="Backend Engineer Bangalore", company_raw="Beta")
-    await _add(
+    pune = await _add(
         engine, db, 3, title="Backend Engineer Pune", company_raw="Gamma",
         location_raw="Pune, India",
     )
@@ -136,8 +136,12 @@ async def test_search_finds_either_spelling(
         found = {}
         for q in ("backend bangalore", "backend bengaluru"):
             page = await listings_service.search(session, owner, query=q, limit=20, offset=0)
-            found[q] = {item.listing.id for item in page.items}
-    assert found["backend bangalore"] == found["backend bengaluru"] == {one, two}
+            found[q] = [item.listing.id for item in page.items]
+    for ids in found.values():
+        # Both spellings match both by full text; the Pune Listing is at most a trigram
+        # near miss ("backend" alone), ranked after every full-text match.
+        assert set(ids[:2]) == {one, two}
+        assert set(ids) <= {one, two, pune}
 
 
 # --------------------------------------------------------------------------- 4. duplicates
