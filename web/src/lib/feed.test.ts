@@ -15,7 +15,10 @@ import {
   PROVISIONAL_MESSAGE,
   SETUP_NEEDED_MESSAGE,
   SHOW_BELOW_LABEL,
+  activeFilterNames,
   appendFeedPage,
+  emptyFeedSummary,
+  lowerThresholdLabel,
   belowThresholdCount,
   belowFromParam,
   clampThreshold,
@@ -467,4 +470,111 @@ test("the applied level filters count as filters for the empty message", () => {
   };
   assert.equal(isFiltered(DEFAULT_FEED_CONTROLS, level), true);
   assert.equal(isFiltered(DEFAULT_FEED_CONTROLS, { ...level, experience_max_years: null }), false);
+});
+
+test("an empty feed names the filters that emptied it and the threshold", () => {
+  const applied = {
+    experience_max_years: 0,
+    hide_unstated_experience: true,
+    batch_filter: true,
+    batch_year: 2027,
+  };
+  const controls = {
+    ...DEFAULT_FEED_CONTROLS,
+    types: ["internship" as const],
+    location: "  pune ",
+    remote: true,
+  };
+  assert.deepEqual(activeFilterNames(controls, applied), [
+    "Internship",
+    "Remote",
+    "“pune”",
+    "Fresher",
+    "Hide jobs that don't state experience",
+    "Only my batch (2027)",
+  ]);
+  const summary = emptyFeedSummary(controls, applied, {
+    threshold: 70,
+    hiddenBelow: true,
+    state: "ready",
+  });
+  assert.equal(
+    summary.message,
+    "No jobs match Internship + Remote + “pune” + Fresher + Hide jobs that don't state experience + Only my batch (2027) at your threshold of 70.",
+  );
+  assert.deepEqual(
+    { ...summary, message: undefined },
+    {
+      message: undefined,
+      showAllLevels: true,
+      clearFilters: true,
+      showBelow: true,
+      lowerThreshold: true,
+    },
+  );
+  assert.equal(lowerThresholdLabel(70), "Lower your threshold (70)");
+});
+
+test("the empty-state buttons appear only when they change something", () => {
+  // Levels only, from Preferences: no URL filter to clear; nothing hidden below.
+  const applied = {
+    experience_max_years: 1,
+    hide_unstated_experience: false,
+    batch_filter: false,
+    batch_year: 2027,
+  };
+  const levels = emptyFeedSummary(DEFAULT_FEED_CONTROLS, applied, {
+    threshold: 60,
+    hiddenBelow: false,
+    state: "ready",
+  });
+  assert.equal(levels.message, "No jobs match Up to 1 yr at your threshold of 60.");
+  assert.equal(levels.showAllLevels, true);
+  assert.equal(levels.clearFilters, false);
+  assert.equal(levels.showBelow, false);
+  // Nothing hidden below the threshold: lowering it would show nothing more.
+  assert.equal(levels.lowerThreshold, false);
+
+  // Only the sort is set: nothing to clear that narrows.
+  const sorted = emptyFeedSummary({ ...DEFAULT_FEED_CONTROLS, sort: "newest" }, null, {
+    threshold: 60,
+    hiddenBelow: true,
+    state: "ready",
+  });
+  assert.equal(sorted.clearFilters, false);
+  // A level override set on this page is cleared by Clear filters.
+  const override = emptyFeedSummary({ ...DEFAULT_FEED_CONTROLS, experience: "0" }, null, {
+    threshold: 60,
+    hiddenBelow: false,
+    state: "ready",
+  });
+  assert.equal(override.clearFilters, true);
+
+  // The toggle is on: the threshold hides nothing, so it is neither named nor offered.
+  const below = emptyFeedSummary(
+    { ...DEFAULT_FEED_CONTROLS, showBelow: true, types: ["full_time"] },
+    null,
+    { threshold: 60, hiddenBelow: true, state: "ready" },
+  );
+  assert.equal(below.message, "No jobs match Full-time.");
+  assert.equal(below.showBelow, false);
+  assert.equal(below.lowerThreshold, false);
+  assert.equal(below.showAllLevels, false);
+
+  // No filters: the plain messages stay.
+  const none = emptyFeedSummary(DEFAULT_FEED_CONTROLS, null, {
+    threshold: 0,
+    hiddenBelow: false,
+    state: "ready",
+  });
+  assert.equal(none.message, NOTHING_TO_RANK_MESSAGE);
+  assert.equal(none.lowerThreshold, false);
+  const hidden = emptyFeedSummary(DEFAULT_FEED_CONTROLS, null, {
+    threshold: 80,
+    hiddenBelow: true,
+    state: "provisional",
+  });
+  assert.equal(hidden.message, BELOW_THRESHOLD_EMPTY_MESSAGE);
+  assert.equal(hidden.showBelow, true);
+  assert.equal(hidden.lowerThreshold, true);
 });

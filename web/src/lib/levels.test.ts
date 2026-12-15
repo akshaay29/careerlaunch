@@ -86,6 +86,33 @@ test("batch toggle label needs a graduation year", () => {
   assert.equal(batchToggleLabel(null), null);
 });
 
+test("level-fit lines explain the bonus", () => {
+  assert.equal(
+    adjustmentLine({
+      name: "level_fit",
+      points: 10,
+      listing_min_years: 0,
+      student_max_years: 0,
+      inferred: true,
+    }),
+    "Freshers welcome; you're a fresher (from your graduation year): +10 points",
+  );
+  assert.equal(
+    adjustmentLine({ name: "level_fit", points: 10, listing_min_years: 1, student_max_years: 2 }),
+    "Asks for 1+ yrs; you chose up to 2 yrs: +10 points",
+  );
+  assert.equal(
+    adjustmentLine({
+      name: "level_fit",
+      points: 4,
+      listing_min_years: null,
+      student_max_years: 0,
+      internship: true,
+    }),
+    "An internship fits your level; you chose fresher: +4 points",
+  );
+});
+
 test("adjustment lines explain the penalty", () => {
   assert.equal(
     adjustmentLine({

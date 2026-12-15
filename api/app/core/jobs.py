@@ -479,11 +479,38 @@ async def upsert_owner_schedule(
     return result.scalar_one()
 
 
+# A global row (no owner) is only ever paused by the tick below as ``schedule.invalid``: an
+# older release that did not know its kind ran the tick (a rollback, or a deploy's overlap).
+# Once its kind is a registered task again, it resumes.
+_RESUME_GLOBAL = text(
+    """
+    UPDATE schedules SET paused = false
+    WHERE owner_id IS NULL AND paused AND kind = ANY(:kinds)
+    RETURNING id
+    """
+)
+
+
+def _registered_kinds() -> list[str]:
+    procrastinate_app.perform_import_paths()
+    return sorted(procrastinate_app.tasks)
+
+
 async def scheduler_tick() -> int:
     """Enqueue every due, unpaused ``schedules`` row and advance its ``next_run_at``, in one
     transaction. ``schedules.kind`` is the task name. A row whose kind is not a registered task
-    is paused and logged as ``schedule.invalid``. Returns the number of jobs enqueued."""
+    is paused and logged as ``schedule.invalid``; a global one paused so whose kind is
+    registered again (this release knows it) is resumed first and logged as
+    ``schedule.resumed``. Returns the number of jobs enqueued."""
     async with get_sessionmaker()() as session:
+        resumed = (
+            await session.execute(_RESUME_GLOBAL, {"kinds": _registered_kinds()})
+        ).scalars().all()
+        for schedule_id in resumed:
+            logger.info("schedule_resumed", extra={"schedule_id": str(schedule_id)})
+            await record_event(
+                session, "schedule.resumed", entity_type="schedule", entity_id=schedule_id
+            )
         rows = (await session.execute(_SELECT_DUE)).all()
         advanced: list[uuid.UUID] = []
         invalid: list[uuid.UUID] = []

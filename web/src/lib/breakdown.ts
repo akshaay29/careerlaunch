@@ -41,6 +41,28 @@ export function noSkillsNote(breakdown: Pick<ScoreBreakdown, "components">): str
   return skills && skills.max_points === 0 ? NO_SKILLS_NOTE : null;
 }
 
+/**
+ * The note shown when a short skill list damped the skills points (algo 3): "This job lists
+ * only 2 skills, so a full match counts for less: 42 of 70 points instead of 70." Null when
+ * nothing was damped.
+ */
+export function dampedSkillsNote(
+  breakdown: Pick<ScoreBreakdown, "components" | "matched_skills" | "missing_skills">,
+): string | null {
+  const skills = breakdown.components.find((c) => c.name === "skills");
+  const undamped = skills?.undamped_points;
+  if (!skills || undamped === null || undamped === undefined || undamped <= skills.points) {
+    return null;
+  }
+  const listed = breakdown.matched_skills.length + breakdown.missing_skills.length;
+  const only = listed === 1 ? "only 1 skill" : `only ${listed} skills`;
+  const match = breakdown.missing_skills.length === 0 ? "a full match" : "a match";
+  return (
+    `This job lists ${only}, so ${match} counts for less: ` +
+    `${skills.points} of ${skills.max_points} points instead of ${undamped}.`
+  );
+}
+
 /** "Scored just now" for a score computed on request, else null. */
 export function sourceNote(source: ListingMatch["source"]): string | null {
   return source === "on_request" ? ON_REQUEST_NOTE : null;

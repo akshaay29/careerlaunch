@@ -425,10 +425,13 @@ def _marker(pattern: re.Pattern[str], sentences: Iterable[str]) -> bool:
     return False
 
 
-def _title_role_marker(titles: Iterable[str]) -> bool:
-    """An intern / trainee / apprentice / fresher title where that is the role itself."""
+def _title_role_marker(
+    titles: Iterable[str], pattern: re.Pattern[str] = _STRONG_TITLE
+) -> bool:
+    """An intern / trainee / apprentice / fresher title (or a ``pattern`` term) where that is
+    the role itself."""
     for title in titles:
-        for match in _STRONG_TITLE.finditer(title):
+        for match in pattern.finditer(title):
             rest = title[match.end() : match.end() + _WINDOW]
             boundary = _TITLE_SEGMENT_END.search(rest)
             segment = rest[: boundary.start()] if boundary else rest
@@ -738,6 +741,13 @@ def extract_from_lexemes(
     return Levels(low, high, ())
 
 
+def title_names_role(title: str, pattern: re.Pattern[str]) -> bool:
+    """Whether a ``pattern`` term in ``title`` is the role itself, not someone who runs it
+    ("Software Engineer Intern" yes; "Intern Recruiter", "Head of Interns", "Internship
+    Program Manager", "non-intern" no). Shared with ``listings.jobtype`` (spec-feed-quality)."""
+    return _title_role_marker([normalise(title)[:_MAX_TEXT]], pattern)
+
+
 __all__ = [
     "UNKNOWN",
     "Levels",
@@ -748,4 +758,5 @@ __all__ = [
     "lexeme_text",
     "normalise",
     "seniority_is_entry",
+    "title_names_role",
 ]

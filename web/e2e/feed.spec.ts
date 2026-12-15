@@ -45,8 +45,18 @@ test.describe("feed", () => {
       await page.goto("/feed?below=1");
     } else {
       await expect(notice).toContainText(/\d+\+? Listings?( matching your filters)? (is|are) below your threshold of \d+\./);
-      await page.getByTestId("feed-show-hidden").click();
-      await expect(page).toHaveURL(/[?&]below=1/);
+      // The list is re-keyed when the below-threshold page arrives (an open dialog would close
+      // with it): click, then wait for that page before opening "Why this score".
+      await expect(async () => {
+        const refetch = page.waitForResponse(
+          (r) => r.url().includes("/api/v1/feed") && r.url().includes("show_below_threshold=true"),
+          { timeout: 20_000 },
+        );
+        await page.getByTestId("feed-show-hidden").click({ timeout: 5_000 });
+        await expect(page).toHaveURL(/[?&]below=1/, { timeout: 5_000 });
+        await refetch;
+      }).toPass({ timeout: 60_000 });
+      await page.waitForTimeout(500);
       await expect(notice).toBeHidden();
       await expect(page.getByTestId("feed-below-toggle")).toHaveAttribute("aria-checked", "true");
     }
@@ -190,6 +200,25 @@ test.describe("feed", () => {
     }
   });
 
+  test("an empty feed names its filters and offers the ways out (URL only)", async ({ page }) => {
+    // A location no Listing has empties the feed; Fresher is a level override.
+    await page.goto("/feed?loc=Zzqxville&exp=0");
+    await feedReady(page);
+    const empty = page.getByTestId("feed-empty");
+    await expect(empty).toBeVisible({ timeout: 30_000 });
+    await expect(empty).toContainText(/No jobs match .*Zzqxville.*Fresher/);
+    const threshold = Number(await page.getByTestId("feed-threshold").textContent());
+    if (threshold > 0) await expect(empty).toContainText(`at your threshold of ${threshold}.`);
+    // Nothing at all matches this location, so nothing is hidden below the threshold either:
+    // no threshold buttons, and no separate hidden-Listings notice beside the empty state.
+    await expect(page.getByTestId("feed-empty-lower-threshold")).toHaveCount(0);
+    await expect(page.getByTestId("feed-hidden-notice")).toHaveCount(0);
+    await expect(page.getByTestId("feed-empty-clear-filters")).toBeVisible();
+    await page.getByTestId("feed-empty-show-all-levels").click();
+    await expect(page).toHaveURL(/exp=any/);
+    await expect(page).toHaveURL(/loc=Zzqxville/);
+  });
+
   test("Load more appends the next page", async ({ page }) => {
     await page.goto("/feed?below=1");
     await feedReady(page);
@@ -224,8 +253,10 @@ test.describe("feed", () => {
     const button = page.getByTestId("feed-refresh-now");
     await expect(button).toBeVisible();
     const status = page.getByTestId("feed-refresh-status");
-    await expect.poll(async () => (await button.isDisabled()) || (await status.innerText()) !== "", {
-      timeout: 15_000,
+    // The button is also disabled while the first status read is in flight (status null), with
+    // an empty status line: wait until it is enabled or says why it is not.
+    await expect.poll(async () => !(await button.isDisabled()) || (await status.innerText()).trim() !== "", {
+      timeout: 30_000,
     }).toBeTruthy();
     if (await button.isDisabled()) {
       await expect(status).not.toBeEmpty();

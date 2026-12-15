@@ -103,6 +103,123 @@ OTHER_HEADINGS = frozenset(
 _BULLETS = ("•", "·", "▪", "◦", "●", "-", "*", "–", "—", "»", "")
 _WS = re.compile(r"\s+")
 
+# --- Text clean-up (spec-feed-quality): pdfminer artefacts shown to the Student.
+# A glyph pdfminer could not map, printed as "(cid:136)": at a line start it is almost always
+# a bullet; anywhere else it is dropped.
+_CID_AT_START = re.compile(r"^([ \t]*)(?:\(cid:\d+\)[ \t]*)+", re.MULTILINE)
+_CID = re.compile(r"\(cid:\d+\)")
+# A glyph code touching a letter: most often a ligature pdfminer could not map
+# ("Pro(cid:976)ciency", "e(cid:30)cient"). The letters around it are kept.
+_CID_IN_WORD = re.compile(r"([^\W\d_]*)\(cid:(\d+)\)([^\W\d_]*)")
+# The ligatures a code may stand for, longest first, and the codes of the classic TeX fonts.
+_LIGATURES = ("ffi", "ffl", "ff", "fi", "fl")
+_CID_LIGATURES = {"11": "ff", "12": "fi", "13": "fl", "14": "ffi", "15": "ffl"}
+# Resume words with a ligature: a code is read as the ligature that spells one of these.
+_LIGATURE_WORDS = frozenset(
+    """
+    proficiency proficient efficient efficiency efficiently inefficient sufficient
+    certified certificate certificates certification certifications certify specific
+    specifically specification specifications classification profile profiles profiling
+    field fields final finance financial find finding findings first fix fixed fixes
+    fixing firm firmware firebase firewall fintech configuration configure configured
+    identified identify identification notification notifications verified verification
+    modified modification simplified unified scientific significant significantly
+    benefit benefits office officer official offline offer offered offering offers effort
+    efforts effect effects effective effectively affect affected affiliate affiliated
+    difficult difficulty traffic staff staffing different difference differential
+    workflow workflows flow flows flask flutter fluent fluency flexible flexibility
+    reflect reflected influence influenced inflation conflict conflicts flight float
+    floating platform platforms flagship flag flags overflow overflowing
+    """.split()
+)
+# Words that start in lower case but begin a new line, never the rest of the one before.
+_CAMEL_START = re.compile(r"^(?:[a-z]+[A-Z]\w*|npm|pnpm|macos|ios)\b")
+# A heading line: "Software Engineer, Acme" or "Intern – Acme Corp".
+_HEADING_LIKE = re.compile(r"^[A-Z][^,–—]{0,60}(?:,|\s[-–—]\s)\s*[A-Z]")
+# Zero-width characters, the soft hyphen and the byte-order mark: invisible, never meant.
+_INVISIBLE = re.compile("[­​‌‍⁠﻿]")
+# Horizontal whitespace other than the plain space (NBSP, thin and em spaces, tabs...).
+_ODD_SPACE = re.compile(r"[^\S\n]+")
+# "DSA,DBMS,OS": a comma glued between two letters gets a space, so the line can wrap.
+_GLUED_COMMA = re.compile(r"(?<=[^\W\d_]),(?=[^\W\d_])")
+# A line ending like this continues on the next one (pdfminer split it mid-sentence).
+# Conservative: no "+", "a", "an" or "as" ("C++", "Grade A", "such as" end lines on purpose).
+_JOINS_NEXT = re.compile(
+    r"(?:[,&/(\-–]|\b(?:and|or|of|to|in|for|with|the|at|on|by|from|using|via|"
+    r"including)\b)$",
+    re.IGNORECASE,
+)
+_STARTS_LOWER = re.compile(r"^[a-z(]")
+# "high-" then "performance": a word broken at its hyphen.
+_HYPHEN_BREAK = re.compile(r"[^\W\d_]-$")
+
+
+def _ligature(match: re.Match[str]) -> str:
+    before, code, after = match.group(1), match.group(2), match.group(3)
+    if not before and not after:
+        return match.group(0)  # between non-letters: dropped by _CID below
+    for ligature in _LIGATURES:
+        if f"{before}{ligature}{after}".casefold() in _LIGATURE_WORDS:
+            return f"{before}{ligature}{after}"
+    # The classic codes only inside a word ("Django(cid:12)" is not "Djangofi").
+    if before and after and code in _CID_LIGATURES:
+        return f"{before}{_CID_LIGATURES[code]}{after}"
+    return f"{before}{after}"
+
+
+def clean_text(text: str) -> str:
+    """The parsed text without pdfminer artefacts: ``(cid:N)`` glyph codes (a bullet at a
+    line start; inside a word the ligature it most likely stands for, else nothing, the
+    letters kept; dropped between non-letters), invisible characters, odd whitespace
+    (collapsed to one space per run; line breaks kept) and commas glued between words
+    ("A,B" -> "A, B")."""
+    text = _CID_AT_START.sub(r"\1• ", text)
+    text = _CID_IN_WORD.sub(_ligature, text)
+    text = _CID.sub("", text)
+    text = _INVISIBLE.sub("", text)
+    text = _ODD_SPACE.sub(" ", text)
+    return _GLUED_COMMA.sub(", ", text)
+
+
+def _continues(previous: str, line: str) -> bool:
+    """Whether ``line`` (not a bullet) is the rest of ``previous``, split mid-sentence: it
+    starts in lower case (not a brand such as "iOS" or "npm"), or ``previous`` ends with a
+    joiner and ``line`` does not look like a heading ("Engineer, Acme")."""
+    if _CAMEL_START.match(line):
+        return False
+    if _STARTS_LOWER.match(line):
+        return True
+    return bool(_JOINS_NEXT.search(previous.rstrip())) and not _HEADING_LIKE.match(line)
+
+
+def _joined(previous: str, line: str) -> str:
+    """``previous`` and its continuation ``line``: "high-" + "performance" without a space."""
+    if _HYPHEN_BREAK.search(previous) and line[:1].islower():
+        return f"{previous}{line}"
+    return f"{previous} {line}"
+
+
+def tidy_entries(entries: list[str]) -> list[str]:
+    """Stored or fresh section entries, cleaned (:func:`clean_text`, whitespace collapsed per
+    line) and re-joined: an entry that starts mid-sentence (lower case, or the entry before
+    ends with a joiner such as "," or "and") is the rest of the one before it. At most
+    ``MAX_SECTION_ENTRIES`` entries of ``MAX_ENTRY_CHARS`` characters. Used at extraction and
+    when a stored Skill Profile is read (entries stored before this clean-up)."""
+    out: list[str] = []
+    for raw in entries:
+        if not isinstance(raw, str):
+            continue
+        lines = [_WS.sub(" ", line).strip() for line in clean_text(raw).splitlines()]
+        lines = [line for line in lines if line]
+        if not lines:
+            continue
+        text = "\n".join(lines)
+        if out and not _is_bullet(lines[0]) and _continues(out[-1].splitlines()[-1], lines[0]):
+            out[-1] = _joined(out[-1], text)
+        else:
+            out.append(text)
+    return [entry[:MAX_ENTRY_CHARS].rstrip() for entry in out[:MAX_SECTION_ENTRIES]]
+
 
 class ParserFailed(Exception):
     """The child crashed, timed out, hit a limit or returned bad output. The message is a
@@ -220,7 +337,9 @@ def _is_bullet(line: str) -> bool:
 
 def _entries(lines: list[str]) -> list[str]:
     """Group a section's lines into entries: a blank line ends an entry, bullet lines join
-    the current entry, and a plain line after a bullet starts a new one."""
+    the current entry, and a plain line after a bullet starts a new one, unless it is the
+    rest of the line before, split mid-sentence (spec-feed-quality: it starts in lower case,
+    or the line before ends with a joiner such as "," or "and"): then it is re-joined."""
     entries: list[list[str]] = []
     current: list[str] = []
     last_was_bullet = False
@@ -232,6 +351,9 @@ def _entries(lines: list[str]) -> list[str]:
             current, last_was_bullet = [], False
             continue
         bullet = _is_bullet(line)
+        if current and not bullet and _continues(current[-1], line):
+            current[-1] = _joined(current[-1], line)
+            continue
         if current and not bullet and last_was_bullet:
             entries.append(current)
             current = []
@@ -268,15 +390,15 @@ def split_sections(text: str) -> dict[Section, list[str]]:
 def interpret(text: str) -> ExtractionResult:
     """Pure: ``unreadable`` below 50 non-whitespace characters, else ``ready`` with skills
     and sections."""
-    text = text[:MAX_TEXT_CHARS]
+    text = clean_text(text[:MAX_TEXT_CHARS])
     if len(_WS.sub("", text)) < MIN_READABLE_CHARS:
         return ExtractionResult(status="unreadable")
     sections = split_sections(text)
     return ExtractionResult(
         status="ready",
         skills=skills.sorted_ids(skills.normalize(text)),
-        education=sections["education"],
-        experience=sections["experience"],
+        education=tidy_entries(sections["education"]),
+        experience=tidy_entries(sections["experience"]),
     )
 
 

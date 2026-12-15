@@ -52,6 +52,7 @@ import {
   POLL_INTERVAL_MS,
   SKILL_TERM_MAX_CHARS,
   SUGGEST_MIN_CHARS,
+  cleanResumeText,
   cleanSkillTerm,
   hasEdits,
   precheckSkillTerm,
@@ -262,7 +263,7 @@ export function SkillProfileEditor() {
   const { profile } = load;
   const statusText = skillProfileStatusText(profile);
   return (
-    <div className="flex flex-col gap-6" data-testid="skill-profile">
+    <div className="flex min-w-0 flex-col gap-6" data-testid="skill-profile">
       {statusText ? (
         <div
           role="status"
@@ -316,10 +317,12 @@ export function SkillProfileEditor() {
               {profile.skills.map((skill) => (
                 <li
                   key={skill.id}
-                  className="flex items-center gap-1.5 rounded-full border bg-secondary py-1 pr-1 pl-3 text-sm text-secondary-foreground"
+                  className="flex max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-secondary py-1 pr-1 pl-3 text-sm text-secondary-foreground"
                   data-testid={`skill-${skill.id}`}
                 >
-                  <span className="font-medium">{skill.label}</span>
+                  <span className="min-w-0 font-medium break-words [overflow-wrap:anywhere]">
+                    {skill.label}
+                  </span>
                   <span className="text-xs text-muted-foreground">
                     {skillSourceLabel(skill.source)}
                   </span>
@@ -404,7 +407,7 @@ export function SkillProfileEditor() {
                   key={custom}
                   className="flex items-center justify-between gap-2 py-2 text-sm first:pt-0 last:pb-0"
                 >
-                  <span className="break-all">{custom}</span>
+                  <span className="min-w-0 break-words [overflow-wrap:anywhere]">{custom}</span>
                   <Button
                     type="button"
                     variant="ghost"
@@ -454,8 +457,8 @@ export function SkillProfileEditor() {
         </Card>
       ) : null}
 
-      <div className="grid gap-6 md:grid-cols-2">
-        <Card>
+      <div className="grid min-w-0 grid-cols-1 gap-6 md:grid-cols-2">
+        <Card className="min-w-0">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <GraduationCap className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -470,9 +473,9 @@ export function SkillProfileEditor() {
                 {profile.education.map((entry, i) => (
                   <li
                     key={i}
-                    className="rounded-lg border bg-muted/30 p-3 text-sm whitespace-pre-line"
+                    className="min-w-0 rounded-lg border bg-muted/30 p-3 text-sm break-words whitespace-pre-line [overflow-wrap:anywhere]"
                   >
-                    {entry}
+                    {cleanResumeText(entry)}
                   </li>
                 ))}
               </ul>
@@ -480,7 +483,7 @@ export function SkillProfileEditor() {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
               <BriefcaseBusiness className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -495,9 +498,9 @@ export function SkillProfileEditor() {
                 {profile.experience.map((entry, i) => (
                   <li
                     key={i}
-                    className="rounded-lg border bg-muted/30 p-3 text-sm whitespace-pre-line"
+                    className="min-w-0 rounded-lg border bg-muted/30 p-3 text-sm break-words whitespace-pre-line [overflow-wrap:anywhere]"
                   >
-                    {entry}
+                    {cleanResumeText(entry)}
                   </li>
                 ))}
               </ul>
