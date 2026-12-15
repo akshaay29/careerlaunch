@@ -54,6 +54,10 @@ export type PreferencesForm = {
   threshold: number;
   alertFrequency: AlertFrequency;
   timezone: string;
+  /** The experience bucket: "" is Any, "0" Fresher, "1" to "3" up to that many years. */
+  experience: string;
+  hideUnstatedExperience: boolean;
+  batchFilter: boolean;
 };
 
 export type FieldErrors = Partial<Record<PreferenceField | "form", string[]>>;
@@ -71,7 +75,19 @@ export const FORM_FIELD_TO_PAYLOAD: Record<keyof PreferencesForm, PreferenceFiel
   threshold: "threshold",
   alertFrequency: "alert_frequency",
   timezone: "timezone",
+  experience: "experience_max_years",
+  hideUnstatedExperience: "hide_unstated_experience",
+  batchFilter: "batch_filter",
 };
+
+/** The experience buckets a Student can choose ("" = Any, the default). */
+export const EXPERIENCE_OPTIONS: { value: string; label: string }[] = [
+  { value: "", label: "Any experience" },
+  { value: "0", label: "Fresher (0 years)" },
+  { value: "1", label: "Up to 1 year" },
+  { value: "2", label: "Up to 2 years" },
+  { value: "3", label: "Up to 3 years" },
+];
 
 /** Length in Unicode code points, as the server counts it (not UTF-16 units). */
 export function charCount(text: string): number {
@@ -92,6 +108,9 @@ export function toForm(prefs: PreferencesOut): PreferencesForm {
     threshold: prefs.threshold,
     alertFrequency: prefs.alert_frequency,
     timezone: prefs.timezone,
+    experience: prefs.experience_max_years == null ? "" : String(prefs.experience_max_years),
+    hideUnstatedExperience: prefs.hide_unstated_experience ?? false,
+    batchFilter: prefs.batch_filter ?? false,
   };
 }
 
@@ -137,6 +156,9 @@ export function payloadFrom(
     threshold: prefs.threshold,
     alert_frequency: prefs.alert_frequency,
     timezone: prefs.timezone,
+    experience_max_years: prefs.experience_max_years ?? null,
+    hide_unstated_experience: prefs.hide_unstated_experience ?? false,
+    batch_filter: prefs.batch_filter ?? false,
     ...changes,
   };
 }
@@ -241,6 +263,14 @@ export function toPayload(form: PreferencesForm): PayloadResult {
     add("degree_other", `Use at most ${PREFERENCE_ITEM_MAX_CHARS} characters.`);
   }
 
+  let experience: number | null = null;
+  if (form.experience !== "") {
+    const years = Number(form.experience);
+    if (!Number.isInteger(years) || years < 0 || years > 3) {
+      add("experience_max_years", "Choose an experience level from the list.");
+    } else experience = years;
+  }
+
   if (Object.keys(errors).length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -256,6 +286,9 @@ export function toPayload(form: PreferencesForm): PayloadResult {
       threshold: form.threshold,
       alert_frequency: form.alertFrequency,
       timezone: form.timezone.trim(),
+      experience_max_years: experience,
+      hide_unstated_experience: form.hideUnstatedExperience,
+      batch_filter: form.batchFilter,
     },
   };
 }
@@ -272,6 +305,9 @@ const FIELDS: readonly PreferenceField[] = [
   "threshold",
   "alert_frequency",
   "timezone",
+  "experience_max_years",
+  "hide_unstated_experience",
+  "batch_filter",
 ];
 
 function isField(value: unknown): value is PreferenceField {

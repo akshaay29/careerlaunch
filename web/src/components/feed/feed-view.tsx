@@ -17,6 +17,7 @@ import { type CSSProperties, type Ref, useCallback, useEffect, useId, useRef, us
 import {
   type Feed,
   type FeedItem,
+  type FeedLevelFilter,
   getFeed,
   getPreferences,
   getProviderKey,
@@ -51,6 +52,7 @@ import {
   THRESHOLD_SAVE_DEBOUNCE_MS,
   THRESHOLD_STEP,
   appendFeedPage,
+  barLevel,
   clampThreshold,
   cleanLocation,
   clearFilters,
@@ -67,6 +69,13 @@ import {
   toggleSource,
   toggleType,
 } from "@/lib/feed";
+import {
+  EXPERIENCE_CHOICES,
+  EXPERIENCE_LABEL,
+  type ExperienceChoice,
+  HIDE_UNSTATED_LABEL,
+  batchToggleLabel,
+} from "@/lib/levels";
 import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
 import {
   APIFY_BANNER_DISMISSED_KEY,
@@ -86,6 +95,8 @@ type Loaded = {
   hiddenCapped: boolean;
   items: FeedItem[];
   next: string | null;
+  /** The experience and batch filters the API applied (Preferences plus overrides). */
+  level: FeedLevelFilter;
 };
 
 type Load =
@@ -107,6 +118,7 @@ async function fetchFeed(controls: FeedControls, cursor?: string): Promise<Load>
         hiddenCapped: data.hidden_below_threshold_capped,
         items: data.items,
         next: data.next_cursor,
+        level: data.level_filter,
       };
     }
     if (response?.status === 401) return { kind: "signed-out" };
@@ -314,14 +326,22 @@ function ThresholdBar({
  */
 function FilterBar({
   controls,
+  level,
   onChange,
 }: {
   controls: FeedControls;
+  /** The level filters the API applied (null before a response): the bar's defaults. */
+  level: FeedLevelFilter | null;
   onChange: (next: FeedControls) => void;
 }) {
   const locationId = useId();
   const remoteId = useId();
   const sortId = useId();
+  const experienceId = useId();
+  const unstatedId = useId();
+  const batchId = useId();
+  const shownLevel = barLevel(controls, level);
+  const batchLabel = batchToggleLabel(shownLevel.batchYear);
   // What the Student typed in the location box (null: show the URL's location). Only typing
   // starts the debounce, so Clear filters or back/forward never re-send an old value.
   const [draft, setDraft] = useState<string | null>(null);
@@ -470,6 +490,48 @@ function FilterBar({
           ))}
         </Select>
       </div>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={experienceId} className="text-xs font-medium text-muted-foreground">
+          {EXPERIENCE_LABEL}
+        </label>
+        <Select
+          id={experienceId}
+          value={shownLevel.experience}
+          onChange={(e) => emit({ ...controls, experience: e.target.value as ExperienceChoice })}
+          className="h-8"
+          data-testid="feed-experience"
+        >
+          {EXPERIENCE_CHOICES.map(({ value, label }) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </Select>
+      </div>
+      <div className="flex items-center gap-2 lg:h-8">
+        <Switch
+          id={unstatedId}
+          checked={shownLevel.hideUnstated}
+          onCheckedChange={(on) => emit({ ...controls, unstated: on ? "hide" : "show" })}
+          data-testid="feed-hide-unstated"
+        />
+        <label htmlFor={unstatedId} className="cursor-pointer text-sm font-medium">
+          {HIDE_UNSTATED_LABEL}
+        </label>
+      </div>
+      {batchLabel ? (
+        <div className="flex items-center gap-2 lg:h-8">
+          <Switch
+            id={batchId}
+            checked={shownLevel.batch}
+            onCheckedChange={(on) => emit({ ...controls, batch: on ? "on" : "off" })}
+            data-testid="feed-batch"
+          />
+          <label htmlFor={batchId} className="cursor-pointer text-sm font-medium">
+            {batchLabel}
+          </label>
+        </div>
+      ) : null}
       {active ? (
         <Button
           type="button"
@@ -735,13 +797,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     if (!hasActiveFilters(controls)) return alert;
     return (
       <div className="flex flex-col gap-5">
-        <FilterBar controls={controls} onChange={navigate} />
+        <FilterBar controls={controls} level={null} onChange={navigate} />
         {alert}
       </div>
     );
   }
 
-  const { state, threshold, hiddenBelow, hiddenCount, hiddenCapped, items, next } = load;
+  const { state, threshold, hiddenBelow, hiddenCount, hiddenCapped, items, next, level } = load;
   if (state === "setup_needed") {
     return (
       <div className="flex flex-col gap-5">
@@ -752,7 +814,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   }
   const notice = feedNotice(state);
   const shownThreshold = sliderValue ?? threshold;
-  const filtered = isFiltered(controls);
+  const filtered = isFiltered(controls, level);
   return (
     <div className="flex flex-col gap-5" data-testid="feed">
       <ApifyBanner />
@@ -765,7 +827,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         onCommit={commitThreshold}
         onShowBelow={(on) => navigate({ ...controls, showBelow: on })}
       />
-      <FilterBar controls={controls} onChange={navigate} />
+      <FilterBar controls={controls} level={level} onChange={navigate} />
       {failed ? (
         <Alert variant="destructive" data-testid="feed-refresh-error">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">

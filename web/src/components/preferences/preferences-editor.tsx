@@ -26,6 +26,7 @@ import {
   BATCH_YEAR_MAX,
   BATCH_YEAR_MIN,
   CGPA_MAX,
+  EXPERIENCE_OPTIONS,
   FORM_FIELD_TO_PAYLOAD,
   type FieldErrors,
   JOB_TYPE_OPTIONS,
@@ -320,6 +321,46 @@ export function PreferencesEditor({
           </div>
           <FieldError id={errorId("job_types")} messages={errors.job_types} />
         </fieldset>
+        <Field
+          label="Experience"
+          htmlFor={id("experience_max_years")}
+          hint="Show jobs asking for at most this much experience. The feed starts with this; you can change it there for a visit."
+        >
+          <Select
+            id={id("experience_max_years")}
+            value={values.experience}
+            aria-invalid={errors.experience_max_years ? true : undefined}
+            aria-describedby={describedBy("experience_max_years")}
+            disabled={busy}
+            onChange={(e) => set("experience", e.target.value)}
+          >
+            {EXPERIENCE_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+          <FieldError id={errorId("experience_max_years")} messages={errors.experience_max_years} />
+        </Field>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox
+            checked={values.hideUnstatedExperience}
+            disabled={busy}
+            onChange={(e) => set("hideUnstatedExperience", e.target.checked)}
+          />
+          Hide jobs that don&apos;t state experience
+        </label>
+        <label className="flex cursor-pointer items-center gap-2 text-sm">
+          <Checkbox
+            checked={values.batchFilter}
+            disabled={busy}
+            onChange={(e) => set("batchFilter", e.target.checked)}
+          />
+          Only show jobs open to my graduation year (needs your graduation year below; jobs that
+          name no batch stay)
+        </label>
+        <FieldError id={errorId("hide_unstated_experience")} messages={errors.hide_unstated_experience} />
+        <FieldError id={errorId("batch_filter")} messages={errors.batch_filter} />
         </CardContent>
       </Card>
 
@@ -337,7 +378,7 @@ export function PreferencesEditor({
         <CardContent className="flex flex-col gap-5">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
-            label="Batch year"
+            label="Graduation year"
             htmlFor={id("batch_year")}
             hint={`The year you graduate (${BATCH_YEAR_MIN}–${BATCH_YEAR_MAX}).`}
           >

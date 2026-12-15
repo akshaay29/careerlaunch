@@ -18,6 +18,7 @@ import {
   topMatchesNotice,
 } from "@/lib/dashboard";
 import { SourceBadge } from "@/components/listings/listing-attribution";
+import { LevelBadges } from "@/components/listings/listing-card";
 import { listingPath } from "@/lib/listings";
 import { enterDelayStyle, staggerDelay } from "@/lib/motion";
 
@@ -93,6 +94,7 @@ export function TopMatchesCard() {
                 className="text-xs text-muted-foreground"
                 testId="top-match-source"
               />
+              <LevelBadges listing={item} compact />
               <div>
                 {saved === null ? (
                   <SaveListingButton key="pending" listingId={item.id} />

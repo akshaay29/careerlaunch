@@ -22,6 +22,7 @@ import {
   sourceNote,
 } from "@/lib/breakdown";
 import { scoreBadge } from "@/lib/feed";
+import { adjustmentLine } from "@/lib/levels";
 
 type Load =
   | { kind: "loading" }
@@ -133,6 +134,16 @@ function BreakdownBody({ load, onRetry }: { load: Load; onRetry: () => void }) {
           </li>
         ))}
       </ul>
+      {breakdown.adjustments && breakdown.adjustments.length > 0 ? (
+        <ul className="flex flex-col gap-1.5 text-sm" data-testid="score-adjustments">
+          {breakdown.adjustments.map((adjustment) => (
+            <li key={adjustment.name} className="flex items-start gap-2 text-warning">
+              <Info className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span className="text-foreground">{adjustmentLine(adjustment)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
       {note ? (
         <Alert variant="info" className="py-2.5">
           <AlertDescription>{note}</AlertDescription>

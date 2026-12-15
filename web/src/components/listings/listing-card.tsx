@@ -1,10 +1,11 @@
-import { Building2, CalendarDays, MapPin } from "lucide-react";
+import { Building2, CalendarDays, GraduationCap, MapPin } from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import type { ListingOut } from "@/api";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
 import { Badge } from "@/components/ui/badge";
+import { EXPERIENCE_NOT_STATED, levelTags } from "@/lib/levels";
 import { formatJobType, listingDates, listingPath } from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
@@ -57,6 +58,35 @@ export function ListingMetaLine({
   );
 }
 
+/**
+ * The experience and batch badges ("Freshers welcome", "0–2 yrs", "2025–26 batch"), or the
+ * muted "Experience not stated" tag. `compact` leaves the tag out (dashboard cards).
+ */
+export function LevelBadges({
+  listing,
+  compact = false,
+}: {
+  listing: Pick<ListingOut, "experience_min_years" | "experience_max_years" | "eligible_batches">;
+  compact?: boolean;
+}) {
+  const tags = levelTags(listing);
+  if (!tags.experience && !tags.batch && (compact || !tags.unstated)) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5" data-testid="listing-levels">
+      {tags.experience ? (
+        <Badge variant={tags.experience === "Freshers welcome" ? "success" : "info"}>
+          <GraduationCap aria-hidden="true" />
+          <span className="sr-only">Experience: </span>
+          {tags.experience}
+        </Badge>
+      ) : compact ? null : (
+        <Badge variant="muted">{EXPERIENCE_NOT_STATED}</Badge>
+      )}
+      {tags.batch ? <Badge variant="brand">{tags.batch}</Badge> : null}
+    </div>
+  );
+}
+
 /** "Posted … · Apply by …" with a calendar icon, or nothing. */
 export function ListingDatesLine({ dates }: { dates: string | null }) {
   if (!dates) return null;
@@ -102,6 +132,7 @@ export function ListingCard({
           {badge}
         </div>
         <ListingMetaLine listing={listing} />
+        <LevelBadges listing={listing} />
         <ListingDatesLine dates={dates} />
       </div>
       <SkillChips skills={listing.skills} />
