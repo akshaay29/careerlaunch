@@ -226,6 +226,16 @@ Pool Listings never kept a description (AD-7), so existing rows cannot be re-rea
   - in the lexeme stream, two adjacent rising small numbers read as a range ("3–4 years" loses its en dash entirely, leaving "3 4 years");
   - Postgres month stems (`decemb`, `novemb`, `octob`, `septemb`, `juli`, `januari`, `februari`) are spelled out, so "graduating December 2027" reads;
   - a month right after a year reads "to" ("December 2027 – June 2029" → 2027, 2028, 2029); a range keeps the years in between, so a Student is never hidden by a dropped dash.
+- PR #39 review round (supersedes the rules above where they differ):
+  - **Linear time.** Whitespace (NBSP and tabs included) is normalised before matching; optional tokens own their leading space; year and degree lists are bounded (12 and 6 items); look-backs are fixed 200-character slices; at most 50 phrases a sentence and 100k characters a text are read. "batch" + 1000 spaces used to take minutes.
+  - **Strong zero markers** lower only a stated minimum of at most 1, keeping its maximum ("Freshers can apply. 1-3 years" → (0, 3)); a larger stated minimum wins ("freshers too, but 5 years" → 5; an intern title with "2+ years" → 2). A title marker counts only when it is the role itself ("Internship Program Manager", "Intern Recruiter" do not).
+  - **Experience phrases:** glued units ("3yrs", "2-3Years", "6months", "(3-5yrs)"), "N years M months" and "2y6m" as one phrase, "6 months - 2 years" → (0, 2), "6+ months" → 0, "6 plus years" → 6; a months-only phrase never undercuts a years one; the overall look-back stays inside its clause ("5+ years in total, 2 years in Python" → 5); a degree's length ("B.Tech (4 years)") and a technology version ("Java 8 years") are not experience.
+  - **Batches:** open-ended phrases ("onwards", "or later", "and above", "or earlier", "by/before/after", a lone "from") and ranges wider than 10 years give none; past-tense "graduated" is not a batch word ("Our CTO graduated in 2016"); the degree look-ahead takes 1-2 digits ("MBA 2024 - 5 years" is no batch). A CHECK keeps `eligible_batches` sorted and distinct.
+  - **Backfill** (replaces the migration's outbox row): `listings.levels_source` ('ingest' | 'lexeme' | NULL); ingest from full text sets 'ingest'; the backfill reads and marks only NULL rows. An hourly `listings.levels_sweep` schedule (first due two hours after the migration, so the old release never sees it due; it would pause an unknown kind) enqueues the chain while unmarked rows exist and none is active. A chain that fails after its retries records `listings.levels_backfill_failed`; the next sweep resumes. Lexeme mode reads numbers only (the largest stated minimum; "includ" and other stems mapped back), no description markers, no batches. Every marked row publishes `ListingsIngested` (pool: System; private: per owner), so every Student is re-scored once.
+  - **Match Score:** the batch penalty applies only with `batch_filter` on; off, a mismatch is a 0-point `info` line. No zero-point penalty lines.
+  - **Preferences:** a PUT that omits the new fields keeps them; changing only `hide_unstated_experience` does not re-score (`batch_filter` does, since it now changes the score).
+  - **Web:** "Show all levels" (`exp=any&unstated=show&batch=off`); a failed load shows the level filter last applied; e2e restore lists and a URL round-trip test.
+  - **Skipped (recorded, not done):** Hindi / Devanagari digits; two-digit apostrophe pairs ("'25 and '26" without a full year first); "Exp: 3-5" with no unit.
 
 ## Verification
 
@@ -245,6 +255,20 @@ Pool Listings never kept a description (AD-7), so existing rows cannot be re-rea
 
 By source (active, experience, batch): LinkedIn 626 / 568 / 34, Greenhouse 164 / 124 / 1, Ashby 97 / 46 / 0, SmartRecruiters 66 / 27 / 0, Lever 59 / 38 / 0, Himalayas 24 / 15 / 0, Jobicy 5 / 3 / 1. Batch years found: 2024 (1), 2025 (2), 2026 (7), 2027 (25), 2028 (19), 2029 (5).
 
+**Prod coverage after the review round** (same read-only method, same 1,041 Listings; the backfill now reads numbers only and no batches in lexeme mode):
+
+| Measure | Value |
+|---|---|
+| Experience extracted | 812 (78.0%) |
+| Batch info | 0 (by design: batches come only from full text at ingest) |
+| Minimum 0 (fresher) | 460 |
+| Minimum 1 / 2 / 3 | 38 / 62 / 78 |
+| Minimum 4+ | 174 |
+| Not stated | 229 |
+| Visible in bucket Fresher / ≤1 / ≤2 / ≤3 (stated only) | 460 / 498 / 560 / 638 |
+
+By source (active, experience): LinkedIn 626 / 562, Greenhouse 164 / 125, Ashby 97 / 45, SmartRecruiters 66 / 27, Lever 59 / 36, Himalayas 24 / 15, Jobicy 5 / 2. Fresher fell from 485 to 460: description "fresher" markers are no longer read from lexemes (negation is lost) and strong markers no longer override larger minimums. Two more samples of 15 were checked by hand; one fix ("6 plus years" was missed); accepted: "2-5 yrs … 3 years relevant" reads 3 in lexeme mode (the largest minimum, by design), and description-only intern cues ("student graduating …") give no value in lexeme mode.
+
 **Spot-check** (three random samples of 15, ten with a value and five without, read by hand against the lexeme context):
 - Fixed: "3–4 years" read as 4 (en dash lost); "6 to 10 years overall … minimum 2 years" read as 2; "graduating December 2027" and "December 2027 – June 2029" not read as batches.
 - Accepted misses: "5 years in web operations" with no experience word nearby (not stated, so shown by default); "must be graduating, obtain degree June 2028" (words between the cue and the year); "Senior … 8 years … at least 4–5 years applied AI" reads (4, 5), not 8 (outside every bucket either way).
@@ -254,3 +278,5 @@ By source (active, experience, batch): LinkedIn 626 / 568 / 34, Greenhouse 164 /
 - The lexeme backfill is less precise than ingest (no punctuation, no "+", stop words gone); each Listing is re-extracted from its full description on its next collection.
 - Greenhouse fetches details for at most 15 postings a board, so some drafts arrive without a description and stay "not stated" until a later run.
 - Many intern postings carry `job_type` full_time; the intern title still gives 0.
+- The sweep's first run is two hours after the migration; a deploy that leaves the old release running longer than that would see its scheduler pause the unknown `listings.levels_sweep` row (unpause it by hand: `UPDATE app.schedules SET paused = false WHERE kind = 'listings.levels_sweep'`).
+- Until the backfill and re-collections finish, pre-existing Listings show no batches (lexeme mode reads none).

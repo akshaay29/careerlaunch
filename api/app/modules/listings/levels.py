@@ -166,7 +166,7 @@ _EXPERIENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "plus",
         re.compile(
-            _NUM + r" ?\+" + _GAP + _UNIT + r"|" + _NUM + _GAP + _UNIT
+            _NUM + r"(?: ?\+| plus)" + _GAP + _UNIT + r"|" + _NUM + _GAP + _UNIT
             + r"(?: ?\+| or more| or above| and above| plus\b| or greater)",
             _I,
         ),
