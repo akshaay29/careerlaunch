@@ -31,6 +31,7 @@ from app.core.config import get_settings
 from app.core.db import get_session
 from app.core.jobs import drain_priority_after_response
 from app.modules.profile import service
+from app.modules.profile.extraction import tidy_entries
 from app.modules.profile.files import MAX_FILE_BYTES
 from app.modules.profile.models import Document, Preferences, Resume, SkillProfile
 from app.modules.profile.schemas import (
@@ -304,8 +305,10 @@ def _skill_profile(profile: SkillProfile | None) -> SkillProfileOut:
             for skill_id in skills.sorted_ids(profile.removed_skills)
         ],
         custom=list(profile.custom_skills),
-        education=[str(e) for e in profile.education],
-        experience=[str(e) for e in profile.experience],
+        # Cleaned on read too (spec-feed-quality): entries stored before the clean-up keep
+        # "(cid:N)" codes and mid-sentence splits.
+        education=tidy_entries([str(e) for e in profile.education]),
+        experience=tidy_entries([str(e) for e in profile.experience]),
         vocab_version=profile.vocab_version,
         message=service.UNREADABLE_MESSAGE if status in ("unreadable", "failed") else None,
         has_edits=service.has_edits(profile),
