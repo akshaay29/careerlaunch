@@ -242,6 +242,52 @@ def test_lexeme_text_years_gap_reads_and() -> None:
     assert lexeme_text([(1, "2025"), (3, "2026"), (4, "batch")]) == "2025 and 2026 batch"
 
 
+def test_lexeme_text_adjacent_rising_numbers_read_as_a_range() -> None:
+    # "3–4 years of experience": the en dash leaves "3" and "4" side by side (prod sample).
+    text = lexeme_text([(1, "3"), (2, "4"), (3, "year"), (4, "experi")])
+    assert text == "3 to 4 years experience"
+    assert extract_from_lexemes("Machine Learning Engineer", text) == Levels(3, 4, ())
+    # Falling or equal neighbours are left alone.
+    assert lexeme_text([(1, "4"), (2, "3")]) == "4 3"
+
+
+def test_lexeme_text_spells_out_month_stems() -> None:
+    text = lexeme_text([(1, "graduat"), (2, "decemb"), (3, "2027")])
+    assert text == "graduating december 2027"
+    assert extract_from_lexemes("Software Engineering Intern", text).eligible_batches == (2027,)
+
+
+def test_lexeme_text_month_after_a_year_reads_as_a_range() -> None:
+    # "graduation date December 2027 - June 2029" (prod sample).
+    text = lexeme_text(
+        [(1, "graduat"), (2, "date"), (3, "decemb"), (4, "2027"), (5, "june"), (6, "2029")]
+    )
+    assert text == "graduating date december 2027 to june 2029"
+    assert extract_from_lexemes("Software Engineering Intern", text).eligible_batches == (
+        2027,
+        2028,
+        2029,
+    )
+
+
+@pytest.mark.parametrize(
+    ("description", "expected"),
+    [
+        # Prod sample: the overall requirement wins over a smaller skill-specific one.
+        (
+            "Experience required: 6 to 10 years overall experience in AI/ML engineering. "
+            "Minimum 2 years hands-on experience developing agentic AI systems.",
+            (6, 10),
+        ),
+        ("Total experience of 3-5 years. At least 1 year of experience with React.", (3, 5)),
+        # Without an overall marker the smallest plain requirement still wins.
+        ("3+ years of experience in Python; 2+ years of experience with AWS.", (2, None)),
+    ],
+)
+def test_overall_requirement_wins(description: str, expected: tuple[int, int | None]) -> None:
+    assert experience("Engineer", description) == expected
+
+
 def test_extract_from_lexemes_freshers() -> None:
     text = lexeme_text([(1, "fresher"), (2, "welcom"), (4, "graduat"), (6, "2026")])
     assert extract_from_lexemes("Software Engineer", text) == Levels(0, None, (2026,))

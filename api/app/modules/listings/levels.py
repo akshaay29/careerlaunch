@@ -169,6 +169,9 @@ _PREFERRED = re.compile(
     r"ideally|desirable|desired|advantage|advantageous|good[\s-]to[\s-]have)\b",
     _I,
 )
+# Next to the years: the whole-career requirement ("6-10 years overall experience, minimum 2
+# years in agentic AI" asks for 6, not 2).
+_OVERALL = re.compile(r"\b(?:overall|total|in\s+total|cumulative|combined)\b", _I)
 _SUB_REQUIREMENT = re.compile(
     r"\b(?:including|incl|of\s+which|out\s+of\s+which|within\s+which|among\s+which)\s*\W*$", _I
 )
@@ -178,7 +181,7 @@ _SUB_REQUIREMENT = re.compile(
 class _Candidate:
     low: int
     high: int | None
-    rank: int  # 0 plain, 1 sub-requirement, 2 preferred
+    rank: int  # 0 overall, 1 plain, 2 sub-requirement, 3 preferred
 
 
 def _number(raw: str) -> float:
@@ -237,11 +240,13 @@ def _candidates(sentence: str, *, title: bool = False) -> list[_Candidate]:
                 continue
             window = f"{_last_words(before, 12)} {_first_words(after, 12)}"
             if _PREFERRED.search(window):
-                rank = 2
+                rank = 3
             elif _SUB_REQUIREMENT.search(_last_words(before, 4)):
-                rank = 1
-            else:
+                rank = 2
+            elif _OVERALL.search(f"{_last_words(before, 4)} {_first_words(after, 3)}"):
                 rank = 0
+            else:
+                rank = 1
             found.append(_Candidate(low, high, rank))
     return found
 
@@ -490,15 +495,28 @@ _STEMS = {
     "establish": "established",
     "found": "founded",
     "batch": "batch",
+    "januari": "january",
+    "februari": "february",
+    "juli": "july",
+    "septemb": "september",
+    "octob": "october",
+    "novemb": "november",
+    "decemb": "december",
 }
 _SMALL_NUMBER = re.compile(r"\d{1,2}")
 _YEAR_NUMBER = re.compile(r"20\d\d")
+_MONTH_WORDS = frozenset(
+    {"january", "february", "march", "april", "may", "june", "july", "august", "september",
+     "october", "november", "december"}
+)
 
 
 def lexeme_text(positioned: Iterable[tuple[int, str]]) -> str:
     """An approximate word stream from ``(position, lexeme)`` pairs of a ``search_doc``.
     Stop words are gone, so a gap between two small numbers reads "to" ("0 to 2" was "0
-    _ 2") and between two years "and"; a "-2" lexeme after a number rejoins it ("0-2")."""
+    _ 2") and between two years "and"; a "-2" lexeme after a number rejoins it ("0-2"), and
+    two adjacent rising small numbers ("3 4", from "3–4") read as a range too. Month stems
+    are spelled out so batch dates ("graduating December 2027") still read."""
     words: list[str] = []
     last_pos: int | None = None
     last_word = ""
@@ -508,8 +526,20 @@ def lexeme_text(positioned: Iterable[tuple[int, str]]) -> str:
             words[-1] = f"{words[-1]}-{lexeme[1:]}"
             last_pos, last_word = pos, lexeme[1:]
             continue
-        if last_pos is not None and pos - last_pos > 1:
-            if _SMALL_NUMBER.fullmatch(last_word) and _SMALL_NUMBER.fullmatch(lexeme):
+        small_pair = bool(_SMALL_NUMBER.fullmatch(last_word) and _SMALL_NUMBER.fullmatch(lexeme))
+        if (
+            small_pair
+            and last_pos == pos - 1
+            and int(last_word) < int(lexeme)
+        ):
+            # "3–4 years" (an en dash is dropped, not kept as "-4") reads "3 4 years".
+            words.append("to")
+        elif _YEAR_NUMBER.fullmatch(last_word) and word in _MONTH_WORDS:
+            # "graduating December 2027 – June 2029": the dash or "and" is gone; a range
+            # keeps every year in between (never hides a Student it should show).
+            words.append("to")
+        elif last_pos is not None and pos - last_pos > 1:
+            if small_pair:
                 words.append("to")
             elif _YEAR_NUMBER.fullmatch(last_word) and _YEAR_NUMBER.fullmatch(lexeme):
                 words.append("and")
