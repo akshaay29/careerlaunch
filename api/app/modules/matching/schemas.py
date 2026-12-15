@@ -31,12 +31,15 @@ class ScoreAdjustment(BaseModel):
     * ``experience``: the Listing asks for ``listing_min_years`` years, more than my
       experience bucket ``student_max_years`` (5 points per year over, at most 15).
     * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
-      graduation year ``batch_year`` (15 points).
+      graduation year ``batch_year`` (15 points with my batch filter on; with it off an
+      ``info`` line worth 0 points).
 
-    A penalty never takes the score below 0, so it may be smaller than the rule says."""
+    A penalty never takes the score below 0, so it may be smaller than the rule says; one
+    cut to nothing is left out. Only ``info`` lines have 0 points."""
 
     name: Literal["experience", "batch"]
     points: int = Field(ge=-100, le=0)
+    info: bool = False
     listing_min_years: int | None = None
     student_max_years: int | None = None
     eligible_batches: list[int] = []

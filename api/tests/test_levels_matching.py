@@ -16,6 +16,7 @@ from app.modules.matching.scoring import (
     BATCH_PENALTY,
     ScoringListing,
     ScoringProfile,
+    level_adjustments,
     score,
 )
 from app.modules.matching.weights import ALGO_VERSION, current_weights
@@ -269,11 +270,20 @@ async def test_preferences_level_fields_round_trip(client: AsyncClient, student:
     assert (body["experience_max_years"], body["hide_unstated_experience"],
             body["batch_filter"]) == (2, True, True)
 
-    # An older client that leaves them out resets them to Any / off / off.
-    resp = await client.put(PREFS, json=BASE_PREFS, headers=headers)
+    # An older client that leaves them out keeps the stored values.
+    resp = await client.put(PREFS, json={**BASE_PREFS, "threshold": 41}, headers=headers)
     assert resp.status_code == 200
-    assert resp.json()["experience_max_years"] is None
-    assert resp.json()["batch_filter"] is False
+    body = resp.json()
+    assert (body["experience_max_years"], body["hide_unstated_experience"],
+            body["batch_filter"], body["threshold"]) == (2, True, True, 41)
+    # Sent explicitly, they change.
+    resp = await client.put(
+        PREFS, json={**BASE_PREFS, "experience_max_years": None, "batch_filter": False},
+        headers=headers,
+    )
+    body = resp.json()
+    assert (body["experience_max_years"], body["hide_unstated_experience"],
+            body["batch_filter"]) == (None, True, False)
 
 
 @pytest.mark.parametrize(
@@ -312,6 +322,22 @@ async def test_preferences_change_marks_scores_stale(
         "SELECT scores_stale_since FROM app.match_state WHERE owner_id = %s", (owner,)
     )[0][0]
     assert second > first
+    # The batch filter changes the score (its penalty): it re-scores too.
+    resp = await client.put(PREFS, json={**BASE_PREFS, "experience_max_years": 0,
+                                         "batch_filter": True}, headers=headers)
+    third = db.execute(
+        "SELECT scores_stale_since FROM app.match_state WHERE owner_id = %s", (owner,)
+    )[0][0]
+    assert third > second
+    # Hiding unstated Listings is a feed filter only: saved, but no re-score.
+    resp = await client.put(PREFS, json={**BASE_PREFS, "experience_max_years": 0,
+                                         "batch_filter": True,
+                                         "hide_unstated_experience": True}, headers=headers)
+    assert resp.status_code == 200 and resp.json()["hide_unstated_experience"] is True
+    fourth = db.execute(
+        "SELECT scores_stale_since FROM app.match_state WHERE owner_id = %s", (owner,)
+    )[0][0]
+    assert fourth == third
 
 
 # --------------------------------------------------------------------------- Match Score
@@ -358,32 +384,62 @@ def test_experience_penalty(bucket: int, listing_min: int | None, penalty: int) 
         assert breakdown.adjustments == []
 
 
-def test_batch_penalty() -> None:
+def test_batch_penalty_only_with_the_batch_filter() -> None:
     base, _ = score(_profile(), _listing(), current_weights())
     value, breakdown = score(
-        _profile(batch_year=2026),
+        _profile(batch_year=2026, batch_filter=True),
         _listing(eligible_batches=frozenset({2024, 2025})),
         current_weights(),
     )
     assert value == base - BATCH_PENALTY
     (adj,) = breakdown.adjustments
-    assert adj.name == "batch" and adj.eligible_batches == [2024, 2025]
+    assert adj.name == "batch" and adj.eligible_batches == [2024, 2025] and not adj.info
     assert adj.batch_year == 2026
-    # Included, or no batch info: no penalty.
+    # With the filter off: an info line worth 0 points.
+    value, breakdown = score(
+        _profile(batch_year=2026),
+        _listing(eligible_batches=frozenset({2024, 2025})),
+        current_weights(),
+    )
+    assert value == base
+    (adj,) = breakdown.adjustments
+    assert adj.info and adj.points == 0
+    # Included, or no batch info: nothing.
     for batches in (frozenset({2026}), frozenset()):
         assert score(
-            _profile(batch_year=2026), _listing(eligible_batches=batches), current_weights()
-        )[0] == base
+            _profile(batch_year=2026, batch_filter=True),
+            _listing(eligible_batches=batches),
+            current_weights(),
+        )[1].adjustments == []
+
+
+BOTH = {"experience_max_years": 0, "batch_year": 2026, "batch_filter": True}
+BOTH_LISTING = {"experience_min_years": 5, "eligible_batches": frozenset({2024})}
+
+
+@pytest.mark.parametrize(
+    ("base", "expected"),
+    [
+        (80, [("experience", -15), ("batch", -15)]),  # 50
+        (20, [("experience", -15), ("batch", -5)]),  # cut to 0
+        (10, [("experience", -10)]),  # nothing left: no zero-point batch line
+        (0, []),
+    ],
+)
+def test_both_penalties(base: int, expected: list[tuple[str, int]]) -> None:
+    adjustments = level_adjustments(_profile(**BOTH), _listing(**BOTH_LISTING), base)
+    assert [(a.name, a.points) for a in adjustments] == expected
+    assert base + sum(a.points for a in adjustments) >= 0
+    assert all(a.points < 0 for a in adjustments)
 
 
 def test_both_penalties_never_go_below_zero() -> None:
-    profile = ScoringProfile(frozenset(), None, ("Chef",), experience_max_years=0,
-                             batch_year=2026)
+    profile = ScoringProfile(frozenset(), None, ("Chef",), **BOTH)
     listing = ScoringListing("Backend Developer", frozenset({"go"}), "v", frozenset(),
-                             experience_min_years=5, eligible_batches=frozenset({2024}))
+                             **BOTH_LISTING)
     value, breakdown = score(profile, listing, current_weights())
-    assert value == 0 == breakdown.total
-    assert all(a.points <= 0 for a in breakdown.adjustments)
+    assert value == breakdown.total >= 0
+    assert all(a.points < 0 for a in breakdown.adjustments)
 
 
 def test_algo_1_breakdown_without_adjustments_is_still_valid() -> None:
@@ -402,14 +458,15 @@ async def test_recompute_stores_the_adjusted_score_and_its_reason(
 ) -> None:
     ids = await _levels_pool(engine, db)
     owner, headers = student
-    _set_levels(db, owner, experience=1, batch_year=2026)
+    _set_levels(db, owner, experience=1, batch_year=2026, batch_filter=True)
     await mark(engine, owner)
     await recompute(owner)
     body = (
         await client.get(f"/api/v1/listings/{ids['three_2025']}/match", headers=headers)
     ).json()
     assert body["source"] == "stored"
-    names = {a["name"]: a["points"] for a in body["breakdown"]["adjustments"]}
-    assert names == {"experience": -10, "batch": -15} or body["score"] == 0
     components = sum(c["points"] for c in body["breakdown"]["components"])
-    assert body["score"] == components + sum(names.values())
+    assert components > 25  # room for both penalties in full
+    names = {a["name"]: a["points"] for a in body["breakdown"]["adjustments"]}
+    assert names == {"experience": -10, "batch": -15}
+    assert body["score"] == components - 25

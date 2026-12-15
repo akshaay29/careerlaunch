@@ -2,6 +2,7 @@
 re-collect refreshes them, and the one-off backfill fills Listings stored before them."""
 
 import uuid
+from datetime import timedelta
 from typing import Any
 
 import psycopg
@@ -171,11 +172,31 @@ def test_board_labels_pass_seniority() -> None:
 # --------------------------------------------------------------------------- backfill
 
 
-def _null_levels(db: ListingDb) -> None:
+def _unextract(db: ListingDb, *ids: uuid.UUID) -> None:
+    """As a Listing stored before 0023: no values, never extracted."""
+    where = "WHERE id = ANY(%s)" if ids else ""
     db.execute(
         "UPDATE app.listings SET experience_min_years = NULL, experience_max_years = NULL, "
-        "eligible_batches = NULL"
+        f"eligible_batches = NULL, levels_source = NULL {where}",
+        (list(ids),) if ids else None,
     )
+
+
+def _source(db: ListingDb, listing_id: uuid.UUID) -> str | None:
+    return db.execute("SELECT levels_source FROM app.listings WHERE id = %s", (listing_id,))[0][0]
+
+
+def _recompute_keys(db: ListingDb) -> list[str]:
+    return [
+        k for (k,) in db.execute(
+            "SELECT key FROM app.job_outbox WHERE task = 'matching.recompute' ORDER BY key"
+        )
+    ]
+
+
+async def test_ingest_marks_the_row_ingest(engine: AsyncEngine, listing_db: ListingDb) -> None:
+    listing_id = await _ingest(engine, draft(10, title="SDE", job_type=None, description="x"))
+    assert _source(listing_db, listing_id) == "ingest"
 
 
 async def test_backfill_reads_the_search_lexemes(
@@ -187,23 +208,53 @@ async def test_backfill_reads_the_search_lexemes(
     )))
     b = await _ingest(engine, draft(12, **base, description="At least 3 years of experience."))
     c = await _ingest(engine, draft(13, **base, description="Build APIs."))
-    d = await _ingest(engine, draft(14, **base, description="Freshers welcome!"))
-    _null_levels(listing_db)
+    d = await _ingest(engine, draft(14, **base, description="Freshers need not apply."))
+    _unextract(listing_db)
 
     result = await service.backfill_levels()
-    assert result.seen == 4 and result.updated == 3 and not result.continued
-    assert _levels(listing_db, a) == (0, 2, [2025, 2026])
+    assert result.seen == 4 and result.updated == 4 and not result.continued
+    # Lexeme mode: numbers only, no batches, no description markers ("need not" is gone).
+    assert _levels(listing_db, a) == (0, 2, None)
     assert _levels(listing_db, b) == (3, None, None)
     assert _levels(listing_db, c) == (None, None, None)
-    assert _levels(listing_db, d) == (0, None, None)
-    # A repeat rewrites nothing.
+    assert _levels(listing_db, d) == (None, None, None)
+    assert {_source(listing_db, i) for i in (a, b, c, d)} == {"lexeme"}
+    # A repeat finds nothing to do.
     again = await service.backfill_levels()
-    assert again.updated == 0
+    assert again.seen == 0 and again.updated == 0
     events = listing_db.execute(
         "SELECT counts FROM app.ops_events WHERE kind = 'listings.levels_backfilled' "
         "ORDER BY created_at"
     )
-    assert [e[0]["updated"] for e in events] == [3, 0]
+    assert [e[0]["updated"] for e in events] == [4, 0]
+
+
+async def test_backfill_never_touches_an_ingested_row(
+    engine: AsyncEngine, listing_db: ListingDb
+) -> None:
+    base = {"title": "Software Engineer", "job_type": "full_time"}
+    done = await _ingest(engine, draft(15, **base, description="2025 batch. 1-2 years of experience."))
+    todo = await _ingest(engine, draft(16, **base, description="4+ years of experience."))
+    _unextract(listing_db, todo)
+    result = await service.backfill_levels()
+    assert result.seen == 1
+    assert _levels(listing_db, done) == (1, 2, [2025])
+    assert _source(listing_db, done) == "ingest"
+    assert _levels(listing_db, todo) == (4, None, None)
+
+
+async def test_backfill_publishes_so_every_student_is_rescored(
+    engine: AsyncEngine, accounts: AccountFactory, listing_db: ListingDb
+) -> None:
+    student = accounts.create()
+    listing_db.execute(
+        "INSERT INTO app.match_state (owner_id) VALUES (%s) ON CONFLICT DO NOTHING", (student,)
+    )
+    await _ingest(engine, draft(17, title="SDE", job_type=None, description="2+ years experience"))
+    listing_db.execute("DELETE FROM app.job_outbox")
+    _unextract(listing_db)
+    await service.backfill_levels()
+    assert _recompute_keys(listing_db) == [f"matching.recompute:student:{student}"]
 
 
 async def test_backfill_uses_a_manual_listings_own_description(
@@ -218,9 +269,12 @@ async def test_backfill_uses_a_manual_listings_own_description(
         )
         await session.commit()
     assert _levels(listing_db, listing_id) == (1, 2, [2025])
-    _null_levels(listing_db)
+    _unextract(listing_db)
+    listing_db.execute("DELETE FROM app.job_outbox")
     await service.backfill_levels()
+    # Its full text (not lexemes), so batches too; and the owner is marked stale.
     assert _levels(listing_db, listing_id) == (1, 2, [2025])
+    assert _recompute_keys(listing_db) == [f"matching.recompute:student:{student}"]
 
 
 async def test_backfill_continues_with_a_cursor(
@@ -229,7 +283,7 @@ async def test_backfill_continues_with_a_cursor(
     base = {"title": "Software Engineer", "job_type": "full_time",
             "description": "2+ years of experience."}
     ids = sorted([await _ingest(engine, draft(20 + n, **base)) for n in range(5)])
-    _null_levels(listing_db)
+    _unextract(listing_db)
     result = await service.backfill_levels(batch=2, budget=0)
     assert result.seen == 2 and result.continued and result.cursor == ids[1]
     rows = listing_db.execute(
@@ -244,36 +298,89 @@ async def test_backfill_continues_with_a_cursor(
     assert all(_levels(listing_db, i)[0] == 2 for i in ids)
 
 
-async def test_set_levels_skips_a_row_seen_since_the_read(
+async def test_set_levels_skips_a_row_ingested_since_the_read(
     engine: AsyncEngine, listing_db: ListingDb
 ) -> None:
     listing_id = await _ingest(engine, draft(30, title="Software Engineer", job_type=None,
                                              description="2+ years of experience."))
+    _unextract(listing_db)
     async with AsyncSession(engine) as session:
         (row,) = await repo.levels_rows(session, after=None, limit=10)
-        listing_db.execute(
-            "UPDATE app.listings SET last_seen_at = last_seen_at + interval '1 second'"
-        )
-        await repo.set_levels(session, [{
-            "id": row.id, "last_seen_at": row.last_seen_at, "experience_min_years": 9,
+    # An ingest extracts it in between.
+    await _ingest(engine, draft(30, title="Software Engineer", job_type=None,
+                                description="2+ years of experience."))
+    async with AsyncSession(engine) as session:
+        written = await repo.set_levels(session, [{
+            "id": row.id, "experience_min_years": 9,
             "experience_max_years": None, "eligible_batches": None,
         }])
         await session.commit()
+    assert written == set()
     assert _levels(listing_db, listing_id)[0] == 2
+    assert _source(listing_db, listing_id) == "ingest"
 
 
-def test_migration_queues_the_backfill_once(clean_jobs: str) -> None:
+async def test_sweep_enqueues_only_while_rows_are_pending(
+    engine: AsyncEngine, listing_db: ListingDb
+) -> None:
+    listing_id = await _ingest(engine, draft(31, title="SDE", job_type=None, description="x"))
+
+    def backfills() -> list[str]:
+        return [k for (k,) in listing_db.execute(
+            "SELECT key FROM app.job_outbox WHERE task = 'listings.backfill_levels'"
+        )]
+
+    assert await service.sweep_levels() is False  # nothing to do
+    _unextract(listing_db, listing_id)
+    assert await service.sweep_levels() is True
+    (key,) = backfills()
+    assert key.startswith("listings.backfill_levels:system:0:")
+    # One already waiting: no second.
+    assert await service.sweep_levels() is False
+    assert len(backfills()) == 1
+    listing_db.execute("DELETE FROM app.job_outbox")
+    await service.backfill_levels()
+    assert await service.sweep_levels() is False
+
+
+async def test_a_failed_chain_is_recorded_and_swept_again(
+    engine: AsyncEngine, listing_db: ListingDb
+) -> None:
+    listing_id = await _ingest(engine, draft(32, title="SDE", job_type=None, description="x"))
+    _unextract(listing_db, listing_id)
+    await service.levels_backfill_failed(after_id=listing_id)
+    events = listing_db.execute(
+        "SELECT entity_id FROM app.ops_events WHERE kind = 'listings.levels_backfill_failed'"
+    )
+    assert events == [(listing_id,)]
+    # The unmarked row is still to do, so the next sweep starts the chain again.
+    assert await service.sweep_levels() is True
+
+
+def test_the_final_failure_hook_is_registered() -> None:
+    from app.modules.listings import tasks
+
+    assert tasks._backfill_exhausted is not None
+    assert tasks.LEVELS_SWEEP == "listings.levels_sweep"
+
+
+def test_migration_schedules_the_sweep_and_queues_nothing(clean_jobs: str) -> None:
     cfg = alembic_config()
-    command.downgrade(cfg, "0022_multi_source")
-    command.upgrade(cfg, "head")
+    try:
+        command.downgrade(cfg, "0022_multi_source")
+    finally:
+        command.upgrade(cfg, "head")
     with psycopg.connect(to_libpq_url(clean_jobs)) as conn:
-        rows = conn.execute(
-            "SELECT task, key, queue, args FROM app.job_outbox "
-            "WHERE task = 'listings.backfill_levels'"
+        outbox = conn.execute(
+            "SELECT count(*) FROM app.job_outbox WHERE task LIKE 'listings.%%levels%%'"
+        ).fetchone()
+        schedule = conn.execute(
+            "SELECT owner_id, paused, \"interval\", next_run_at > now() + interval '59 minutes' "
+            "FROM app.schedules WHERE kind = 'listings.levels_sweep'"
         ).fetchall()
-    assert rows == [
-        ("listings.backfill_levels", "listings.backfill_levels:system:0", "default", {}),
-    ]
+    assert outbox == (0,)
+    # Not due before the old release is gone (its scheduler would pause an unknown kind).
+    assert schedule == [(None, False, timedelta(hours=1), True)]
 
 
 def test_check_constraints(listing_db: ListingDb) -> None:
@@ -289,6 +396,10 @@ def test_check_constraints(listing_db: ListingDb) -> None:
         "eligible_batches = '{}'",
         "eligible_batches = '{1999}'",
         "eligible_batches = '{2020,NULL}'",
+        "eligible_batches = '{2026,2025}'",  # not sorted
+        "eligible_batches = '{2025,2025}'",  # not distinct
+        "eligible_batches = '{2020,2021,2022,2023,2024,2025,2026,2027,2028,2030,2029}'",
+        "levels_source = 'guess'",
     )
     for assignment in bad:
         with pytest.raises(psycopg.errors.CheckViolation):

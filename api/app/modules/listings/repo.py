@@ -80,7 +80,7 @@ _UPSERT = text(
         id, source, source_job_id, url, title, company, location, job_type,
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
-        experience_min_years, experience_max_years, eligible_batches
+        experience_min_years, experience_max_years, eligible_batches, levels_source
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -97,7 +97,8 @@ _UPSERT = text(
         CAST(:fingerprint AS text),
         CAST(:experience_min_years AS smallint),
         CAST(:experience_max_years AS smallint),
-        CAST(:eligible_batches AS smallint[])
+        CAST(:eligible_batches AS smallint[]),
+        'ingest'
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -138,6 +139,10 @@ _UPSERT = text(
         eligible_batches = CASE WHEN {_AUTH} AND (CAST(:description AS text) <> ''
                                                   OR EXCLUDED.eligible_batches IS NOT NULL)
                                 THEN EXCLUDED.eligible_batches ELSE l.eligible_batches END,
+        -- Read from a full description: the backfill never touches the row again. A refresh
+        -- without one leaves the marker (a never-extracted row stays the backfill's).
+        levels_source = CASE WHEN {_AUTH} AND CAST(:description AS text) <> ''
+                             THEN 'ingest' ELSE l.levels_source END,
         collected_by = CASE
             WHEN CAST(:contributes AS boolean) AND l.visibility_owner_id IS NOT NULL
             THEN EXCLUDED.collected_by
@@ -1589,7 +1594,7 @@ _LEVELS_ROWS = text(
                WHERE p.w = 'D'
            ), '[]'::jsonb) AS lexemes
     FROM listings l
-    WHERE l.id > CAST(:after AS uuid)
+    WHERE l.levels_source IS NULL AND l.id > CAST(:after AS uuid)
     ORDER BY l.id
     LIMIT :limit
     """
@@ -1599,8 +1604,8 @@ _LEVELS_ROWS = text(
 async def levels_rows(
     session: AsyncSession, *, after: uuid.UUID | None, limit: int
 ) -> list[LevelsRow]:
-    """The next ``limit`` Listings by id after ``after`` (expired ones too: a Listing seen
-    again comes back with its values)."""
+    """The next ``limit`` never-extracted Listings (``levels_source`` NULL) by id after
+    ``after`` (expired ones too: a Listing seen again comes back with its values)."""
     rows = (
         await session.execute(
             _LEVELS_ROWS,
@@ -1629,15 +1634,31 @@ _SET_LEVELS = text(
     UPDATE listings
     SET experience_min_years = CAST(:experience_min_years AS smallint),
         experience_max_years = CAST(:experience_max_years AS smallint),
-        eligible_batches = CAST(:eligible_batches AS smallint[])
-    WHERE id = :id AND last_seen_at = :last_seen_at
+        eligible_batches = CAST(:eligible_batches AS smallint[]),
+        levels_source = 'lexeme'
+    WHERE id = :id AND levels_source IS NULL
+    RETURNING id
     """
 )
 
 
-async def set_levels(session: AsyncSession, values: Sequence[dict[str, Any]]) -> None:
-    """Write each ``{id, last_seen_at, experience_min_years, experience_max_years,
-    eligible_batches}``; a row upserted since it was read (``last_seen_at`` moved) is left
-    to its fresher ingest."""
-    if values:
-        await session.execute(_SET_LEVELS, list(values))
+async def set_levels(
+    session: AsyncSession, values: Sequence[dict[str, Any]]
+) -> set[uuid.UUID]:
+    """Write each ``{id, experience_min_years, experience_max_years, eligible_batches}`` and
+    mark the row ``lexeme``; a row an ingest has extracted since it was read
+    (``levels_source`` set) is left alone. Returns the ids written."""
+    written: set[uuid.UUID] = set()
+    for value in values:
+        row = (await session.execute(_SET_LEVELS, dict(value))).first()
+        if row is not None:
+            written.add(row.id)
+    return written
+
+
+_PENDING_LEVELS = text("SELECT EXISTS (SELECT 1 FROM listings WHERE levels_source IS NULL)")
+
+
+async def has_pending_levels(session: AsyncSession) -> bool:
+    """Whether any Listing has never been extracted (the sweep's question)."""
+    return bool((await session.execute(_PENDING_LEVELS)).scalar_one())

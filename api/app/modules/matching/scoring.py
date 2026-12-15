@@ -75,9 +75,10 @@ class ScoringProfile:
     vocab_version: str | None
     role_titles: tuple[str, ...]
     # Preferences (spec-experience-and-batch-filter): the experience bucket (None = Any) and
-    # the graduation year (None = not stated).
+    # the graduation year (None = not stated); the batch penalty only with the batch filter.
     experience_max_years: int | None = None
     batch_year: int | None = None
+    batch_filter: bool = False
 
 
 @dataclass(frozen=True)
@@ -228,30 +229,43 @@ def level_adjustments(
 ) -> list[ScoreAdjustment]:
     """The experience and batch penalties (algo 2), cut so the score never goes below 0.
     Unknown values (no bucket, no graduation year, a Listing that states nothing) never
-    penalise."""
+    penalise, and a penalty cut to nothing is left out. The batch penalty applies only with
+    the Student's batch filter on; with it off a batch mismatch is an ``info`` line worth 0
+    points."""
     adjustments: list[ScoreAdjustment] = []
     left = base
     want, have = listing.experience_min_years, profile.experience_max_years
     if want is not None and have is not None and want > have:
         points = min(EXPERIENCE_PENALTY_MAX, EXPERIENCE_PENALTY_PER_YEAR * (want - have), left)
-        left -= points
-        adjustments.append(
-            ScoreAdjustment(
-                name="experience",
-                points=-points,
-                listing_min_years=want,
-                student_max_years=have,
+        if points > 0:
+            left -= points
+            adjustments.append(
+                ScoreAdjustment(
+                    name="experience",
+                    points=-points,
+                    listing_min_years=want,
+                    student_max_years=have,
+                )
             )
-        )
     batches = sorted(listing.eligible_batches)
     if profile.batch_year is not None and batches and profile.batch_year not in batches:
-        points = min(BATCH_PENALTY, left)
-        adjustments.append(
-            ScoreAdjustment(
-                name="batch",
-                points=-points,
-                eligible_batches=batches,
-                batch_year=profile.batch_year,
+        if not profile.batch_filter:
+            adjustments.append(
+                ScoreAdjustment(
+                    name="batch",
+                    points=0,
+                    info=True,
+                    eligible_batches=batches,
+                    batch_year=profile.batch_year,
+                )
             )
-        )
+        elif (points := min(BATCH_PENALTY, left)) > 0:
+            adjustments.append(
+                ScoreAdjustment(
+                    name="batch",
+                    points=-points,
+                    eligible_batches=batches,
+                    batch_year=profile.batch_year,
+                )
+            )
     return adjustments

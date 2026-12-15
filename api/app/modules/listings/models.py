@@ -79,6 +79,9 @@ class Listing(Base):
     experience_min_years: Mapped[int | None] = mapped_column(SmallInteger)
     experience_max_years: Mapped[int | None] = mapped_column(SmallInteger)
     eligible_batches: Mapped[list[int] | None] = mapped_column(ARRAY(SmallInteger))
+    # Where those values came from: "ingest" (full text), "lexeme" (the backfill), NULL =
+    # never extracted (the backfill's to do).
+    levels_source: Mapped[str | None] = mapped_column(Text)
 
 
 class ProviderRun(Base):
