@@ -13,6 +13,7 @@ import {
   WHY_BUTTON_LABEL,
   componentLabel,
   componentLine,
+  dampedSkillsNote,
   matchScoreIds,
   mergeScores,
   noSkillsNote,
@@ -86,4 +87,30 @@ test("mergeScores adds a batch by id", () => {
     { listing_id: "c", score: 90, source: "stored" },
   ];
   assert.deepEqual(mergeScores({ a: 70, b: 10 }, items), { a: 70, b: 40, c: 90 });
+});
+
+test("a short skill list explains the damped skills points", () => {
+  const skillsOf = (...ids: string[]) => ids.map((id) => ({ id, label: id }));
+  const skills = (points: number, undamped: number | null) => ({
+    components: [
+      { name: "skills" as const, points, max_points: 70, undamped_points: undamped },
+      { name: "text" as const, points: 20, max_points: 30 },
+    ],
+  });
+  assert.equal(
+    dampedSkillsNote({ ...skills(47, 70), matched_skills: skillsOf("python", "sql"), missing_skills: [] }),
+    "This job lists only 2 skills, so a full match counts for less: 47 of 70 points instead of 70.",
+  );
+  assert.equal(
+    dampedSkillsNote({ ...skills(18, 35), matched_skills: skillsOf("go"), missing_skills: skillsOf("k8s") }),
+    "This job lists only 2 skills, so a match counts for less: 18 of 70 points instead of 35.",
+  );
+  assert.equal(
+    dampedSkillsNote({ ...skills(70, null), matched_skills: skillsOf("go"), missing_skills: [] }),
+    null,
+  );
+  assert.equal(
+    dampedSkillsNote({ ...skills(30, 30), matched_skills: skillsOf("go"), missing_skills: [] }),
+    null,
+  );
 });

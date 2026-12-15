@@ -57,6 +57,7 @@ import {
   cleanLocation,
   clearFilters,
   controlsFromSearch,
+  emptyFeedSummary,
   feedChanged,
   feedEmptyMessage,
   feedHref,
@@ -67,6 +68,7 @@ import {
   hiddenNotice,
   isFiltered,
   levelsNarrow,
+  lowerThresholdLabel,
   SHOW_ALL_LEVELS_LABEL,
   showAllLevels,
   toggleSource,
@@ -834,6 +836,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const notice = feedNotice(state);
   const shownThreshold = sliderValue ?? threshold;
   const filtered = isFiltered(controls, level);
+  const empty = emptyFeedSummary(controls, level, { threshold, hiddenBelow, state });
   return (
     <div className="flex flex-col gap-5" data-testid="feed">
       <ApifyBanner />
@@ -910,7 +913,59 @@ export function FeedView({ controls }: { controls: FeedControls }) {
             icon={Inbox}
             role="status"
             data-testid="feed-empty"
-            description={feedEmptyMessage(state, hiddenBelow, filtered)}
+            description={empty.message}
+            action={
+              empty.showAllLevels ||
+              empty.clearFilters ||
+              empty.showBelow ||
+              empty.lowerThreshold ? (
+                <>
+                  {empty.showAllLevels ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={() => navigate(showAllLevels(controls))}
+                      data-testid="feed-empty-show-all-levels"
+                    >
+                      {SHOW_ALL_LEVELS_LABEL}
+                    </Button>
+                  ) : null}
+                  {empty.showBelow ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => navigate({ ...controls, showBelow: true })}
+                      data-testid="feed-empty-show-below"
+                    >
+                      {SHOW_BELOW_LABEL}
+                    </Button>
+                  ) : null}
+                  {empty.lowerThreshold ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => thumbRef.current?.focus()}
+                      data-testid="feed-empty-lower-threshold"
+                    >
+                      {lowerThresholdLabel(threshold)}
+                    </Button>
+                  ) : null}
+                  {empty.clearFilters ? (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => navigate(clearFilters(controls))}
+                      data-testid="feed-empty-clear-filters"
+                    >
+                      Clear filters
+                    </Button>
+                  ) : null}
+                </>
+              ) : undefined
+            }
           />
         ) : (
           // Keyed by the controls these results are for: new results stagger in again; a

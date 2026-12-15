@@ -3,8 +3,11 @@
 import type { Feed, FeedItem, FeedLevelFilter, GetFeedData } from "../api/types.gen.ts";
 import { FEED_PATH } from "./auth-paths.ts";
 import {
+  EXPERIENCE_CHOICES,
   type ExperienceChoice,
+  HIDE_UNSTATED_LABEL,
   NO_LEVEL_FILTER,
+  batchToggleLabel,
   experienceChoice,
   isExperienceChoice,
   levelFilterActive,
@@ -393,6 +396,79 @@ export function feedEmptyMessage(
   if (state === "setup_needed") return SETUP_NEEDED_MESSAGE;
   if (hiddenBelowThreshold) return BELOW_THRESHOLD_EMPTY_MESSAGE;
   return filtered ? FILTERED_EMPTY_MESSAGE : NOTHING_TO_RANK_MESSAGE;
+}
+
+/**
+ * The bar's labels of the filters that narrow the feed, in bar order: job types, Sources,
+ * "Remote", the location in quotes, then the level filters shown ("Fresher", "Hide jobs that
+ * don't state experience", "Only my batch (2027)"). The sort is no filter.
+ */
+export function activeFilterNames(
+  controls: FeedControls,
+  level: FeedLevelFilter | null | undefined,
+): string[] {
+  const names: string[] = [];
+  for (const type of FEED_JOB_TYPES) if (controls.types.includes(type.value)) names.push(type.label);
+  for (const group of FEED_SOURCE_GROUPS) {
+    if (controls.sources.includes(group.value)) names.push(group.label);
+  }
+  if (controls.remote) names.push("Remote");
+  const location = cleanLocation(controls.location);
+  if (location !== "") names.push(`“${location}”`);
+  const shown = barLevel(controls, level);
+  if (shown.experience !== "any") {
+    names.push(EXPERIENCE_CHOICES.find((c) => c.value === shown.experience)?.label ?? "");
+  }
+  if (shown.hideUnstated) names.push(HIDE_UNSTATED_LABEL);
+  const batch = shown.batch ? batchToggleLabel(shown.batchYear) : null;
+  if (batch) names.push(batch);
+  return names.filter((name) => name !== "");
+}
+
+export const LOWER_THRESHOLD_LABEL = "Lower your threshold";
+
+/** "Lower your threshold (70)": the button names the current threshold. */
+export function lowerThresholdLabel(threshold: number): string {
+  return `${LOWER_THRESHOLD_LABEL} (${threshold})`;
+}
+
+/** What an empty, ranked feed offers: its message and which way-out buttons apply. */
+export type EmptyFeedSummary = {
+  message: string;
+  showAllLevels: boolean;
+  clearFilters: boolean;
+  showBelow: boolean;
+  lowerThreshold: boolean;
+};
+
+/**
+ * The empty state of a ranked (ready or provisional) feed. With filters set it names them and
+ * the threshold: "No jobs match Fresher + Only my batch (2027) at your threshold of 70."
+ * (with the below-threshold toggle on, the threshold is left out: it hides nothing). Buttons
+ * are offered only when they would change something: "Show all levels" when a level filter
+ * narrows, "Clear filters" when one is set, "Show below my threshold" when Listings are hidden
+ * below it, and "Lower your threshold (70)" while the toggle is off and the threshold is
+ * above 0.
+ */
+export function emptyFeedSummary(
+  controls: FeedControls,
+  level: FeedLevelFilter | null | undefined,
+  { threshold, hiddenBelow, state }: { threshold: number; hiddenBelow: boolean; state: Feed["state"] },
+): EmptyFeedSummary {
+  const names = activeFilterNames(controls, level);
+  const thresholdApplies = !controls.showBelow && threshold > 0;
+  const atThreshold = thresholdApplies ? ` at your threshold of ${threshold}` : "";
+  const message =
+    names.length > 0
+      ? `No jobs match ${names.join(" + ")}${atThreshold}.`
+      : feedEmptyMessage(state, hiddenBelow, false);
+  return {
+    message,
+    showAllLevels: levelsNarrow(controls, level),
+    clearFilters: hasActiveFilters(controls),
+    showBelow: thresholdApplies && hiddenBelow,
+    lowerThreshold: thresholdApplies,
+  };
 }
 
 /** Whether a further page no longer fits the one shown (its state or threshold changed), so

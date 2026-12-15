@@ -5180,6 +5180,7 @@
           "name": {
             "type": "string",
             "enum": [
+              "level_fit",
               "experience",
               "batch"
             ],
@@ -5187,7 +5188,7 @@
           },
           "points": {
             "type": "integer",
-            "maximum": 0.0,
+            "maximum": 100.0,
             "minimum": -100.0,
             "title": "Points"
           },
@@ -5236,6 +5237,16 @@
               }
             ],
             "title": "Batch Year"
+          },
+          "inferred": {
+            "type": "boolean",
+            "title": "Inferred",
+            "default": false
+          },
+          "internship": {
+            "type": "boolean",
+            "title": "Internship",
+            "default": false
           }
         },
         "type": "object",
@@ -5244,7 +5255,7 @@
           "points"
         ],
         "title": "ScoreAdjustment",
-        "description": "A penalty taken off the components' points (``points`` is 0 or negative).\n\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points with my batch filter on; with it off an\n  ``info`` line worth 0 points).\n\nA penalty never takes the score below 0, so it may be smaller than the rule says; one\ncut to nothing is left out. Only ``info`` lines have 0 points."
+        "description": "A bonus or penalty on top of the components' points.\n\n* ``level_fit`` (algo 3, ``points`` above 0): the Listing fits my level: it asks for\n  ``listing_min_years`` years, within my bucket ``student_max_years``, or (asking for none)\n  it is an ``internship``. ``inferred``: my experience is Any, so the bucket (Fresher) was\n  inferred from my recent graduation year. 10 points, capped at a score of 100.\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points with my batch filter on; with it off an\n  ``info`` line worth 0 points).\n\nA penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller\nthan the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points."
       },
       "ScoreBreakdown": {
         "properties": {
@@ -5300,7 +5311,7 @@
           "components"
         ],
         "title": "ScoreBreakdown",
-        "description": "Why a Listing scored what it did. The components' ``points`` plus the\n``adjustments``' (negative) points sum to the score. Skills are sorted by label:\n``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones\nthey do not."
+        "description": "Why a Listing scored what it did. The components' ``points`` plus the\n``adjustments``' points (a ``level_fit`` bonus, negative penalties) sum to the score. Skills are sorted by label:\n``matched_skills`` are the Listing's skills the Student has, ``missing_skills`` the ones\nthey do not."
       },
       "ScoreComponent": {
         "properties": {
@@ -5323,6 +5334,19 @@
             "maximum": 100.0,
             "minimum": 0.0,
             "title": "Max Points"
+          },
+          "undamped_points": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undamped Points"
           }
         },
         "type": "object",
