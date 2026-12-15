@@ -27,6 +27,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -43,8 +44,8 @@ from app.core.events import (
 )
 from app.core.jobs import DEFAULT_QUEUE, PRIORITY_QUEUE, enqueue, job_pending
 from app.core.ops import record_event, record_event_once
+from app.modules.listings import dedupe, places
 from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import places
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo
 from app.modules.matching.schemas import MatchSource, ScoreBreakdown
@@ -92,6 +93,14 @@ class ScoreItem:
 # later, or graduated last year, counts as a Fresher for the level-fit bonus.
 FRESHER_INFERRED_YEARS = 0
 RECENT_GRADUATE_YEARS = 1
+# The graduation-year inference dates "today" in India (the product's market), so the year
+# rolls over at midnight IST, not UTC.
+INFERENCE_ZONE = ZoneInfo("Asia/Kolkata")
+
+
+def inference_today() -> date:
+    """Today in :data:`INFERENCE_ZONE`."""
+    return utcnow().astimezone(INFERENCE_ZONE).date()
 
 
 def inferred_level_years(preferences: Preferences | None, today: date) -> int | None:
@@ -113,11 +122,12 @@ def build_profile(
 ) -> ScoringProfile:
     """The :class:`ScoringProfile` of a loaded Skill Profile and Preferences (either may be
     None): the one profile builder of the endpoint and the recompute job. ``today`` (UTC by
-    default) dates the graduation-year inference (:func:`inferred_level_years`)."""
+    default: :func:`inference_today`, Asia/Kolkata) dates the graduation-year inference
+    (:func:`inferred_level_years`)."""
     # Array elements may be NULL; drop them (and empty strings) so the scorer never sees one.
     skills = {s for s in profile_service.effective_skills(skill_profile) if s}
     roles = preferences.role_titles if preferences is not None else []
-    day = today if today is not None else utcnow().date()
+    day = today if today is not None else inference_today()
     return ScoringProfile(
         skills=frozenset(skills),
         vocab_version=skill_profile.vocab_version if skill_profile is not None else None,
@@ -358,15 +368,26 @@ RESCORE_REASON = "algo_upgrade"
 
 
 async def rescore_outdated() -> int:
-    """The hourly ``matching.rescore_sweep`` job (migration 0024, spec-feed-quality): every
-    Student with a stored score of an older algorithm than :data:`ALGO_VERSION` is marked
-    stale on the ``default`` queue (reason ``algo_upgrade``), so a formula change re-scores
-    everyone once, from the new code. A Student whose job is still pending is folded by its
-    queueing lock; once every score is current this does nothing. Returns owners marked."""
+    """The hourly ``matching.rescore_sweep`` job (migration 0024, spec-feed-quality). Marks
+    stale on the ``default`` queue (reason ``algo_upgrade``), so they are re-scored once
+    from the new code:
+
+    * every Student with a stored score of an older algorithm than :data:`ALGO_VERSION`
+      (one ``EXISTS`` probe when there is none);
+    * every Student whose stored scores carry the inferred-Fresher bonus that no longer
+      holds (the graduation year fell out of range at the IST year rollover).
+
+    While the quality backfill still has Listings to refine it does nothing: their job types
+    may still change, and scoring now would score everyone twice. A Student whose job is
+    still pending is folded by its queueing lock. Returns owners marked."""
     async with get_sessionmaker()() as session:
-        owners = await repo.owners_with_older_scores(session, ALGO_VERSION)
+        if await listings_service.quality_pending(session):
+            return 0
+        owners = set(await repo.owners_with_older_scores(session, ALGO_VERSION))
+        recent_year = inference_today().year - RECENT_GRADUATE_YEARS
+        owners.update(await repo.owners_with_lapsed_inference(session, recent_year))
         marked = await mark_stale(
-            session, owner_ids=owners, reason=RESCORE_REASON, priority=False
+            session, owner_ids=sorted(owners), reason=RESCORE_REASON, priority=False
         )
         await session.commit()
     return marked
@@ -721,7 +742,9 @@ def location_matches(location: str | None, term: str) -> bool:
     if _contains(location, term):
         return True
     aliases = places.city_aliases(term)
-    return bool(aliases) and places.alias_regex(aliases).search(location or "") is not None
+    if not aliases:
+        return False
+    return places.alias_regex(aliases).search(places.fold(location or "")) is not None
 
 
 def _level_matches(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
@@ -758,15 +781,21 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
 
 
 def _copy_rank(item: listings_service.BrowseItem, value: int) -> tuple:
-    """The duplicate collapse's order (the twin of ``repo._not_shadowed``): pinned, the
-    Source's precedence, the score, the newest ``first_seen_at``, the larger id."""
+    """The duplicate collapse's order (the twin of ``repo._not_shadowed``): the score, the
+    Source's precedence, the newest ``first_seen_at``, the larger id."""
     listing = item.listing
     return (
-        listing.pin_count > 0,
-        fingerprints.precedence(listing.source) or 0,
         value,
+        fingerprints.precedence(listing.source) or 0,
         listing.first_seen_at,
         listing.id,
+    )
+
+
+def _same_posting(a: listings_service.BrowseItem, b: listings_service.BrowseItem) -> bool:
+    x, y = a.listing, b.listing
+    return dedupe.same_posting(
+        x.source, x.fingerprint, x.location, y.source, y.fingerprint, y.location
     )
 
 
@@ -775,12 +804,13 @@ def collapse_duplicates(
     scored: dict[uuid.UUID, int],
     *,
     min_score: int | None,
-    shown_at: int | None = None,
+    pinned: frozenset[uuid.UUID] | set[uuid.UUID] = frozenset(),
 ) -> list[listings_service.BrowseItem]:
     """The Python twin of ``repo._not_shadowed`` over ``items`` (already filtered): an item
-    is dropped when it has no pin, has a fingerprint, and another item with that fingerprint
-    (scoring at least ``min_score``) ranks above it (:func:`_copy_rank`), or, with
-    ``shown_at``, scores at least that. Order is kept."""
+    is dropped when it has a fingerprint, is not in ``pinned`` (the viewer's saved
+    Listings), and another copy of the same posting (``dedupe.same_posting``), not pinned
+    and scoring at least ``min_score``, ranks above it (:func:`_copy_rank`). Order is
+    kept."""
     groups: dict[str, list[listings_service.BrowseItem]] = {}
     for item in items:
         if item.listing.fingerprint is not None:
@@ -788,20 +818,18 @@ def collapse_duplicates(
     kept: list[listings_service.BrowseItem] = []
     for item in items:
         listing = item.listing
-        if listing.fingerprint is None or listing.pin_count > 0:
+        if listing.fingerprint is None or listing.id in pinned:
             kept.append(item)
             continue
         mine = _copy_rank(item, scored[listing.id])
-        shadowed = False
-        for other in groups[listing.fingerprint]:
-            if other is item:
-                continue
-            value = scored[other.listing.id]
-            if min_score is not None and value < min_score:
-                continue
-            if _copy_rank(other, value) > mine or (shown_at is not None and value >= shown_at):
-                shadowed = True
-                break
+        shadowed = any(
+            other is not item
+            and other.listing.id not in pinned
+            and (min_score is None or scored[other.listing.id] >= min_score)
+            and _same_posting(other, item)
+            and _copy_rank(other, scored[other.listing.id]) > mine
+            for other in groups[listing.fingerprint]
+        )
         if not shadowed:
             kept.append(item)
     return kept
@@ -942,18 +970,22 @@ async def feed(
         if matches_filters(item, filters)
     ]
     # One card per duplicate posting (spec-feed-quality), as the stored feed does.
+    pinned = await repo.viewer_pinned_ids(
+        session, owner_id, [item.listing.id for item in matching]
+    )
     min_score = None if show_below_threshold else threshold
     shown = collapse_duplicates(
         [i for i in matching if min_score is None or scored[i.listing.id] >= min_score],
         scored,
         min_score=min_score,
+        pinned=pinned,
     )
     hidden = (
         0
         if show_below_threshold
         else sum(
             1
-            for item in collapse_duplicates(matching, scored, min_score=None, shown_at=threshold)
+            for item in collapse_duplicates(matching, scored, min_score=None, pinned=pinned)
             if scored[item.listing.id] < threshold
         )
     )

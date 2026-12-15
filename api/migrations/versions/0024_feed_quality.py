@@ -54,7 +54,7 @@ def upgrade() -> None:
             f"""
             INSERT INTO app.schedules (id, kind, owner_id, next_run_at, "interval")
             VALUES ('{schedule_id}', '{kind}', NULL,
-                    date_trunc('hour', now()) + interval '2 hours', interval '1 hour')
+                    now() + interval '2 hours', interval '1 hour')
             ON CONFLICT ON CONSTRAINT schedules_kind_owner_key DO NOTHING
             """
         )
