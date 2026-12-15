@@ -8,13 +8,12 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
-from sqlalchemy import case, delete, exists, false, func, literal, or_, select, text, tuple_
+from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import places
+from app.modules.listings import dedupe, places
 from app.modules.listings.models import Listing, Source
 from app.modules.matching.models import MatchScore, MatchScoreMissingSkill, MatchState
 
@@ -41,14 +40,42 @@ async def state_owner_ids(session: AsyncSession) -> list[uuid.UUID]:
 
 
 async def owners_with_older_scores(session: AsyncSession, algo_version: int) -> list[uuid.UUID]:
-    """Every owner with a stored score of an algorithm older than ``algo_version``."""
-    stmt = (
-        select(MatchScore.owner_id)
-        .where(MatchScore.algo_version < algo_version)
-        .distinct()
-        .order_by(MatchScore.owner_id)
-    )
+    """Every owner with a stored score of an algorithm older than ``algo_version``. An
+    ``EXISTS`` probe answers first, so the hourly sweep is one index-only check once every
+    score is current."""
+    older = MatchScore.algo_version < algo_version
+    if not (await session.execute(select(exists().where(older)))).scalar():
+        return []
+    stmt = select(MatchScore.owner_id).where(older).distinct().order_by(MatchScore.owner_id)
     return list((await session.execute(stmt)).scalars())
+
+
+# Students whose stored scores carry the inferred-Fresher level-fit bonus although the
+# inference no longer holds (their graduation year is now more than a year ago, or the
+# experience or year changed without a recompute): the year rollover's re-score. The
+# Preferences table is read by name (profile sits below matching; no import needed).
+_FLIPPED_INFERENCE = text(
+    """
+    SELECT p.owner_id FROM preferences p
+    WHERE (p.experience_max_years IS NOT NULL OR p.batch_year IS NULL
+           OR p.batch_year < :recent_year)
+      AND EXISTS (
+        SELECT 1 FROM match_scores s
+        WHERE s.owner_id = p.owner_id
+          AND s.breakdown -> 'adjustments' @> '[{"name": "level_fit", "inferred": true}]'
+      )
+    ORDER BY p.owner_id
+    """
+)
+
+
+async def owners_with_lapsed_inference(
+    session: AsyncSession, recent_year: int
+) -> list[uuid.UUID]:
+    """Owners with a stored inferred-Fresher bonus whose graduation year is now before
+    ``recent_year`` (or who no longer qualify at all)."""
+    rows = await session.execute(_FLIPPED_INFERENCE, {"recent_year": recent_year})
+    return list(rows.scalars())
 
 
 async def db_clock(session: AsyncSession) -> datetime:
@@ -312,59 +339,54 @@ def _filtered(filters: FeedFilters, listing: Any = Listing) -> list[Any]:
 # deleted or expired and every copy stays alive on its own board.
 
 
-def precedence_sql(listing: Any = Listing) -> Any:
-    """The Source's dedupe precedence (``fingerprint.SOURCE_PRECEDENCE``; 0 for ``manual``)."""
-    return case(
-        *(
-            (listing.source == source, rank)
-            for source, rank in sorted(fingerprints.SOURCE_PRECEDENCE.items())
-        ),
-        else_=0,
-    )
-
-
-def _not_shadowed(
-    owner_id: uuid.UUID,
-    filters: FeedFilters,
-    *,
-    min_score: int | None,
-    shown_at: int | None = None,
-) -> Any:
-    """The feed's duplicate collapse: keep the Listing unless it has no pin, has a
-    fingerprint, and a sibling with the same fingerprint that the owner has a stored score
-    for, can see, matches ``filters`` (and scores at least ``min_score``) is better: pinned
-    first, then the Source's precedence, the score, the newest ``first_seen_at`` and the
-    larger id. ``shown_at`` (the below-threshold count): a sibling scoring at least that is
-    shown in the feed, so it also hides this copy. A pinned copy is never hidden."""
+def _not_shadowed(owner_id: uuid.UUID, filters: FeedFilters, *, min_score: int | None) -> Any:
+    """The feed's duplicate collapse (spec-feed-quality, ``listings.dedupe``): keep the
+    Listing unless it has a fingerprint, the owner has not saved it, and another copy of the
+    same posting (``dedupe.same_posting_sql``) that the owner has a stored score for, can
+    see, has not saved, matches ``filters`` (and scores at least ``min_score``) ranks above
+    it: the higher score first, then the Source's precedence, the newest ``first_seen_at``
+    and the larger id. Score first: "Show below my threshold" never swaps a copy above the
+    threshold for one below it. A copy the owner saved is never hidden and never hides
+    another."""
     other = aliased(Listing, name="sibling")
     other_score = aliased(MatchScore, name="sibling_score")
-    better: Any = tuple_(
-        other.pin_count > 0,
-        precedence_sql(other),
-        other_score.score,
-        other.first_seen_at,
-        other.id,
+    better = tuple_(
+        other_score.score, dedupe.precedence_sql(other), other.first_seen_at, other.id
     ) > tuple_(
-        false(), precedence_sql(Listing), MatchScore.score, Listing.first_seen_at, Listing.id
+        MatchScore.score, dedupe.precedence_sql(Listing), Listing.first_seen_at, Listing.id
     )
-    if shown_at is not None:
-        better = or_(better, other_score.score >= shown_at)
     sibling = (
         select(other.id)
         .select_from(other_score)
         .join(other, other.id == other_score.listing_id)
         .where(
             other_score.owner_id == owner_id,
-            other.fingerprint == Listing.fingerprint,
+            dedupe.same_posting_sql(other, Listing),
             other.id != Listing.id,
             *_shown(owner_id, other),
             *_filtered(filters, other),
             better,
+            ~dedupe.viewer_pinned_sql(owner_id, other),
         )
     )
     if min_score is not None:
         sibling = sibling.where(other_score.score >= min_score)
-    return or_(Listing.fingerprint.is_(None), Listing.pin_count > 0, ~exists(sibling))
+    return or_(
+        Listing.fingerprint.is_(None),
+        dedupe.viewer_pinned_sql(owner_id, Listing),
+        ~exists(sibling),
+    )
+
+
+async def viewer_pinned_ids(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: list[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The ids among ``listing_ids`` the owner has saved (the provisional collapse's twin of
+    ``dedupe.viewer_pinned_sql``)."""
+    if not listing_ids:
+        return set()
+    rows = await session.execute(dedupe.viewer_pinned_ids_query(owner_id, listing_ids))
+    return set(rows.scalars())
 
 
 async def feed_page(
@@ -456,7 +478,8 @@ async def count_below(
             MatchScore.score < below,
             *_shown(owner_id),
             *_filtered(filters),
-            _not_shadowed(owner_id, filters, min_score=None, shown_at=below),
+            # Score ranks first, so a copy shown above the threshold also hides this one.
+            _not_shadowed(owner_id, filters, min_score=None),
         )
     )
     return int((await session.execute(stmt)).scalar_one())

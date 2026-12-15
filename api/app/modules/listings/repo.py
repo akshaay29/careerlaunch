@@ -33,8 +33,7 @@ from sqlalchemy.orm import aliased
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.sql.functions import Function
 
-from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import places
+from app.modules.listings import dedupe, places
 from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
 from app.ports.source_adapter import MANUAL_SOURCE
 
@@ -237,36 +236,31 @@ def _visible_to(actor_id: uuid.UUID, listing: Any = Listing):  # noqa: ANN202 (S
     return or_(listing.visibility_owner_id.is_(None), listing.visibility_owner_id == actor_id)
 
 
-def _precedence(listing: Any) -> Any:
-    """The Source's dedupe precedence (``fingerprint.SOURCE_PRECEDENCE``; 0 for ``manual``)."""
-    return case(
-        *(
-            (listing.source == source, rank)
-            for source, rank in sorted(fingerprints.SOURCE_PRECEDENCE.items())
-        ),
-        else_=0,
-    )
-
-
 def _not_shadowed(actor_id: uuid.UUID, *siblings_in: Any) -> Any:
-    """Browse and search's duplicate collapse (spec-feed-quality): keep the Listing unless it
-    has no pin, has a fingerprint, and a sibling with that fingerprint visible to
-    ``actor_id``, unexpired (and passing ``siblings_in``) ranks above it: pinned first, then
-    the Source's precedence, the newest ``first_seen_at`` and the larger id. A pinned copy is
-    never hidden; different cities have different fingerprints and never merge."""
+    """Browse and search's duplicate collapse (spec-feed-quality, :mod:`dedupe`): keep the
+    Listing unless it has a fingerprint, ``actor_id`` has not saved it, and another copy of
+    the same posting (:func:`dedupe.same_posting_sql`) that ``actor_id`` can see, has not
+    saved, is unexpired (and passes ``siblings_in``) ranks above it: the Source's precedence,
+    then the newest ``first_seen_at``, then the larger id. A copy the actor saved is never
+    hidden and never hides another."""
     other = aliased(Listing, name="sibling")
     better = tuple_(
-        other.pin_count > 0, _precedence(other), other.first_seen_at, other.id
-    ) > tuple_(false(), _precedence(Listing), Listing.first_seen_at, Listing.id)
+        dedupe.precedence_sql(other), other.first_seen_at, other.id
+    ) > tuple_(dedupe.precedence_sql(Listing), Listing.first_seen_at, Listing.id)
     sibling = select(other.id).where(
-        other.fingerprint == Listing.fingerprint,
+        dedupe.same_posting_sql(other, Listing),
         other.id != Listing.id,
         _visible_to(actor_id, other),
         other.expired_at.is_(None),
         better,
+        ~dedupe.viewer_pinned_sql(actor_id, other),
         *(clause(other) for clause in siblings_in),
     )
-    return or_(Listing.fingerprint.is_(None), Listing.pin_count > 0, ~exists(sibling))
+    return or_(
+        Listing.fingerprint.is_(None),
+        dedupe.viewer_pinned_sql(actor_id, Listing),
+        ~exists(sibling),
+    )
 
 
 async def browse_page(
@@ -351,19 +345,24 @@ async def search_page(
     actor_id: uuid.UUID,
     *,
     tsquery: str,
-    phrase: str,
+    phrases: list[str],
     threshold: float,
     limit: int,
     offset: int,
+    words: str | None = None,
+    cities: Sequence[tuple[str, str]] = (),
 ) -> list[tuple[Listing, str]]:
     """Listings visible to ``actor_id`` and not expired that match, best first.
 
-    ``tsquery`` is a prefix tsquery string built only from sanitised tokens and ``phrase`` the
-    same tokens joined by spaces; both reach Postgres as bind parameters. A Listing matches
-    when its ``search_doc`` matches ``tsquery``, or the trigram word similarity of ``phrase``
-    to ``lower(title || ' ' || company)`` reaches ``threshold``. Full-text matches rank above
-    similarity-only ones, then by ``ts_rank_cd`` plus similarity, then newest first (so pages
-    are stable)."""
+    ``tsquery`` is a prefix tsquery string built only from sanitised tokens and ``phrases``
+    the same tokens joined by spaces (once per city spelling); all reach Postgres as bind
+    parameters. A Listing matches by full text when its ``search_doc`` matches ``words``
+    (``tsquery`` by default) and, for each of ``cities`` (``(location regex, city tsquery)``,
+    spec-feed-quality), its location matches the regex or its ``search_doc`` the city
+    tsquery; or by the trigram word similarity of one of ``phrases`` to
+    ``lower(title || ' ' || company)`` reaching ``threshold``. Full-text matches rank above
+    similarity-only ones, then by ``ts_rank_cd`` of ``tsquery`` plus the best similarity,
+    then newest first (so pages are stable)."""
     schema = await _trgm_schema(session)
     # The `<%` operator (which the trigram index serves) reads its threshold from this setting.
     # With Postgres' default `random_page_cost` (4, tuned for spinning disks) the planner prefers
@@ -377,13 +376,33 @@ async def search_page(
         ),
         {"t": repr(float(threshold))},
     )
-    tsq = func.to_tsquery(
-        literal_column("'english'::regconfig"), bindparam("tsq", tsquery, type_=Text)
-    )
-    phrase_param = bindparam("phrase", phrase, type_=Text)
+    english = literal_column("'english'::regconfig")
+    tsq = func.to_tsquery(english, bindparam("tsq", tsquery, type_=Text))
     title_company = literal_column("listings.title_company", type_=Text)
-    full_text = Listing.search_doc.op("@@")(tsq)
-    similar, similarity = trigram_expressions(schema, phrase_param, title_company)
+    word_query = tsquery if words is None else words
+    conditions: list[Any] = []
+    if word_query:
+        conditions.append(
+            Listing.search_doc.op("@@")(
+                func.to_tsquery(english, bindparam("words", word_query, type_=Text))
+            )
+        )
+    for n, (location_regex, city_query) in enumerate(cities):
+        conditions.append(
+            or_(
+                Listing.location.op("~*")(bindparam(f"loc{n}", location_regex, type_=Text)),
+                Listing.search_doc.op("@@")(
+                    func.to_tsquery(english, bindparam(f"city{n}", city_query, type_=Text))
+                ),
+            )
+        )
+    full_text = and_(*conditions) if conditions else false()
+    pairs = [
+        trigram_expressions(schema, bindparam(f"phrase{n}", p, type_=Text), title_company)
+        for n, p in enumerate(phrases)
+    ]
+    similar = or_(*(s for s, _ in pairs))
+    similarity = pairs[0][1] if len(pairs) == 1 else func.greatest(*(w for _, w in pairs))
     # Candidates come from the two GIN indexes separately (full text, trigram), so the large
     # out-of-line ``search_doc`` values are read only for matching rows; one OR over the table
     # makes the planner scan every row and detoast every ``search_doc``.
@@ -1768,28 +1787,37 @@ async def quality_rows(
     ]  # fmt: skip
 
 
+# One UPDATE ... FROM per batch: the values arrive as three parallel arrays (unnest is the
+# bind-parameter form of a VALUES list).
 _SET_QUALITY = text(
     f"""
-    UPDATE listings
-    SET job_type = CAST(:job_type AS text),
-        fingerprint = COALESCE(fingerprint, CAST(:fingerprint AS text)),
+    UPDATE listings AS l
+    SET job_type = v.job_type,
+        fingerprint = COALESCE(v.fingerprint, l.fingerprint),
         quality_version = {QUALITY_VERSION}
-    WHERE id = :id AND quality_version IS NULL
-    RETURNING id
+    FROM unnest(CAST(:ids AS uuid[]), CAST(:job_types AS text[]),
+                CAST(:fingerprints AS text[])) AS v(id, job_type, fingerprint)
+    WHERE l.id = v.id AND l.quality_version IS NULL
+    RETURNING l.id
     """
 )
 
 
 async def set_quality(session: AsyncSession, values: Sequence[dict[str, Any]]) -> set[uuid.UUID]:
-    """Write each ``{id, job_type, fingerprint}`` (a fingerprint only where none is stored)
-    and mark the row refined; a row an ingest has refined since it was read is left alone.
-    Returns the ids written."""
-    written: set[uuid.UUID] = set()
-    for value in values:
-        row = (await session.execute(_SET_QUALITY, dict(value))).first()
-        if row is not None:
-            written.add(row.id)
-    return written
+    """Write each ``{id, job_type, fingerprint}`` in one statement (a None fingerprint keeps
+    the stored one) and mark the rows refined; a row an ingest has refined since it was read
+    is left alone. Returns the ids written."""
+    if not values:
+        return set()
+    rows = await session.execute(
+        _SET_QUALITY,
+        {
+            "ids": [v["id"] for v in values],
+            "job_types": [v["job_type"] for v in values],
+            "fingerprints": [v["fingerprint"] for v in values],
+        },
+    )
+    return set(rows.scalars())
 
 
 _PENDING_QUALITY = text("SELECT EXISTS (SELECT 1 FROM listings WHERE quality_version IS NULL)")

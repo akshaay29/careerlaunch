@@ -183,8 +183,9 @@ async def _upsert(
     skill_ids = core_skills.sorted_ids(
         core_skills.normalize(f"{draft.title}\n{draft.description}")
     )
-    # spec-feed-quality: an intern title is an internship whatever the source said.
-    job_type = jobtype.infer_job_type(draft.title, draft.job_type)
+    # spec-feed-quality: an intern title is an internship when the source said none or
+    # full-time (never for a Student's own manual Listing).
+    job_type = jobtype.infer_for_source(draft.source, draft.title, draft.job_type)
     found = levels.extract(
         draft.title, draft.description, seniority=draft.seniority, job_type=job_type
     )
@@ -474,32 +475,74 @@ def search_tokens(query: str) -> list[str]:
     return [w[:SEARCH_MAX_TOKEN_CHARS] for w in words[:SEARCH_MAX_TOKENS]]
 
 
-def search_tsquery(tokens: list[str]) -> str:
-    """The prefix tsquery of :func:`search_tokens`: every token must match (``a:* & b:*``).
-    A token (or two adjacent tokens, "new delhi") naming an Indian city becomes an OR group of
-    its spellings (spec-feed-quality): ``(bengaluru:* | bangalore:*)``; a multi-word spelling
-    is a phrase (``(new:* <-> delhi:*)``). Only alphanumeric tokens and place names reach the
-    string, so it carries no tsquery syntax of the user's."""
-    parts: list[str] = []
+# At most this many spelling variants of the phrase go to the trigram leg.
+SEARCH_MAX_PHRASES = 8
+
+
+@dataclass(frozen=True)
+class SearchPlan:
+    """What a query searches for (spec-feed-quality).
+
+    * ``words``: the prefix tsquery of the tokens that are not a city (``a:* & b:*``; ""
+      when every token is a city);
+    * ``cities``: per city the query names, its spellings (``places.city_aliases``) and
+      their tsquery restricted to the title and company (weights A and B, never the
+      description): a city matches when one spelling is in the title or company, or in the
+      location (which ``search_doc`` does not hold);
+    * ``tsquery``: everything ANDed, for ranking and the stop-word check;
+    * ``phrases``: the phrase once per spelling combination (at most
+      :data:`SEARCH_MAX_PHRASES`), so the trigram leg treats every spelling alike.
+
+    Only alphanumeric tokens and place names reach the strings: no tsquery syntax of the
+    user's."""
+
+    words: str
+    cities: tuple[tuple[tuple[str, ...], str], ...]
+    tsquery: str
+    phrases: tuple[str, ...]
+
+
+def _spelled(alias: str, weights: str = "") -> str:
+    if " " in alias:
+        return "(" + " <-> ".join(f"{w}:*{weights}" for w in alias.split()) + ")"
+    return f"{alias}:*{weights}"
+
+
+def search_plan(tokens: list[str]) -> SearchPlan:
+    """The :class:`SearchPlan` of :func:`search_tokens`. A token (or two adjacent tokens,
+    "new delhi") naming an Indian city is a city; every other token a word."""
+    words: list[str] = []
+    cities: list[tuple[tuple[str, ...], str]] = []
+    # The phrase as segments: a word, or a city's spellings.
+    segments: list[tuple[str, ...]] = []
     i = 0
     while i < len(tokens):
         pair = " ".join(tokens[i : i + 2]) if i + 1 < len(tokens) else None
-        if pair is not None and pair in places.INDIA_CITIES:
-            name, step = pair, 2
-        else:
-            name, step = tokens[i], 1
+        name, step = (pair, 2) if pair is not None and pair in places.INDIA_CITIES else (
+            tokens[i], 1
+        )
         aliases = places.city_aliases(name) if name in places.INDIA_CITIES else ()
         if aliases:
-            spelled = [
-                "(" + " <-> ".join(f"{w}:*" for w in a.split()) + ")" if " " in a else f"{a}:*"
-                for a in aliases
-            ]
-            parts.append(spelled[0] if len(spelled) == 1 else "(" + " | ".join(spelled) + ")")
+            group = " | ".join(_spelled(a, "AB") for a in aliases)
+            cities.append((aliases, group if len(aliases) == 1 else f"({group})"))
+            # The typed spelling first, so the first phrase is the query as typed.
+            segments.append((name, *(a for a in aliases if a != name)))
         else:
-            parts.append(f"{tokens[i]}:*")
+            words.append(f"{tokens[i]}:*")
+            segments.append((tokens[i],))
             step = 1
         i += step
-    return " & ".join(parts)
+    phrases: list[str] = [""]
+    for options in segments:
+        phrases = [f"{p} {o}".strip() for p in phrases for o in options][:SEARCH_MAX_PHRASES]
+    word_query = " & ".join(words)
+    tsquery = " & ".join([*words, *(q for _, q in cities)])
+    return SearchPlan(word_query, tuple(cities), tsquery, tuple(phrases))
+
+
+def search_tsquery(tokens: list[str]) -> str:
+    """The full prefix tsquery of :func:`search_tokens` (:attr:`SearchPlan.tsquery`)."""
+    return search_plan(tokens).tsquery
 
 
 @dataclass(frozen=True)
@@ -528,17 +571,25 @@ async def search(
         raise InvalidInputError(["query", "limit"], f"limit must be 1 to {SEARCH_MAX_LIMIT}.")
     if not 0 <= offset <= SEARCH_MAX_OFFSET:
         raise InvalidInputError(["query", "offset"], f"offset must be 0 to {SEARCH_MAX_OFFSET}.")
-    # Only alphanumeric tokens (and place names) reach the string: no tsquery syntax.
-    tsquery = search_tsquery(tokens)
+    # Only alphanumeric tokens (and place names) reach the strings: no tsquery syntax.
+    plan = search_plan(tokens)
     # A query of only stop words ("the", "to be") has no term to search for.
-    if not await repo.tsquery_has_lexemes(session, tsquery):
+    if not await repo.tsquery_has_lexemes(session, plan.tsquery):
         raise InvalidInputError(field, INVALID_QUERY)
     logger.info("listings.search chars=%d tokens=%d", len(query), len(tokens))
+    # A words part of only stop words ("the bangalore") would match nothing: drop it.
+    words = plan.words
+    if words and not await repo.tsquery_has_lexemes(session, words):
+        words = ""
     rows = await repo.search_page(
         session,
         actor_id,
-        tsquery=tsquery,
-        phrase=phrase,
+        tsquery=plan.tsquery,
+        words=words,
+        cities=[
+            (places.alias_sql_regex(aliases), city_query) for aliases, city_query in plan.cities
+        ],
+        phrases=list(plan.phrases),
         threshold=get_settings().search_trigram_threshold,
         limit=limit + 1,
         offset=offset,
@@ -1963,13 +2014,15 @@ class QualityBackfillResult:
 
 
 def _row_quality(row: repo.QualityRow) -> dict[str, Any]:
-    """The refined job type and, for a deduping Source without one, the fingerprint."""
+    """The refined job type (a manual Listing keeps its own) and, for a deduping Source, the
+    fingerprint recomputed with today's rules (a missing one filled in, and one whose
+    location bucket moved, as Puducherry's did, corrected). None keeps the stored value."""
     key = None
-    if row.fingerprint is None and fingerprints.precedence(row.source) is not None:
+    if fingerprints.precedence(row.source) is not None:
         key = fingerprints.fingerprint(row.company, row.title, row.location)
     return {
         "id": row.id,
-        "job_type": jobtype.infer_job_type(row.title, row.job_type),
+        "job_type": jobtype.infer_for_source(row.source, row.title, row.job_type),
         "fingerprint": key,
     }
 
@@ -1982,8 +2035,8 @@ async def backfill_quality(
 ) -> QualityBackfillResult:
     """The ``listings.backfill_quality`` job (enqueued by :func:`sweep_quality`,
     spec-feed-quality): every Listing never refined (``quality_version`` NULL) gets the job
-    type inferred from its title (:func:`jobtype.infer_job_type`) and, when it has none and its
-    Source dedupes, its fingerprint; it is then marked, so neither a retry nor a re-run
+    type inferred from its title (:func:`jobtype.infer_for_source`) and, when its Source
+    dedupes, its fingerprint recomputed (:func:`_row_quality`); it is then marked, so neither a retry nor a re-run
     touches it again, nor one an ingest has refined meanwhile. ``batch`` rows per committed
     transaction in id order. Each batch publishes one ``ListingsIngested`` (System) for the
     pool rows whose job type changed, and one per owner for private ones (a job-type
@@ -2008,7 +2061,11 @@ async def backfill_quality(
                 if row.id in written and value["job_type"] != row.job_type
             ]  # fmt: skip
             result.fingerprinted += sum(
-                1 for v in values if v["id"] in written and v["fingerprint"] is not None
+                1
+                for row, v in zip(rows, values, strict=True)
+                if v["id"] in written
+                and v["fingerprint"] is not None
+                and v["fingerprint"] != row.fingerprint
             )
             pool = tuple(r.id for r in retyped if r.visibility_owner_id is None)
             private: dict[uuid.UUID, list[uuid.UUID]] = {}
@@ -2057,6 +2114,12 @@ async def backfill_quality(
         )
         await session.commit()
     return result
+
+
+async def quality_pending(session: AsyncSession) -> bool:
+    """Whether any Listing still waits for the quality backfill (matching's re-score sweep
+    waits for it, so Students are not scored twice)."""
+    return await repo.has_pending_quality(session)
 
 
 async def sweep_quality() -> bool:

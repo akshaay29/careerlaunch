@@ -15,15 +15,17 @@
 
 Algo 3 (spec-feed-quality):
 
-* **skill evidence**: a short skills list says little about fit, so the skill ratio is
-  shrunk toward 50 % by :data:`SKILL_PRIOR_SKILLS` pseudo-skills, and never raised:
-  ``min(m / n, (m + 2) / (n + 4))``. 2 of 2 counts 67 %, 8 of 10 counts 71 %, 3 of 10 stays
-  30 %. The skills component reports ``undamped_points`` when this cost points;
-* **level fit**: plus :data:`LEVEL_FIT_BONUS` (capped at 100) when the Listing fits the
-  Student's level: its stated minimum is within the bucket, or (stating none) it is an
-  internship. The bucket is the Preferences experience, or, with that on Any, Fresher
-  inferred from a recent graduation year (``ScoringProfile.inferred_level_years``, set by
-  the caller); the inferred bucket gives the bonus only, never a penalty.
+* **skill evidence**: a short skills list (fewer than :data:`SHORT_SKILL_LIST`) says little
+  about fit, so its skill ratio is shrunk toward 50 % by :data:`SKILL_PRIOR_SKILLS`
+  pseudo-skills, and never raised: ``min(m / n, (m + 2) / (n + 4))``. 2 of 2 counts 67 %,
+  5 of 5 counts 78 %, 1 of 4 stays 25 %; 6 or more skills count as they are. The skills
+  component reports ``undamped_points`` when this cost points;
+* **level fit**: plus :data:`LEVEL_FIT_BONUS` (capped at 100) for a Listing already scoring
+  above 0 that fits the Student's level: its stated minimum is within the bucket, or
+  (stating none) it is an internship and the bucket is at most 1 year. The bucket is the
+  Preferences experience, or, with that on Any, Fresher inferred from a recent graduation
+  year (``ScoringProfile.inferred_level_years``, set by the caller); the inferred bucket
+  gives the bonus only, never a penalty.
 
 No I/O, clock, randomness, environment or mutable global state, and no reliance on set or
 dict iteration order: every collection is sorted before use. Both skill sets are mapped
@@ -59,7 +61,11 @@ BATCH_PENALTY = 15
 # for a Listing that fits the Student's level.
 SKILL_PRIOR_SKILLS = 4
 SKILL_PRIOR_RATIO = 0.5
+# Only a list shorter than this is shrunk (a 6+ skill list is evidence enough).
+SHORT_SKILL_LIST = 6
 LEVEL_FIT_BONUS = 10
+# The internship branch of the level fit is for a bucket of at most this many years.
+INTERNSHIP_FIT_MAX_YEARS = 1
 INTERNSHIP = "internship"
 # A lexeme matches a longer query term as its prefix only when it is at least this long.
 MIN_PREFIX = 4
@@ -191,12 +197,15 @@ def lexeme_coverage(terms: list[str], lexemes: Iterable[str]) -> float:
 
 
 def skill_evidence_ratio(matched: int, listed: int) -> float:
-    """The skill ratio a Listing's list can vouch for (algo 3): ``matched / listed`` shrunk
-    toward :data:`SKILL_PRIOR_RATIO` by :data:`SKILL_PRIOR_SKILLS` pseudo-skills, never raised
-    (0 with no list)."""
+    """The skill ratio a Listing's list can vouch for (algo 3): for a short list (fewer than
+    :data:`SHORT_SKILL_LIST` skills) ``matched / listed`` shrunk toward
+    :data:`SKILL_PRIOR_RATIO` by :data:`SKILL_PRIOR_SKILLS` pseudo-skills, never raised; a
+    longer list counts as it is (0 with no list)."""
     if listed <= 0:
         return 0.0
     raw = matched / listed
+    if listed >= SHORT_SKILL_LIST:
+        return raw
     shrunk = (matched + SKILL_PRIOR_SKILLS * SKILL_PRIOR_RATIO) / (listed + SKILL_PRIOR_SKILLS)
     return min(raw, shrunk)
 
@@ -212,6 +221,13 @@ def apportion(exact: list[float], total: int) -> list[int]:
 
 
 # --------------------------------------------------------------------------- the scorer
+
+
+def _points(skill_exact: float, text_exact: float) -> tuple[int, int, int]:
+    """The skills and text points and their total (rounded half up, at most 100)."""
+    base = min(MAX_SCORE, max(0, math.floor(skill_exact + text_exact + 0.5)))
+    skill_points, text_points = apportion([skill_exact, text_exact], base)
+    return skill_points, text_points, base
 
 
 def score(
@@ -239,11 +255,13 @@ def score(
     else:
         text_ratio = 0.0
 
-    exact = [skill_ratio * skill_max, text_ratio * text_max]
-    base = min(MAX_SCORE, max(0, math.floor(sum(exact) + 0.5)))
-    skill_points, text_points = apportion(exact, base)
-    # What the raw ratio would have given, shown when the short-list shrink cost points.
-    undamped = math.floor(raw_ratio * skill_max + 0.5)
+    skill_points, text_points, base = _points(skill_ratio * skill_max, text_ratio * text_max)
+    # What the raw ratio would have given (the same rounding and apportioning), shown only
+    # when the short-list shrink lowered the ratio and so cost points.
+    undamped = None
+    if skill_ratio < raw_ratio:
+        raw_points = _points(raw_ratio * skill_max, text_ratio * text_max)[0]
+        undamped = raw_points if raw_points > skill_points else None
     adjustments = level_adjustments(profile, listing, base)
     total = base + sum(a.points for a in adjustments)
 
@@ -258,7 +276,7 @@ def score(
                 name="skills",
                 points=skill_points,
                 max_points=skill_max,
-                undamped_points=undamped if undamped > skill_points else None,
+                undamped_points=undamped,
             ),
             ScoreComponent(name="text", points=text_points, max_points=text_max),
         ],
@@ -282,13 +300,18 @@ def level_fit(
 ) -> ScoreAdjustment | None:
     """The level-fit bonus (algo 3): :data:`LEVEL_FIT_BONUS`, capped so the score stays at
     most 100, when the Listing's stated minimum is within the Student's bucket, or when it
-    states none and is an internship. None otherwise (unstated is neutral)."""
+    states none, is an internship and the bucket is at most
+    :data:`INTERNSHIP_FIT_MAX_YEARS`. Only for a Listing that already scores above 0 (an
+    irrelevant internship gets nothing). None otherwise (unstated is neutral)."""
     years, inferred = level_years(profile)
-    if years is None:
+    if years is None or base <= 0:
         return None
     want = listing.experience_min_years
     internship = listing.job_type == INTERNSHIP
-    fits = want <= years if want is not None else internship
+    if want is not None:
+        fits = want <= years
+    else:
+        fits = internship and years <= INTERNSHIP_FIT_MAX_YEARS
     points = min(LEVEL_FIT_BONUS, MAX_SCORE - base)
     if not fits or points <= 0:
         return None
