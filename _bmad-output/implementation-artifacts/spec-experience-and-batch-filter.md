@@ -88,7 +88,7 @@ One pure function, `extract(title, description, *, seniority="", job_type=None) 
 | "2+ years", "2 years or more", "2 years and above" | (2, None) |
 | "at least 3 years", "minimum 1 year", "min. 2 yrs", "more than 2 years" | (3, None), (1, None), (2, None), (2, None) |
 | "3 years of professional experience" | (3, None) |
-| "up to 2 years", "less than 2 years", "0 years" | (0, 2), (0, 2), (0, 0) |
+| "up to 2 years", "less than 2 years", "0 years" | (0, 2), (0, 2), (0, None) |
 | "6 months of experience", "6-12 months" | (0, None), (0, 1) |
 | "Experience: 2-4 years", "Exp - 3 yrs" | (2, 4), (3, None) |
 
@@ -212,6 +212,45 @@ Pool Listings never kept a description (AD-7), so existing rows cannot be re-rea
 
 ## Implementation Notes
 
+- Sentence splitting knows degree and other abbreviations (`B.E.`, `B.Tech.`, `min.`), so "B.E. (2025)" stays one sentence.
+- In a title, years count without an experience word ("Java Developer (2-5 Yrs)"); "yoe" is always tied to experience.
+- The backfill reads `search_doc` lexemes with `jsonb_agg` of `[pos, lexeme]` pairs of weight D, 200 rows a batch, one commit per batch, and updates a row only if `last_seen_at` has not moved since it was read. It records `listings.levels_backfilled` in `ops_events`.
+- The feed filter is applied in SQL (`matching/repo._filtered`) and in the Python twin (`matching/service._level_matches`) used by the provisional feed; both read the same `LevelFilter`.
+- Web: `LevelBadges` (in `listing-card.tsx`) renders the badges for cards, the detail page and dashboard top matches; the Preferences editor (onboarding step and Settings) gained the experience select and the two checkboxes; "Batch year" is now "Graduation year".
+
 ## Spec Change Log
 
+- "0 years" reads (0, None) ("freshers"), not (0, 0): a posting that says 0 years states a minimum, not a ceiling.
+- After the prod spot-check (see Verification), four rules were added:
+  - an "overall" / "total" / "cumulative" requirement next to the years ranks above plain ones ("6 to 10 years overall experience … minimum 2 years in agentic AI" is (6, 10), not (2, None));
+  - in the lexeme stream, two adjacent rising small numbers read as a range ("3–4 years" loses its en dash entirely, leaving "3 4 years");
+  - Postgres month stems (`decemb`, `novemb`, `octob`, `septemb`, `juli`, `januari`, `februari`) are spelled out, so "graduating December 2027" reads;
+  - a month right after a year reads "to" ("December 2027 – June 2029" → 2027, 2028, 2029); a range keeps the years in between, so a Student is never hidden by a dropped dash.
+
 ## Verification
+
+**Checks:** API `uv run pytest` (full suite), `uv run lint-imports`, `scripts/check_exposed_schema.py`; web `gen:api`, `lint`, `tsc --noEmit`, `e2e:typecheck`, `npm test`, `build`. Results are in the final report.
+
+**Prod coverage** (read-only session, `default_transaction_read_only = on`; the lexeme path the backfill will use; 1,041 active pool Listings, 26 of them with no description lexemes):
+
+| Measure | Value |
+|---|---|
+| Experience extracted | 821 (78.9%) |
+| Batch info | 36 (3.5%) |
+| Minimum 0 (fresher) | 485 |
+| Minimum 1 / 2 / 3 | 43 / 72 / 78 |
+| Minimum 4+ | 143 |
+| Not stated | 220 |
+| Visible in bucket Fresher / ≤1 / ≤2 / ≤3 (stated only) | 485 / 528 / 600 / 678 |
+
+By source (active, experience, batch): LinkedIn 626 / 568 / 34, Greenhouse 164 / 124 / 1, Ashby 97 / 46 / 0, SmartRecruiters 66 / 27 / 0, Lever 59 / 38 / 0, Himalayas 24 / 15 / 0, Jobicy 5 / 3 / 1. Batch years found: 2024 (1), 2025 (2), 2026 (7), 2027 (25), 2028 (19), 2029 (5).
+
+**Spot-check** (three random samples of 15, ten with a value and five without, read by hand against the lexeme context):
+- Fixed: "3–4 years" read as 4 (en dash lost); "6 to 10 years overall … minimum 2 years" read as 2; "graduating December 2027" and "December 2027 – June 2029" not read as batches.
+- Accepted misses: "5 years in web operations" with no experience word nearby (not stated, so shown by default); "must be graduating, obtain degree June 2028" (words between the cue and the year); "Senior … 8 years … at least 4–5 years applied AI" reads (4, 5), not 8 (outside every bucket either way).
+- Correct: interns and apprentices (0), "3 to 7 years", "4-7 years backend experience", "minimum 5 years", company history ("founded 2013", "since 2022") and "graduating status within CNCF" ignored.
+
+**Risks:**
+- The lexeme backfill is less precise than ingest (no punctuation, no "+", stop words gone); each Listing is re-extracted from its full description on its next collection.
+- Greenhouse fetches details for at most 15 postings a board, so some drafts arrive without a description and stay "not stated" until a later run.
+- Many intern postings carry `job_type` full_time; the intern title still gives 0.

@@ -626,6 +626,39 @@ not the whole pool). `/listings?q=...` runs the same search in the web app.
   the same window. A deleted Student's events keep their counts with `owner_id` NULL, so they
   drop out of the distinct count.
 
+## Experience level and graduation batch (spec-experience-and-batch-filter)
+
+- **Extraction** (`api/app/modules/listings/levels.py`, pure): every ingest, from any source,
+  reads `experience_min_years` / `experience_max_years` (nullable smallint) and
+  `eligible_batches` (nullable `smallint[]`) from the title and description. The source's own
+  level label (LinkedIn seniority, SmartRecruiters experience, Himalayas, Jobicy) is only a
+  fallback that can say "entry level" (0 years). Intern titles, the internship job type and
+  "freshers welcome" mean 0 years; an "overall"/"total" requirement beats a smaller
+  skill-specific one; "preferred" years never set the minimum. Nothing found means NULL
+  ("Experience not stated"). The relevance filter's senior rejection is unchanged.
+- **Refresh:** an authorised re-collect with a description (or a new minimum) replaces the
+  values; a re-collect without a description keeps the stored ones.
+- **Backfill:** migration `0023_experience_batch` queues `listings.backfill_levels` once.
+  Pool Listings keep no description (AD-7), so it rebuilds an approximate word stream from the
+  description lexemes (weight D) of `search_doc`; a Listing with a private description reads
+  that instead. It works in batches of 200, commits each batch, stops 30 s before the drain's
+  240 s limit (or after 60 s) and re-queues itself from the last id
+  (`listings.backfill_levels:after:<id>`), so it fits the Render free tier. Changed pool rows
+  publish `ListingsIngested`, which re-scores Students. Run it again by inserting the same
+  outbox row by hand; it is idempotent. A row upserted while it runs is left to that ingest.
+- **Feed:** `GET /api/v1/feed` takes `experience` (`0`-`3`, or `any`),
+  `hide_unstated_experience` and `batch_filter`; each overrides the Student's Preferences
+  (`experience_max_years`, `hide_unstated_experience`, `batch_filter`, with `batch_year` as the
+  graduation year) for that request, and the response echoes the filter applied as
+  `level_filter`. A Listing matches bucket N when its minimum is at most N; Listings that state
+  no experience stay unless hidden; with the batch filter on, a Listing whose batches exclude
+  the graduation year is hidden and one with no batch info stays. The web feed keeps overrides
+  in the URL (`exp`, `unstated`, `batch`) for the session.
+- **Match Score** (algo version 2): after the components, an experience penalty of 5 points
+  per year the minimum is above the Student's bucket (at most 15) and a batch penalty of 15
+  when the batches exclude the graduation year; at most 30 together, never below 0. Each shows
+  as an `adjustments` line in the breakdown. Saving Preferences still marks scores stale.
+
 ## Retention and launch hardening (AD-17, NFR-7, NFR-8, Story 4.4)
 
 - **Retention:** a global daily `schedules` row (migration `0021_retention`, about 03:30 UTC)
