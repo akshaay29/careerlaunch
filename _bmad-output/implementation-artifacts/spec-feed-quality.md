@@ -165,14 +165,14 @@ The migration enqueues nothing. Adding a nullable column with no default is meta
 
 ## Tasks & Acceptance
 
-- [ ] Aliases (places, feed filter and twin, candidate query, search) with tests.
-- [ ] Algo 3 (shrink, level fit, inferred bucket, breakdown fields, web lines) with tests.
-- [ ] Internship inference at ingest, migration 0024, the quality backfill and sweep, with tests.
-- [ ] Read-time collapse (feed, provisional, counts, browse, search) with tests.
-- [ ] Rescore sweep with tests.
-- [ ] Resume cleaning (extraction, read path, web) and Skills-page wrapping, with tests.
-- [ ] Empty-state summary, with helper tests and e2e.
-- [ ] Prod before/after measured read-only; all checks green.
+- [x] Aliases (places, feed filter and twin, candidate query, search) with tests.
+- [x] Algo 3 (shrink, level fit, inferred bucket, breakdown fields, web lines) with tests.
+- [x] Internship inference at ingest, migration 0024, the quality backfill and sweep, with tests.
+- [x] Read-time collapse (feed, provisional, counts, browse, search) with tests.
+- [x] Rescore sweep with tests.
+- [x] Resume cleaning (extraction, read path, web) and Skills-page wrapping, with tests.
+- [x] Empty-state summary, with helper tests and e2e.
+- [ ] Prod before/after measured read-only; all checks green. (Measured; the full DB pytest run is pending, blocked by Docker.)
 
 **Acceptance Criteria:**
 - Given Listings in "Bangalore" and "Bengaluru", when the feed filters by either spelling, then both give the same result. The same holds for Preferences locations and browse search.
@@ -188,6 +188,51 @@ The migration enqueues nothing. Adding a nullable column with no default is meta
 
 ## Implementation Notes
 
+- **Why the dedupe missed the duplicates (BUG-D).**
+  - The ingest fingerprint dedupe only compares a row against copies from *other* Sources (`pool_copies`).
+  - Bosch (SmartRecruiters) and Onit (Lever) post one requisition several times under different `source_job_id`s. Those rows have equal fingerprints, but they come from the *same* Source, so nothing merged them.
+  - LinkedIn rows had no fingerprint at all: on prod, 530 of 626 active rows had `fingerprint IS NULL`. The quality backfill fills these (`COALESCE`, never overwriting).
+- **Why the collapse happens at read time.** It hides nothing for good, and keeps every copy's Applications, pins and scores. A merge at write time would have to re-point pins, Applications and scores between rows, and could not be undone.
+  - The shadow rule is a correlated `NOT EXISTS` that ranks siblings by (pinned, precedence, score, first seen, id).
+  - It uses the same filters as the outer query, so a copy that a filter hides never shadows one that is shown. A shadowing copy must also be shown (it clears the threshold) for its sibling to disappear.
+  - The provisional feed and the "hidden below the threshold" count use the Python twin `collapse_duplicates`.
+  - The dashboard's Top matches reads `GET /feed`, so it gets the collapse for free.
+- **City aliases** come from `places.city_aliases`. Satellites (Thane, Navi Mumbai, Mohali, GIFT City) keep only their own name, so "thane" does not widen to Mumbai.
+  - SQL uses a word-bounded `~*` next to the old `ILIKE` substring; the Python twin mirrors it.
+  - Search ORs a city token's spellings in the tsquery, because the english stemmer gives `bangalor` vs `bengaluru`.
+- **Algo 3.**
+  - Shrinkage: skills ratio = `min(m/n, (m+2)/(n+4))`. When this damps a score, the breakdown keeps `undamped_points`, and "Why this score" says so.
+  - Level fit: `+10`, capped at 100, when the Listing's stated minimum fits the bucket, or when it states none and is an internship.
+  - An Any bucket with a graduation year of this year or last counts as Fresher for the bonus only. Inferred buckets never penalise.
+  - `rescore_sweep` (hourly, from new code) marks every owner with an older `algo_version` stale.
+- **Internship inference** (`listings/jobtype.py`). Strong terms (intern, internship, summer analyst/associate/intern, industrial training) override `full_time` and `None`. Weak terms (trainee, apprentice) only fill `None`. Other stated types (part-time, contract) are kept.
+- **Resume cleaning** happens at the source (`clean_text`, `_entries` rejoin) and again on read (`tidy_entries` in the skill-profile router), so existing profiles display clean without re-extraction. The web adds `cleanResumeText` plus `overflow-wrap:anywhere` / `min-w-0` (also on the app shell's `<main>`).
+
 ## Spec Change Log
 
+- The empty state also offers **Show below my threshold** and **Clear filters** when they apply. **Lower your threshold (N)** focuses the slider and does not save a value.
+- The location placeholder was left unchanged: the bar fits at 412 px.
+
 ## Verification
+
+**Prod, read-only, owner `445ba602…`** (threshold 70; Preferences: Bangalore, Pune, Hyderabad, Mumbai, Gurgaon, Delhi; internship + full-time; Any; 2027 batch). "After" means the new code applied to today's prod rows, before any deploy or backfill.
+
+| Measure | Before (algo 2) | After (algo 3 + aliases + inference + collapse) |
+|---|---|---|
+| Candidates | 166 | 351 (the Bangalore alias pulls in 189 Bengaluru Listings) |
+| Score histogram (by 10) | 0:5 10:15 20:27 30:43 40:40 50:21 60:11 70:3 90:1 | 0:8 10:27 20:43 30:82 40:94 50:67 60:25 70:5 |
+| At or above 70 / 50 | 4 / 36 | 5 / 97 |
+| Fresher Listings (min 0) | 17: median 53, 0 at or above 70 | 42: median 57, 3 at or above 70 |
+| Paytm FDE (2 skills) | 90, rank 1 | 66, rank 14 (skills 46 of 70, undamped 70) |
+| Top 4 | Paytm 90, Bosch C++ 79 ×2, OpenAI 74 | Richpanel FS Intern 76, Zoca FDE 76, Bolna Backend 74, GreedyGame FS Intern 70 |
+| Internship-typed among candidates | 8 of 166 | 32 of 351 (19 stored + 13 inferred) |
+| Pool internship (active, 1,044) | 203 | 444 (241 LinkedIn rows retyped: 179 full-time, 62 untyped; a 40-row sample was all genuine intern roles) |
+| Duplicate extra cards among candidates | 7 (6 groups) | 17 found, 0 shown after the collapse (334 cards) |
+| Pool duplicate extra rows (shared pool, fingerprints filled) | not measurable (LinkedIn had none) | 43 in 38 groups, all collapsed at read time |
+| Location filter: Bengaluru / Bangalore | 3 / 80 | 255 / 255 |
+| Gurugram / Gurgaon, Mumbai / Bombay | 0 / 6, 22 / 0 | 19 / 19, 22 / 22 |
+
+**Checks.**
+- API: `lint-imports` (9 kept, 0 broken). The new tests pass (`test_feed_quality.py` and `test_feed_quality_db.py`: 114). The pure suites pass (scoring, levels, extraction, fingerprint, skills, source adapter).
+- The full DB suite and `check_exposed_schema.py` were not completed: Docker Desktop hung mid-run (see the report).
+- Web: `gen:api`, `lint`, `tsc --noEmit`, `e2e:typecheck`, `npm test` (270 pass) and `build` are all green. The e2e suite runs against the deployed site, so the new specs run after deploy.
