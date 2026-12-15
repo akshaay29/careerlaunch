@@ -68,13 +68,19 @@ _AUTH = (
     "OR l.visibility_owner_id = CAST(:collected_by AS uuid), false)"
 )
 _DEADLINE = "COALESCE(EXCLUDED.deadline, l.deadline)"
+# The experience pair (spec-experience-and-batch-filter) is replaced as a pair, from a scrape
+# with a description or one whose title alone gave a value; a thinner scrape keeps it.
+_LEVELS_FRESH = (
+    "(CAST(:description AS text) <> '' OR EXCLUDED.experience_min_years IS NOT NULL)"
+)
 _UPSERT = text(
     f"""
     WITH seen AS (SELECT clock_timestamp() AS ts)
     INSERT INTO listings AS l (
         id, source, source_job_id, url, title, company, location, job_type,
         posted_at, deadline, skills, vocab_version, search_doc,
-        first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint
+        first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
+        experience_min_years, experience_max_years, eligible_batches
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -88,7 +94,10 @@ _UPSERT = text(
         (SELECT ts FROM seen), (SELECT ts FROM seen),
         CAST(:collected_by AS uuid),
         CASE WHEN CAST(:contributes AS boolean) THEN NULL ELSE CAST(:collected_by AS uuid) END,
-        CAST(:fingerprint AS text)
+        CAST(:fingerprint AS text),
+        CAST(:experience_min_years AS smallint),
+        CAST(:experience_max_years AS smallint),
+        CAST(:eligible_batches AS smallint[])
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -120,6 +129,15 @@ _UPSERT = text(
                           THEN NULL ELSE l.expired_at END,
         last_seen_at = EXCLUDED.last_seen_at,
         fingerprint = CASE WHEN {_AUTH} THEN EXCLUDED.fingerprint ELSE l.fingerprint END,
+        experience_min_years = CASE WHEN {_AUTH} AND {_LEVELS_FRESH}
+                                    THEN EXCLUDED.experience_min_years
+                                    ELSE l.experience_min_years END,
+        experience_max_years = CASE WHEN {_AUTH} AND {_LEVELS_FRESH}
+                                    THEN EXCLUDED.experience_max_years
+                                    ELSE l.experience_max_years END,
+        eligible_batches = CASE WHEN {_AUTH} AND (CAST(:description AS text) <> ''
+                                                  OR EXCLUDED.eligible_batches IS NOT NULL)
+                                THEN EXCLUDED.eligible_batches ELSE l.eligible_batches END,
         collected_by = CASE
             WHEN CAST(:contributes AS boolean) AND l.visibility_owner_id IS NOT NULL
             THEN EXCLUDED.collected_by
@@ -163,9 +181,12 @@ async def upsert_listing(
     collected_by: uuid.UUID | None,
     contributes_to_pool: bool,
     fingerprint: str | None = None,
+    experience_min_years: int | None = None,
+    experience_max_years: int | None = None,
+    eligible_batches: Sequence[int] = (),
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
-    visibility after the write."""
+    visibility after the write. ``eligible_batches`` empty is stored as NULL."""
     row = (
         await session.execute(
             _UPSERT,
@@ -187,6 +208,9 @@ async def upsert_listing(
                 "collected_by": collected_by,
                 "contributes": contributes_to_pool,
                 "fingerprint": fingerprint,
+                "experience_min_years": experience_min_years,
+                "experience_max_years": experience_max_years,
+                "eligible_batches": list(eligible_batches) or None,
             },
         )
     ).one()
@@ -442,40 +466,58 @@ async def visible_facts(
 
 async def get_visible_scoring_input(
     session: AsyncSession, actor_id: uuid.UUID, listing_id: uuid.UUID
-) -> tuple[str, list[str], str, list[str]] | None:
-    """``(title, skills, vocab_version, search_doc lexemes)`` of one Listing visible to
-    ``actor_id`` and not expired; None otherwise."""
+) -> tuple[str, list[str], str, list[str], int | None, list[int]] | None:
+    """``(title, skills, vocab_version, search_doc lexemes, experience_min_years,
+    eligible_batches)`` of one Listing visible to ``actor_id`` and not expired; None
+    otherwise."""
     stmt = select(
         Listing.title,
         Listing.skills,
         Listing.vocab_version,
         func.tsvector_to_array(Listing.search_doc),
+        Listing.experience_min_years,
+        Listing.eligible_batches,
     ).where(Listing.id == listing_id, _visible_to(actor_id), Listing.expired_at.is_(None))
     row = (await session.execute(stmt)).one_or_none()
     if row is None:
         return None
-    return row[0], list(row[1] or []), row[2], list(row[3] or [])
+    return row[0], list(row[1] or []), row[2], list(row[3] or []), row[4], list(row[5] or [])
 
 
-async def get_visible_scoring_inputs(
-    session: AsyncSession, actor_id: uuid.UUID, listing_ids: list[uuid.UUID]
-) -> list[tuple[uuid.UUID, str, list[str], str, list[str]]]:
-    """``(id, title, skills, vocab_version, search_doc lexemes)`` of the Listings of
-    ``listing_ids`` visible to ``actor_id`` and not expired, in one query (others are left
-    out)."""
-    if not listing_ids:
-        return []
-    stmt = select(
+# ``(id, title, skills, vocab_version, lexemes, experience_min_years, eligible_batches)``
+ScoringRow = tuple[uuid.UUID, str, list[str], str, list[str], int | None, list[int]]
+
+
+def _scoring_columns() -> tuple[Any, ...]:
+    return (
         Listing.id,
         Listing.title,
         Listing.skills,
         Listing.vocab_version,
         func.tsvector_to_array(Listing.search_doc),
-    ).where(Listing.id.in_(listing_ids), _visible_to(actor_id), Listing.expired_at.is_(None))
-    return [
-        (row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []))
-        for row in (await session.execute(stmt)).all()
-    ]
+        Listing.experience_min_years,
+        Listing.eligible_batches,
+    )
+
+
+def _scoring_row(row: Any) -> ScoringRow:
+    return (
+        row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []), row[5],
+        list(row[6] or []),
+    )  # fmt: skip
+
+
+async def get_visible_scoring_inputs(
+    session: AsyncSession, actor_id: uuid.UUID, listing_ids: list[uuid.UUID]
+) -> list[ScoringRow]:
+    """:data:`ScoringRow` of the Listings of ``listing_ids`` visible to ``actor_id`` and
+    not expired, in one query (others are left out)."""
+    if not listing_ids:
+        return []
+    stmt = select(*_scoring_columns()).where(
+        Listing.id.in_(listing_ids), _visible_to(actor_id), Listing.expired_at.is_(None)
+    )
+    return [_scoring_row(row) for row in (await session.execute(stmt)).all()]
 
 
 async def candidate_scoring_inputs(
@@ -488,8 +530,8 @@ async def candidate_scoring_inputs(
     job_types: list[str],
     threshold: float,
     cap: int,
-) -> tuple[list[tuple[uuid.UUID, str, list[str], str, list[str]]], bool]:
-    """``(rows, over_cap)``: ``(id, title, skills, vocab_version, search_doc lexemes)`` of a
+) -> tuple[list[ScoringRow], bool]:
+    """``(rows, over_cap)``: :data:`ScoringRow` of a
     Student's candidate set (Story 3.2), in one query, and whether more than ``cap`` pool
     Listings passed the filters (one extra pool row is read to tell, then dropped). Only
     Listings visible to ``owner_id`` and not expired.
@@ -557,15 +599,7 @@ async def candidate_scoring_inputs(
     own = select(Listing.id.label("id"), false().label("pooled")).where(*visible, manual)
     ids = union_all(select(pool.c.id, true().label("pooled")), own).subquery("cand")
     stmt = (
-        select(
-            Listing.id,
-            Listing.title,
-            Listing.skills,
-            Listing.vocab_version,
-            func.tsvector_to_array(Listing.search_doc),
-            ids.c.pooled,
-            Listing.first_seen_at,
-        )
+        select(*_scoring_columns(), ids.c.pooled, Listing.first_seen_at)
         .join(ids, ids.c.id == Listing.id)
         .order_by(Listing.id)
     )
@@ -576,11 +610,7 @@ async def candidate_scoring_inputs(
     if over_cap:
         # The extra row is the oldest pool row (the pool's own order: first seen, then id).
         dropped = min(pooled, key=lambda row: (row.first_seen_at, row.id)).id
-    rows = [
-        (row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []))
-        for row in result
-        if row.id != dropped
-    ]
+    rows = [_scoring_row(row) for row in result if row.id != dropped]
     return rows, over_cap
 
 
@@ -1523,3 +1553,91 @@ async def upsert_board(
         .returning(CompanyBoard.id)
     )
     return int((await session.execute(stmt)).scalar_one())
+
+
+# --------------------------------------------------------------------------- levels backfill
+
+
+@dataclass(frozen=True)
+class LevelsRow:
+    """One Listing for the experience / batch backfill (spec-experience-and-batch-filter):
+    its title, job type, ``last_seen_at`` (an ingest in between wins), current values, the
+    owner's own description (manual Listings only) and the ``(position, lexeme)`` pairs of
+    its ``search_doc`` description part (weight D)."""
+
+    id: uuid.UUID
+    title: str
+    job_type: str | None
+    last_seen_at: datetime
+    visibility_owner_id: uuid.UUID | None
+    experience_min_years: int | None
+    experience_max_years: int | None
+    eligible_batches: tuple[int, ...]
+    private_description: str | None
+    lexemes: list[tuple[int, str]]
+
+
+_LEVELS_ROWS = text(
+    """
+    SELECT l.id, l.title, l.job_type, l.last_seen_at, l.visibility_owner_id,
+           l.experience_min_years, l.experience_max_years, l.eligible_batches,
+           l.private_description,
+           COALESCE((
+               SELECT jsonb_agg(jsonb_build_array(p.pos, u.lexeme) ORDER BY p.pos)
+               FROM unnest(l.search_doc) AS u(lexeme, positions, weights),
+                    unnest(u.positions, u.weights) AS p(pos, w)
+               WHERE p.w = 'D'
+           ), '[]'::jsonb) AS lexemes
+    FROM listings l
+    WHERE l.id > CAST(:after AS uuid)
+    ORDER BY l.id
+    LIMIT :limit
+    """
+)
+
+
+async def levels_rows(
+    session: AsyncSession, *, after: uuid.UUID | None, limit: int
+) -> list[LevelsRow]:
+    """The next ``limit`` Listings by id after ``after`` (expired ones too: a Listing seen
+    again comes back with its values)."""
+    rows = (
+        await session.execute(
+            _LEVELS_ROWS,
+            {"after": after or uuid.UUID(int=0), "limit": limit},
+        )
+    ).all()
+    return [
+        LevelsRow(
+            id=row.id,
+            title=row.title or "",
+            job_type=row.job_type,
+            last_seen_at=row.last_seen_at,
+            visibility_owner_id=row.visibility_owner_id,
+            experience_min_years=row.experience_min_years,
+            experience_max_years=row.experience_max_years,
+            eligible_batches=tuple(row.eligible_batches or ()),
+            private_description=row.private_description,
+            lexemes=[(int(pos), str(lexeme)) for pos, lexeme in row.lexemes],
+        )
+        for row in rows
+    ]
+
+
+_SET_LEVELS = text(
+    """
+    UPDATE listings
+    SET experience_min_years = CAST(:experience_min_years AS smallint),
+        experience_max_years = CAST(:experience_max_years AS smallint),
+        eligible_batches = CAST(:eligible_batches AS smallint[])
+    WHERE id = :id AND last_seen_at = :last_seen_at
+    """
+)
+
+
+async def set_levels(session: AsyncSession, values: Sequence[dict[str, Any]]) -> None:
+    """Write each ``{id, last_seen_at, experience_min_years, experience_max_years,
+    eligible_batches}``; a row upserted since it was read (``last_seen_at`` moved) is left
+    to its fresher ingest."""
+    if values:
+        await session.execute(_SET_LEVELS, list(values))

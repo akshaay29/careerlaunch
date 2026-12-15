@@ -32,6 +32,7 @@ MAX_COMPANY_CHARS = 200
 MAX_LOCATION_CHARS = 200
 MAX_SOURCE_JOB_ID_CHARS = 200
 MAX_DESCRIPTION_CHARS = 100_000
+MAX_SENIORITY_CHARS = 100
 MAX_URL_CHARS = 2048
 
 SOURCE_ID_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
@@ -78,6 +79,7 @@ Company = _text(MAX_COMPANY_CHARS)
 Location = _text(MAX_LOCATION_CHARS)
 SourceJobId = _text(MAX_SOURCE_JOB_ID_CHARS, 1)
 Description = _text(MAX_DESCRIPTION_CHARS)
+Seniority = _text(MAX_SENIORITY_CHARS)
 SourceId = Annotated[str, StringConstraints(strip_whitespace=True, pattern=SOURCE_ID_PATTERN)]
 HttpUrl = Annotated[
     str,
@@ -108,6 +110,9 @@ class ListingDraft(BaseModel):
     description: Description = Field(default="", repr=False)
     posted_at: datetime | None = None
     deadline: date | None = None
+    # The source's own level label ("Entry level", "Internship", "Mid-Senior level"): a
+    # fallback signal for the experience extractor only, never stored.
+    seniority: Seniority = ""
 
     @field_validator("posted_at")
     @classmethod

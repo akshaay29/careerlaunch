@@ -21,6 +21,7 @@ from app.modules.matching import service
 from app.modules.matching.schemas import (
     Feed,
     FeedItem,
+    FeedLevelFilter,
     ListingMatch,
     MatchScoreItem,
     MatchScores,
@@ -141,6 +142,9 @@ async def get_feed(
     source: Annotated[
         list[Annotated[str, StringConstraints(max_length=32)]] | None, Query(max_length=20)
     ] = None,
+    experience: service.ExperienceChoice | None = None,
+    hide_unstated_experience: bool | None = None,
+    batch_filter: bool | None = None,
 ) -> Feed:
     """My Listings ranked by Match Score, best first. Only Listings I can see that have not
     expired; those under my threshold only with ``show_below_threshold``. Before my scores are
@@ -154,7 +158,14 @@ async def get_feed(
     ``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown
     one is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest
     ``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it
-    came from."""
+    came from.
+
+    Experience and batch (each defaults to my Preferences when left out; ``level_filter``
+    says what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking
+    for at most that many years plus those that state none, ``any`` turns it off;
+    ``hide_unstated_experience`` hides Listings that state no experience;
+    ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
+    (Preferences ``batch_year``; Listings that name no batch stay)."""
     page = await service.feed(
         session,
         actor.id,
@@ -168,6 +179,11 @@ async def get_feed(
             sources=await service.feed_sources(session, source),
         ),
         sort=sort,
+        levels=service.LevelOverrides(
+            experience=experience,
+            hide_unstated_experience=hide_unstated_experience,
+            batch_filter=batch_filter,
+        ),
     )
     if page.queued:
         await session.commit()
@@ -188,4 +204,21 @@ async def get_feed(
             for e in page.items
         ],
         next_cursor=page.next_cursor,
+        level_filter=_level_filter(page.level_filter),
+    )
+
+
+def _level_filter(level: service.LevelFilter | None) -> FeedLevelFilter:
+    if level is None:
+        return FeedLevelFilter(
+            experience_max_years=None,
+            hide_unstated_experience=False,
+            batch_filter=False,
+            batch_year=None,
+        )
+    return FeedLevelFilter(
+        experience_max_years=level.experience_max_years,
+        hide_unstated_experience=level.hide_unstated_experience,
+        batch_filter=level.batch_filter,
+        batch_year=level.batch_year,
     )

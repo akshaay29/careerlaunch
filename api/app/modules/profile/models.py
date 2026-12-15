@@ -95,6 +95,11 @@ class Preferences(Base):
     threshold: Mapped[int] = mapped_column(SmallInteger, server_default="60")
     alert_frequency: Mapped[str] = mapped_column(Text, server_default="daily")
     timezone: Mapped[str] = mapped_column(Text, server_default="Asia/Kolkata")
+    # spec-experience-and-batch-filter (0023): the experience bucket (0-3 years, NULL = Any)
+    # and the feed's default level filters; ``batch_year`` is the graduation year.
+    experience_max_years: Mapped[int | None] = mapped_column(SmallInteger)
+    hide_unstated_experience: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    batch_filter: Mapped[bool] = mapped_column(Boolean, server_default="false")
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

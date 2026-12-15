@@ -24,6 +24,10 @@
   ``after_id`` cursor on the continuations it enqueues itself) and
   ``listings.collect_aggregators`` (every 12 h). Both run as the System.
 
+* ``listings.backfill_levels`` (optional ``after_id`` cursor): the one-off experience and
+  batch backfill (spec-experience-and-batch-filter), queued once by migration 0023; it
+  re-enqueues itself with the cursor until every Listing is read.
+
 All are idempotent: the run's ``run_key`` and status make a repeat a no-op.
 """
 
@@ -40,6 +44,7 @@ EVICT = "listings.evict"
 QUOTA_CHECK = "listings.quota_check"
 COLLECT_BOARDS = "listings.collect_boards"
 COLLECT_AGGREGATORS = "listings.collect_aggregators"
+BACKFILL_LEVELS = "listings.backfill_levels"
 
 # A poll that keeps hitting a transient Apify error must outlast the run's 3-hour window,
 # or the run would stay ``running`` with nobody polling it: 8 runs with waits of 4**n
@@ -126,3 +131,10 @@ async def collect_aggregators() -> None:
     from app.modules.listings import collection
 
     await collection.collect_aggregators()
+
+
+@task(BACKFILL_LEVELS, retry=RetryPolicy(max_attempts=3, exponential_wait=8))
+async def backfill_levels(*, after_id: uuid.UUID | None = None) -> None:
+    from app.modules.listings import service
+
+    await service.backfill_levels(after=after_id)

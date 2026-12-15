@@ -582,6 +582,9 @@ PREFERENCE_DEFAULTS: dict[str, Any] = {
     "threshold": 60,
     "alert_frequency": "daily",
     "timezone": "Asia/Kolkata",
+    "experience_max_years": None,
+    "hide_unstated_experience": False,
+    "batch_filter": False,
 }
 PREFERENCE_FIELDS: tuple[str, ...] = tuple(PREFERENCE_DEFAULTS)
 
