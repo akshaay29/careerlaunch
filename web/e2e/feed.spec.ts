@@ -207,16 +207,12 @@ test.describe("feed", () => {
     const empty = page.getByTestId("feed-empty");
     await expect(empty).toBeVisible({ timeout: 30_000 });
     await expect(empty).toContainText(/No jobs match .*Zzqxville.*Fresher/);
-    const lower = page.getByTestId("feed-empty-lower-threshold");
     const threshold = Number(await page.getByTestId("feed-threshold").textContent());
-    if (threshold > 0) {
-      await expect(empty).toContainText(`at your threshold of ${threshold}.`);
-      await expect(lower).toHaveText(`Lower your threshold (${threshold})`);
-      await lower.click();
-      await expect(page.getByTestId("feed-threshold-slider").getByRole("slider")).toBeFocused();
-    } else {
-      await expect(lower).toHaveCount(0);
-    }
+    if (threshold > 0) await expect(empty).toContainText(`at your threshold of ${threshold}.`);
+    // Nothing at all matches this location, so nothing is hidden below the threshold either:
+    // no threshold buttons, and no separate hidden-Listings notice beside the empty state.
+    await expect(page.getByTestId("feed-empty-lower-threshold")).toHaveCount(0);
+    await expect(page.getByTestId("feed-hidden-notice")).toHaveCount(0);
     await expect(page.getByTestId("feed-empty-clear-filters")).toBeVisible();
     await page.getByTestId("feed-empty-show-all-levels").click();
     await expect(page).toHaveURL(/exp=any/);

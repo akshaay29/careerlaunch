@@ -25,6 +25,7 @@ import {
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
+import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { ListingCard } from "@/components/listings/listing-card";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
@@ -38,7 +39,7 @@ import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/components/ui/toast";
-import { batchStaggerDelay, enterDelayStyle } from "@/lib/motion";
+import { batchStaggerDelay, enterDelayStyle, scrollBehavior } from "@/lib/motion";
 import {
   BELOW_THRESHOLD_LABEL,
   FEED_JOB_TYPES,
@@ -269,6 +270,7 @@ function ThresholdBar({
   threshold,
   saving,
   showBelow,
+  highlight,
   thumbRef,
   onDrag,
   onCommit,
@@ -277,6 +279,8 @@ function ThresholdBar({
   threshold: number;
   saving: boolean;
   showBelow: boolean;
+  /** Briefly ringed after "Lower your threshold" scrolled it into view. */
+  highlight: boolean;
   thumbRef: Ref<HTMLSpanElement>;
   onDrag: (value: number) => void;
   onCommit: (value: number) => void;
@@ -285,7 +289,14 @@ function ThresholdBar({
   const sliderLabelId = useId();
   const switchId = useId();
   return (
-    <div className="flex flex-col gap-4 rounded-xl border bg-card px-4 py-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+    <div
+      className={cn(
+        "flex flex-col gap-4 rounded-xl border bg-card px-4 py-4 shadow-xs transition-shadow sm:flex-row sm:items-center sm:justify-between sm:gap-6",
+        highlight && "ring-3 ring-primary/40",
+      )}
+      data-highlight={highlight ? "true" : undefined}
+      data-testid="feed-threshold-bar"
+    >
       <div className="flex min-w-0 flex-1 flex-col gap-2.5">
         <div className="flex items-center justify-between gap-3 text-sm">
           <span id={sliderLabelId} className="font-medium">
@@ -604,6 +615,25 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // {listing_id: application_id} of the shown Listings the Student has saved.
   const [saved, setSaved] = useState<Record<string, string>>({});
   const thumbRef = useRef<HTMLSpanElement>(null);
+  const reducedMotion = useReducedMotion();
+  const [highlightThreshold, setHighlightThreshold] = useState(false);
+  const highlightTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    },
+    [],
+  );
+  /** "Lower your threshold": the slider scrolled into view (centred), focused, briefly ringed. */
+  function revealThreshold() {
+    const thumb = thumbRef.current;
+    if (!thumb) return;
+    thumb.scrollIntoView({ block: "center", behavior: scrollBehavior(reducedMotion) });
+    thumb.focus({ preventScroll: true });
+    setHighlightThreshold(true);
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightThreshold(false), 1500);
+  }
   // Async work finishes after an await: never set state once unmounted.
   const mounted = useRef(true);
   // Bumped on every first-page fetch: a response (or saved-state lookup) of an older one is
@@ -844,6 +874,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         threshold={shownThreshold}
         saving={savingThreshold}
         showBelow={controls.showBelow}
+        highlight={highlightThreshold}
         thumbRef={thumbRef}
         onDrag={setSliderValue}
         onCommit={commitThreshold}
@@ -863,7 +894,8 @@ export function FeedView({ controls }: { controls: FeedControls }) {
           </AlertDescription>
         </Alert>
       ) : null}
-      {hiddenCount > 0 && !controls.showBelow ? (
+      {/* An empty feed offers the same ways out in its empty state: one set of buttons. */}
+      {hiddenCount > 0 && !controls.showBelow && items.length > 0 ? (
         <Alert variant="warning" data-testid="feed-hidden-notice">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
             <p role="status" className="font-medium text-foreground">
@@ -882,7 +914,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                 type="button"
                 size="sm"
                 variant="outline"
-                onClick={() => thumbRef.current?.focus()}
+                onClick={revealThreshold}
                 data-testid="feed-lower-threshold"
               >
                 Lower threshold
@@ -946,7 +978,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => thumbRef.current?.focus()}
+                      onClick={revealThreshold}
                       data-testid="feed-empty-lower-threshold"
                     >
                       {lowerThresholdLabel(threshold)}
