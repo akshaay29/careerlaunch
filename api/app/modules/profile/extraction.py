@@ -103,6 +103,63 @@ OTHER_HEADINGS = frozenset(
 _BULLETS = ("•", "·", "▪", "◦", "●", "-", "*", "–", "—", "»", "")
 _WS = re.compile(r"\s+")
 
+# --- Text clean-up (spec-feed-quality): pdfminer artefacts shown to the Student.
+# A glyph pdfminer could not map, printed as "(cid:136)": at a line start it is almost always
+# a bullet; anywhere else it is dropped.
+_CID_AT_START = re.compile(r"^([ \t]*)(?:\(cid:\d+\)[ \t]*)+", re.MULTILINE)
+_CID = re.compile(r"\(cid:\d+\)")
+# Zero-width characters, the soft hyphen and the byte-order mark: invisible, never meant.
+_INVISIBLE = re.compile("[­​‌‍⁠﻿]")
+# Horizontal whitespace other than the plain space (NBSP, thin and em spaces, tabs...).
+_ODD_SPACE = re.compile(r"[^\S\n]+")
+# "DSA,DBMS,OS": a comma glued between two letters gets a space, so the line can wrap.
+_GLUED_COMMA = re.compile(r"(?<=[^\W\d_]),(?=[^\W\d_])")
+# A line ending like this continues on the next one (pdfminer split it mid-sentence).
+_JOINS_NEXT = re.compile(
+    r"(?:[,&/(+\-–]|\b(?:and|or|of|to|in|for|with|the|a|an|at|on|by|from|using|via|"
+    r"including|as)\b)$",
+    re.IGNORECASE,
+)
+_STARTS_LOWER = re.compile(r"^[a-z(]")
+
+
+def clean_text(text: str) -> str:
+    """The parsed text without pdfminer artefacts: ``(cid:N)`` glyph codes (a bullet at a
+    line start, dropped elsewhere), invisible characters, odd whitespace (collapsed to one
+    space per run; line breaks kept) and commas glued between words ("A,B" -> "A, B")."""
+    text = _CID_AT_START.sub(r"\1• ", text)
+    text = _CID.sub("", text)
+    text = _INVISIBLE.sub("", text)
+    text = _ODD_SPACE.sub(" ", text)
+    return _GLUED_COMMA.sub(", ", text)
+
+
+def _continues(previous: str, line: str) -> bool:
+    """Whether ``line`` (not a bullet) is the rest of ``previous``, split mid-sentence."""
+    return bool(_STARTS_LOWER.match(line) or _JOINS_NEXT.search(previous.rstrip()))
+
+
+def tidy_entries(entries: list[str]) -> list[str]:
+    """Stored or fresh section entries, cleaned (:func:`clean_text`, whitespace collapsed per
+    line) and re-joined: an entry that starts mid-sentence (lower case, or the entry before
+    ends with a joiner such as "," or "and") is the rest of the one before it. At most
+    ``MAX_SECTION_ENTRIES`` entries of ``MAX_ENTRY_CHARS`` characters. Used at extraction and
+    when a stored Skill Profile is read (entries stored before this clean-up)."""
+    out: list[str] = []
+    for raw in entries:
+        if not isinstance(raw, str):
+            continue
+        lines = [_WS.sub(" ", line).strip() for line in clean_text(raw).splitlines()]
+        lines = [line for line in lines if line]
+        if not lines:
+            continue
+        text = "\n".join(lines)
+        if out and not _is_bullet(lines[0]) and _continues(out[-1].splitlines()[-1], lines[0]):
+            out[-1] = f"{out[-1]} {text}"
+        else:
+            out.append(text)
+    return [entry[:MAX_ENTRY_CHARS].rstrip() for entry in out[:MAX_SECTION_ENTRIES]]
+
 
 class ParserFailed(Exception):
     """The child crashed, timed out, hit a limit or returned bad output. The message is a
@@ -220,7 +277,9 @@ def _is_bullet(line: str) -> bool:
 
 def _entries(lines: list[str]) -> list[str]:
     """Group a section's lines into entries: a blank line ends an entry, bullet lines join
-    the current entry, and a plain line after a bullet starts a new one."""
+    the current entry, and a plain line after a bullet starts a new one, unless it is the
+    rest of the line before, split mid-sentence (spec-feed-quality: it starts in lower case,
+    or the line before ends with a joiner such as "," or "and"): then it is re-joined."""
     entries: list[list[str]] = []
     current: list[str] = []
     last_was_bullet = False
@@ -232,6 +291,9 @@ def _entries(lines: list[str]) -> list[str]:
             current, last_was_bullet = [], False
             continue
         bullet = _is_bullet(line)
+        if current and not bullet and _continues(current[-1], line):
+            current[-1] = f"{current[-1]} {line}"
+            continue
         if current and not bullet and last_was_bullet:
             entries.append(current)
             current = []
@@ -268,15 +330,15 @@ def split_sections(text: str) -> dict[Section, list[str]]:
 def interpret(text: str) -> ExtractionResult:
     """Pure: ``unreadable`` below 50 non-whitespace characters, else ``ready`` with skills
     and sections."""
-    text = text[:MAX_TEXT_CHARS]
+    text = clean_text(text[:MAX_TEXT_CHARS])
     if len(_WS.sub("", text)) < MIN_READABLE_CHARS:
         return ExtractionResult(status="unreadable")
     sections = split_sections(text)
     return ExtractionResult(
         status="ready",
         skills=skills.sorted_ids(skills.normalize(text)),
-        education=sections["education"],
-        experience=sections["experience"],
+        education=tidy_entries(sections["education"]),
+        experience=tidy_entries(sections["experience"]),
     )
 
 
