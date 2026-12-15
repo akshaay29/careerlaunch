@@ -532,7 +532,23 @@ test("the empty-state buttons appear only when they change something", () => {
   assert.equal(levels.showAllLevels, true);
   assert.equal(levels.clearFilters, false);
   assert.equal(levels.showBelow, false);
-  assert.equal(levels.lowerThreshold, true);
+  // Nothing hidden below the threshold: lowering it would show nothing more.
+  assert.equal(levels.lowerThreshold, false);
+
+  // Only the sort is set: nothing to clear that narrows.
+  const sorted = emptyFeedSummary({ ...DEFAULT_FEED_CONTROLS, sort: "newest" }, null, {
+    threshold: 60,
+    hiddenBelow: true,
+    state: "ready",
+  });
+  assert.equal(sorted.clearFilters, false);
+  // A level override set on this page is cleared by Clear filters.
+  const override = emptyFeedSummary({ ...DEFAULT_FEED_CONTROLS, experience: "0" }, null, {
+    threshold: 60,
+    hiddenBelow: false,
+    state: "ready",
+  });
+  assert.equal(override.clearFilters, true);
 
   // The toggle is on: the threshold hides nothing, so it is neither named nor offered.
   const below = emptyFeedSummary(

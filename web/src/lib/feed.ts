@@ -446,9 +446,9 @@ export type EmptyFeedSummary = {
  * the threshold: "No jobs match Fresher + Only my batch (2027) at your threshold of 70."
  * (with the below-threshold toggle on, the threshold is left out: it hides nothing). Buttons
  * are offered only when they would change something: "Show all levels" when a level filter
- * narrows, "Clear filters" when one is set, "Show below my threshold" when Listings are hidden
- * below it, and "Lower your threshold (70)" while the toggle is off and the threshold is
- * above 0.
+ * narrows, "Clear filters" when this page set a narrowing filter or level override, and
+ * "Show below my threshold" and "Lower your threshold (70)" when Listings are hidden below the
+ * threshold (the toggle off, the threshold above 0).
  */
 export function emptyFeedSummary(
   controls: FeedControls,
@@ -465,9 +465,11 @@ export function emptyFeedSummary(
   return {
     message,
     showAllLevels: levelsNarrow(controls, level),
-    clearFilters: hasActiveFilters(controls),
+    // A filter of this page that narrows (isFiltered without the Preferences' levels, which
+    // clearing does not remove) or a level override; never for the sort alone.
+    clearFilters: isFiltered(controls) || hasLevelOverrides(controls),
     showBelow: thresholdApplies && hiddenBelow,
-    lowerThreshold: thresholdApplies,
+    lowerThreshold: thresholdApplies && hiddenBelow,
   };
 }
 
