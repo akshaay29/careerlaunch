@@ -146,11 +146,11 @@ Nothing is scheduled or enqueued: the existing hourly `listings.quality_sweep` (
 
 ## Tasks & Acceptance
 
-- [ ] Spec (this file).
-- [ ] API: seniority, algo 4, contract, aliases, bullets, quality v2, migration 0026, with tests.
-- [ ] API: dismissals, keyword search, new-count, deadlines, with tests.
-- [ ] Web: race fix, search box, Not interested, hidden jobs, dates, dashboard counts, small fixes, helper tests, e2e.
-- [ ] Prod measurements; CI green.
+- [x] Spec (this file).
+- [x] API: seniority, algo 4, contract, aliases, bullets, quality v2, migration 0026, with tests.
+- [x] API: dismissals, keyword search, new-count, deadlines, with tests.
+- [x] Web: race fix, search box, Not interested, hidden jobs, dates, dashboard counts, small fixes, helper tests, e2e.
+- [x] Prod measurements; CI green.
 
 **Acceptance Criteria:**
 - Given the owner's Fresher feed, then no card's title carries a seniority marker, and an unstated or old job scores lower with the reason shown in "Why this score".
@@ -164,6 +164,30 @@ Nothing is scheduled or enqueued: the existing hourly `listings.quality_sweep` (
 
 ## Implementation Notes
 
+- **Seniority.** `relevance.senior_marker(title, company)` reuses the ingest word lists (`_SENIOR`, `HARD_SENIOR`, `JUNIOR_OVERRIDABLE`, `_JUNIOR`, `_INTERN`) with its own level pattern (`FEED_SENIOR_LEVEL`: L4 and up). The company's name is removed from the title first. Stored as `listings.senior_title` at ingest (`_UPSERT`, authorised writers only, like the title) and by the quality backfill (`QUALITY_VERSION` 2, `repo._quality_pending()`: NULL or older). The filter lives in `matching.repo._filtered` (`hides_senior`: bucket ≤ 1) and its twin `service._level_matches`; the facet experience counts follow because they vary `max_experience_years`.
+- **Algo 4** (`matching.scoring`): `ScoringListing` gains `company` and `age_basis` (`COALESCE(posted_at, first_seen_at)`, read by `listings.repo._scoring_columns`); `ScoringProfile.today` (IST) comes from `build_profile`. Order: level fit, experience, seniority, unstated experience, old posting, batch; each cut by what is left. `rescore_outdated` adds `repo.owners_with_unaged_scores` (an algo-4 score above 0 of a Listing now > 90 days old whose breakdown lacks `old_posting`; NULL-safe on the JSON). It still waits for the quality backfill, so everyone is re-scored once, after the v2 refinement.
+- **Contract** (`jobtype.title_says_contract`, never after "smart "): checked first in `infer_job_type`, so it overrides the source's type; `ListingJobType` in ports (Preferences and a Student's own job keep internship / full-time). LinkedIn's `Contract` maps too.
+- **City aliases** (`dedupe.CITY_ALIASES`): rewritten in `location_key` and, in the same order with `regexp_replace(..., 'g')`, in `_location_sql`; the cross-source rule already used the canonical bucket.
+- **Not interested** (`matching.models.ListingDismissal`): `repo._listed()` = `_shown` + not dismissed, used by `feed_page`, `count_below`, `scored_listings`, `count_shown` and the duplicate collapse's sibling; the provisional feed drops dismissed ids from `visible_items`. `DELETE` is a 404 unless the caller hid it or can see the Listing (so the isolation suite's 404 rule holds).
+- **Keyword search**: `listings.service.keyword_tsquery` (`token:*ABC & …` from `search_tokens`); `FeedFilters.keyword` in SQL, `keyword_ids` (one `repo.keyword_matches` query) for the twin, loaded before the facets and the provisional filter.
+- **New count**: `matching.service.new_count` + `repo.count_shown` (the feed's own guard, filters and collapse). Without `since` the baseline is what the next visit will set (`FEED_VISIT_GAP`).
+- **Personal dates**: `tracker.service.update_details` (from 2000-01-01 to today + 5 × 366 days); `upcoming_deadlines` emits one row per date with `kind`, sorted by date, title, id, kind.
+- **Resume entries**: `profile.extraction.bounded_entry` cuts at a word boundary with "…"; it also runs on the read path (`tidy_entries` in the router), so entries an older release cut mid-word at 300 characters are re-cut when read (no web heuristic needed). The web splits glued words (`lib/skill-profile.splitGluedWords`).
+- **Web race fix**: `FeedView.navigate(update)` applies the updater to `latestControls(search, pending, now)`; `pending` is cleared once the URL shows it (`settlePending`) or after 3 s. Every control (chips, switches, selects, the sheet's Apply, Clear, the empty-state buttons, the debounced boxes) sends an updater. The two debounced boxes share `useDebouncedField`.
+- **Facets after cards**: `fetchFeed` never asks for counts; `showFirst` starts `fetchFacets` (`facetsQuery`: the same filters, `include_facets`, `limit=1`) once the cards are on screen and merges them into the shown page if no newer first-page fetch started.
+
 ## Spec Change Log
 
+- **Seniority penalty for an inferred Fresher.** Algo 3 let an inferred bucket give the bonus only; the seniority penalty (a title signal, not a number) also applies to an inferred Fresher, so a Student on "Any" who is a recent graduate still sees senior roles ranked down. The unstated-experience penalty keeps the algo-3 rule (Preferences bucket only).
+- **Personal dates window**: same window as listing deadlines (today … +30 days); an overdue follow-up is not listed.
+- **No new schedule row.** The existing hourly `listings.quality_sweep` (…025) and `matching.rescore_sweep` (…026) run the new code after the deploy and pick up the version-1 rows and the algo-3 scores; the old release's sweep sees nothing pending (it asks for `quality_version IS NULL`).
+- **Stored mid-word resume cuts** are fixed by the API on read instead of a web heuristic.
+- **Intern titles are never senior.** "intern" now also overrides a level suffix ("Data Analyst Intern 4", "SDE Intern II"); hard words ("Senior ... Intern") still count.
+- **No alert email change.** There is no alert sender yet (only the `alert_frequency` preference), so the personal dates are not in an email.
+
 ## Verification
+
+- **CI**: run 49723596452 on 5a4f845 is green (api with the DB suite, web, OpenAPI client). Run 49721299375 on 7be986b failed 13 tests (algo 3 assertions, `contract`, new fields, the fixture titles "Backend Developer 2..5" reading as level suffixes); all fixed in 5a4f845.
+- **Local**: `lint-imports` 9 kept; pure pytest 355 passed (DB tests need CI); web lint, `tsc`, `e2e:typecheck`, `npm test` 300/300 and `npm run build` pass.
+- **e2e**: `e2e/fresher-polish.spec.ts` (two quick chips, keyword box, Not interested + Undo, personal dates, Back to Tracker) and the updated feed-ux / save-listing specs run against the live site after deploy.
+- **Prod (read-only, `default_transaction_read_only` on)**: owner's Fresher feed at threshold 50 goes from 46 to 36 jobs (2 senior titles; 6 by the unstated −5; 2 by old posting plus unstated); "Any" experience 60 → 47. 52 active senior titles, 6 Listings retyped to contract, same-source duplicate pairs 35 → 39 with the city aliases. 3 of the 36 remaining are untyped (Lever without a commitment, LinkedIn without employmentType, Greenhouse). Apify cost measured at USD 0.002 per item (4 runs of 100 items at 0.20).
