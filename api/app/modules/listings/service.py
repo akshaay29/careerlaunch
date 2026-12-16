@@ -29,7 +29,7 @@ import re
 import time
 import unicodedata
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -37,7 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import SecretStr, ValidationError
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import events as core_events
@@ -46,6 +46,7 @@ from app.core.clock import local_day, next_local_time, utcnow
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import (
+    ConflictError,
     CredentialsUnavailableError,
     InvalidInputError,
     NotFoundError,
@@ -53,14 +54,14 @@ from app.core.errors import (
     RefreshCooldownError,
     RefreshRefusedError,
 )
-from app.core.events import ListingsIngested, ProviderKeyChanged
+from app.core.events import ListingsIngested, ProviderKeyChanged, ProviderKeyRemoving
 from app.core.jobs import drain_time_left, enqueue, job_active, upsert_owner_schedule
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import description as descriptions
 from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import jobtype, levels, personal, places, repo
+from app.modules.listings import jobtype, keypool, levels, personal, places, repo
 from app.modules.listings import relevance as relevance_rules
 from app.modules.listings.models import Listing, ProviderRun
 from app.modules.listings.tasks import (
@@ -85,11 +86,13 @@ from app.ports.provider_runner import (
 )
 from app.ports.source_adapter import (
     APIFY_PERSONAL_SOURCES,
+    FLAG_SOURCES,
     MANUAL_SOURCE,
     MAX_COMPANY_CHARS,
     MAX_LOCATION_CHARS,
     MAX_TITLE_CHARS,
     MAX_URL_CHARS,
+    INDEED_SOURCE,
     NAUKRI_SOURCE,
     PERSONAL_SOURCES,
     SOURCE_ID_PATTERN,
@@ -254,6 +257,13 @@ async def _upsert(
                 relevance_rules.senior_marker(draft.title, draft.company_raw) is not None
             ),
             salary=draft.salary,
+            # A full scrape of a flag source writes its notes (an empty tuple clears them); a
+            # thin one keeps the stored notes, as it keeps the stored pay text.
+            flags=(
+                draft.flags
+                if draft.source in FLAG_SOURCES and draft.description
+                else (draft.flags or None)
+            ),
         )
         lower = [
             c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
@@ -1109,62 +1119,128 @@ async def _refusal(
     caps: accounts_service.SpendCapsView | None,
     lock_platform: bool = True,
     purpose: str = PURPOSE_JOBS,
+    reserved: Mapping[uuid.UUID, Decimal] | None = None,
 ) -> str | None:
-    """Why a run may not start now, or None. A personal run (``purpose`` a personal Source,
+    """Why a run may not start now, or None (:func:`_check_start` without the key)."""
+    reason, _ = await _check_start(
+        session,
+        owner_id,
+        actor,
+        scope,
+        estimate=estimate,
+        charge=charge,
+        caps=caps,
+        lock_platform=lock_platform,
+        purpose=purpose,
+        reserved=reserved,
+    )
+    return reason
+
+
+async def _check_start(
+    session: AsyncSession,
+    owner_id: uuid.UUID | None,
+    actor: str | None,
+    scope: dict[str, list[str]],
+    *,
+    estimate: Decimal,
+    charge: Decimal,
+    caps: accounts_service.SpendCapsView | None,
+    lock_platform: bool = True,
+    purpose: str = PURPOSE_JOBS,
+    reserved: Mapping[uuid.UUID, Decimal] | None = None,
+) -> tuple[str | None, keypool.PoolKey | None]:
+    """``(reason, key)``: why a run may not start now (or None) and, for a Student run that
+    may, the key it would run on. A personal run (``purpose`` a personal Source,
     spec-personal-sources) checks that Source and is refused ``source_off`` while the
     Student has it turned off. Checked in order: role titles to search for,
-    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted), the platform
-    kill switch, the Source, the Provider Key, the actor allowlist, then the caps (Story
-    2.4): ``run_cap`` (the ``estimate`` is above the per-run cap), ``monthly_cap`` (this
-    month's committed spend plus this run's ``charge`` is above the monthly cap) and
-    ``platform_cap`` (the same over every Student, above ``PLATFORM_MONTHLY_CAP_USD``).
-    The caller holds the owner's spend lock. The System seed run (no owner) skips the
-    Student checks and the caps. ``lock_platform`` False (a read-only status check) skips the
-    platform lock."""
+    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted: the roll-up written
+    when no key was usable; it counts only while no key is usable now), the platform kill
+    switch, the Source, the keys (``no_key``, ``no_usable_key``), the actor allowlist, then the
+    caps (Story 2.4, spec-apify-key-pool): ``run_cap`` (the ``estimate`` is above the per-run
+    cap), ``monthly_cap`` (no usable key has the budget left to cover this run's ``charge``:
+    the monthly cap is per key, and the first usable key, in slot order, that fits is picked)
+    and ``platform_cap`` (this month's committed spend over every Student plus ``charge`` is
+    above ``PLATFORM_MONTHLY_CAP_USD``). ``reserved`` is what earlier sources of the same
+    plan would take, per key (a read-only status check). The caller holds the owner's spend
+    lock. The System seed run (no owner) skips the Student checks and the caps.
+    ``lock_platform`` False (a read-only status check) skips the platform lock."""
     if not scope["role_titles"]:
-        return "no_preferences"
+        return "no_preferences", None
+    pool: keypool.Pool | None = None
+    now = utcnow()
     if owner_id is not None:
         if not await accounts_service.has_consent(
             session, owner_id, ConsentPurpose.PROVIDER_RUNS
         ):
-            return "no_consent"
+            return "no_consent", None
+        pool = await keypool.load_pool(
+            session, owner_id, now, month_start=month_start(now), caps=caps
+        )
         status = await accounts_service.get_provider_status(session, owner_id)
-        blocked = status.blocks_runs(utcnow())
-        if blocked is not None:
-            return blocked
+        blocked = status.blocks_runs(now)
+        # The roll-up is written only when no key is usable; a usable key settles it, whatever
+        # a race left behind.
+        if blocked is not None and not pool.has_usable():
+            return blocked, None
     if not get_settings().provider_runs_enabled:
-        return "disabled"
+        return "disabled", None
     source = await repo.get_source(session, _source_of(purpose))
     if source is None or not source.enabled:
-        return "source_disabled"
+        return "source_disabled", None
     if owner_id is not None:
-        meta = await accounts_service.get_credential_meta(session, owner_id)
-        if not meta.has_key:
-            return "no_key"
+        assert pool is not None
+        if not pool.keys:
+            return "no_key", None
+        if not pool.has_usable():
+            return "no_usable_key", None
         if purpose != PURPOSE_JOBS and not await repo.personal_source_enabled(
             session, owner_id, purpose
         ):
-            return personal.SOURCE_OFF
+            return personal.SOURCE_OFF, None
     if actor is None:
-        return "no_actor"
-    if owner_id is None or caps is None:
-        return None
+        return "no_actor", None
+    if owner_id is None or caps is None or pool is None:
+        return None, None
     if estimate > caps.per_run_usd:
-        return "run_cap"
-    since = month_start(utcnow())
-    own = await repo.month_spend(session, since, owner_id)
-    if own.committed + charge > caps.monthly_usd:
-        return "monthly_cap"
+        return "run_cap", None
+    reserved = reserved or {}
+    prefer = None
+    if purpose != PURPOSE_JOBS:
+        prefer = await _sticky_key(session, owner_id, purpose, pool)
+    key = pool.pick(charge, reserved=reserved, prefer=prefer)
+    if key is None:
+        return pool.refusal(), None
     platform_cap = get_settings().platform_monthly_cap_usd
     if platform_cap is not None:
         # Serialises every Student's start while a platform cap is set (lock order: run
         # key, owner, platform).
         if lock_platform:
             await repo.lock_spend(session, "platform")
-        everyone = await repo.month_spend(session, since)
-        if everyone.committed + charge > Decimal(str(platform_cap)):
-            return "platform_cap"
-    return None
+        everyone = await repo.month_spend(session, month_start(now))
+        if everyone.committed + charge + sum(reserved.values(), Decimal("0")) > Decimal(
+            str(platform_cap)
+        ):
+            return "platform_cap", None
+    return None, key
+
+
+async def _sticky_key(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str, pool: keypool.Pool
+) -> uuid.UUID | None:
+    """The key a personal source goes back to (spec-apify-key-pool): the one its last succeeded
+    run used (since the Student turned it on), while that key is still theirs. A Naukri or
+    Wellfound run's incremental state lives in the Apify ACCOUNT, so a source that keeps its
+    key keeps its state; :meth:`keypool.Pool.pick` falls through to slot order when the key is
+    not usable or its budget does not fit."""
+    enabled_since = await repo.personal_enabled_since(session, owner_id, purpose)
+    last = await repo.last_succeeded_key(session, owner_id, purpose, enabled_since)
+    if last is None:
+        return None
+    key_id, ref = last
+    if ref is not None:
+        return next((k.id for k in pool.keys if k.key.provider_user_id == ref), None)
+    return key_id if pool.get(key_id) is not None else None
 
 
 def refresh_cooldown(purpose: str, *, manual: bool = False) -> timedelta:
@@ -1184,6 +1260,8 @@ class Gate:
     reason: str | None
     run_id: uuid.UUID | None = None
     next_allowed_at: datetime | None = None
+    # The key a run that may start would use (a Student's Apify run only).
+    key: keypool.PoolKey | None = None
 
 
 async def _gate(
@@ -1198,6 +1276,7 @@ async def _gate(
     lock_platform: bool = True,
     purpose: str = PURPOSE_JOBS,
     manual: bool = False,
+    reserved: Mapping[uuid.UUID, Decimal] | None = None,
 ) -> Gate:
     """Every Student run's checks, in order: a run already in flight (``in_progress``), then
     :func:`_refusal`, then the cooldown (``cooldown``: a run that may have reached Apify was
@@ -1213,7 +1292,7 @@ async def _gate(
     active = await repo.active_run(session, owner_id, now - STARTING_CRASHED_AFTER, purpose)
     if active is not None:
         return Gate(IN_PROGRESS, active.id, next_allowed)
-    refusal = await _refusal(
+    refusal, key = await _check_start(
         session,
         owner_id,
         actor,
@@ -1223,12 +1302,13 @@ async def _gate(
         caps=caps,
         lock_platform=lock_platform,
         purpose=purpose,
+        reserved=reserved,
     )
     if refusal is not None:
         return Gate(refusal, None, next_allowed)
     if next_allowed is not None:
-        return Gate(COOLDOWN, None, next_allowed)
-    return Gate(None)
+        return Gate(COOLDOWN, None, next_allowed, key)
+    return Gate(None, None, None, key)
 
 
 REFRESH_REFUSALS: dict[str, str] = {
@@ -1240,10 +1320,11 @@ REFRESH_REFUSALS: dict[str, str] = {
     "disabled": "Collection is switched off for everyone right now.",
     "source_disabled": "That source is switched off right now.",
     "no_key": "Connect your Apify account first.",
+    "no_usable_key": "None of your Apify keys can run right now. Check them in Settings.",
     "no_actor": "No collection actor is configured.",
     personal.SOURCE_OFF: "That source is turned off.",
     "run_cap": "A run's estimate is above your per-run cap.",
-    "monthly_cap": "A run would pass your monthly spend cap.",
+    "monthly_cap": "No Apify key has enough of its monthly budget left for this run.",
     "platform_cap": "The platform's monthly limit is reached.",
 }
 
@@ -1271,13 +1352,17 @@ async def _abort(token: SecretStr | None, apify_run_id: str | None) -> None:
         logger.warning("provider_run_abort_failed", extra={"exc_type": type(exc).__name__})
 
 
-async def _owner_token(owner_id: uuid.UUID | None) -> SecretStr | None:
-    """The owner's token for a best-effort abort, or None when it cannot be read."""
+async def _run_token(owner_id: uuid.UUID | None, run_id: uuid.UUID) -> SecretStr | None:
+    """The token of the key a run was started on, for a best-effort abort, or None when it
+    cannot be read (a removed key, an unreadable one)."""
     if owner_id is None:
         return None
     try:
         async with get_sessionmaker()() as session:
-            return await accounts_service.decrypt_credential(session, owner_id)
+            run = await repo.get_run(session, run_id)
+            if run is None:
+                return None
+            return await accounts_service.decrypt_key(session, owner_id, run.key_id)
     except Exception as exc:
         logger.warning("provider_token_unreadable", extra={"exc_type": type(exc).__name__})
         return None
@@ -1309,8 +1394,8 @@ async def _pause_for(
         return None
     if isinstance(error, ProviderKeyInvalid):
         return Pause("key_invalid")
-    if not isinstance(error, ProviderRejected):
-        return None
+    if not isinstance(error, ProviderRejected) or error.kind == "limit":
+        return None  # a busy account (memory, concurrent runs) is not a broken key
     reason = _REJECTION_REASONS.get(error.kind, "account_blocked")
     if reason != "credit_exhausted":
         return Pause(reason)
@@ -1344,23 +1429,31 @@ async def _fail_run(
     ``listings.provider_run_failed``. A known ``cost_usd`` is stored; otherwise the last one
     recorded is kept. Never starts a replacement run. A ``pause`` (Student runs only) is
     written in the same transaction, even when the row had already moved on (Apify's answer
-    holds either way), unless the owner's key was saved after the run was created."""
+    holds either way), unless the owner's key was saved after the run was created. Lock order
+    (spend, account, credential, run): the key failure is recorded before the run row is
+    locked, so it can never meet a key removal the other way round."""
     async with get_sessionmaker()() as session:
-        run = await repo.get_run(session, run_id, for_update=True)
+        run = await repo.get_run(session, run_id)
         paused = False
         if (
             run is not None
             and pause is not None
             and run.owner_id is not None
-            # A rejection of an old key must not pause a Student who has since saved a new one.
-            and not await accounts_service.credential_replaced_since(
-                session, run.owner_id, run.created_at
-            )
+            and run.key_id is not None
         ):
-            await accounts_service.pause_provider(
-                session, run.owner_id, pause.reason, pause.exhausted_until
+            # The failure is the KEY's (spec-apify-key-pool). A rejection of an old key must
+            # not mark one the Student has since replaced; the owner is paused only when it
+            # leaves no usable key. A run with no key (an old instance's) marks nothing.
+            paused = await accounts_service.record_key_failure(
+                session,
+                run.owner_id,
+                run.key_id,
+                pause.reason,
+                pause.exhausted_until,
+                since=run.created_at,
+                now=utcnow(),
             )
-            paused = True
+        run = await repo.get_run(session, run_id, for_update=True)
         if run is None or run.status not in only:
             if paused:
                 await session.commit()
@@ -1384,6 +1477,99 @@ async def _fail_run(
         await session.commit()
     logger.info("provider_run_failed", extra={"run_id": str(run_id), "error_kind": error_kind})
     return RunOutcome(run_id, "failed", error_kind)
+
+
+@dataclass(frozen=True)
+class Fallback:
+    """The key a start moved to after one failed, and (a personal source) its window there."""
+
+    key: keypool.PoolKey
+    window: personal.SearchWindow | None = None
+
+
+async def _next_key(
+    run_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    failed: uuid.UUID,
+    pause: Pause | None,
+    charge: Decimal,
+    tried: list[uuid.UUID],
+    *,
+    purpose: str = PURPOSE_JOBS,
+    scope: dict[str, list[str]] | None = None,
+) -> Fallback | None:
+    """The fallback of one start (spec-apify-key-pool): Apify refused ``failed`` (``pause``: why;
+    None for a key that could not be read, was removed, or only said "busy"). In one
+    transaction under the owner's spend lock, record that on the key, then pick the next usable
+    key, in slot order, whose budget covers ``charge`` and that this start has not tried, and
+    move the run's ``key_id`` and ``account_ref`` to it. A personal source's search window is
+    worked out again for that key's account (another account has its own incremental state).
+    None when no key is left, or the row is no longer ``starting`` (nothing is started on).
+    Each start tries each key at most once, so a fallback chain has at most five calls and no
+    retry loop. A key deleted meanwhile (the move hits the foreign key) is skipped like a
+    failed one."""
+    while True:
+        async with get_sessionmaker()() as session:
+            await repo.lock_spend(session, f"owner:{owner_id}")
+            run = await repo.get_run(session, run_id)
+            if run is None:
+                return None
+            now = utcnow()
+            if pause is not None:
+                # Apify's answer holds whatever the row did meanwhile (as _fail_run does).
+                await accounts_service.record_key_failure(
+                    session,
+                    owner_id,
+                    failed,
+                    pause.reason,
+                    pause.exhausted_until,
+                    since=run.created_at,
+                    now=now,
+                )
+            run = await repo.get_run(session, run_id, for_update=True)
+            if run is None or run.status != "starting":
+                await session.commit()
+                return None
+            if failed not in tried:
+                tried.append(failed)
+            pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now))
+            prefer = (
+                await _sticky_key(session, owner_id, purpose, pool)
+                if purpose != PURPOSE_JOBS
+                else None
+            )
+            following = pool.pick(charge, exclude=tried, prefer=prefer)
+            window: personal.SearchWindow | None = None
+            if following is not None:
+                values: dict[str, Any] = {
+                    "key_id": following.id,
+                    "account_ref": following.key.provider_user_id,
+                }
+                if purpose != PURPOSE_JOBS and personal.spec(purpose).incremental:
+                    window = await personal.search_window(
+                        session,
+                        owner_id,
+                        purpose,
+                        (scope or {}).get("role_titles", []),
+                        now,
+                        scope,
+                        following.account,
+                    )
+                    values["window_from"] = window.since
+                try:
+                    await repo.update_run(session, run_id, **values)
+                except IntegrityError:
+                    # The key was removed after the pool was read: not a choice any more.
+                    await session.rollback()
+                    tried.append(following.id)
+                    continue
+            await session.commit()
+        break
+    logger.info(
+        "provider_key_fallback",
+        extra={"run_id": str(run_id), "moved": following is not None},
+    )
+    return Fallback(following, window) if following is not None else None
 
 
 async def start_provider_run(
@@ -1465,6 +1651,8 @@ async def start_provider_run(
         raise ValueError("max_charge_usd must be > 0 and <= 50")
     scope = _clean_params(params)
 
+    window = personal.SearchWindow()
+
     # 1. Commit the row before any network call.
     async with get_sessionmaker()() as session:
         await repo.lock_run_key(session, run_key)
@@ -1488,6 +1676,7 @@ async def start_provider_run(
                 session, None, actor, scope, estimate=estimate, charge=charge_usd, caps=None
             )
             next_allowed: datetime | None = None
+            pick = None
         else:
             # Every start of this owner's runs is serialised here, so two runs can never
             # together pass the monthly cap, and only one is ever in flight.
@@ -1497,6 +1686,16 @@ async def start_provider_run(
             if personal_spec is not None:
                 # The Source's own cap, never above the Student's per-run cap.
                 charge_usd = min(charge_usd, personal_spec.max_charge_usd)
+            if personal_spec is not None and personal_spec.incremental:
+                # spec-refresh-incremental: only what is new since the last successful run.
+                # (Before the gate: a window may ask for a larger run, whose estimate is the
+                # one the caps are checked against.)
+                window = await personal.search_window(
+                    session, owner_id, purpose, scope["role_titles"], utcnow(), scope
+                )
+                if window.limit is not None:
+                    limit = personal_spec.affordable_items(window.limit, charge_usd)
+                    estimate = personal_spec.estimate_for(limit)
             gate = await _gate(
                 session,
                 owner_id,
@@ -1512,11 +1711,18 @@ async def start_provider_run(
                 raise _refresh_error(gate)  # the transaction rolls back: nothing written
             refusal = gate.reason
             next_allowed = gate.next_allowed_at
+            pick = gate.key if refusal is None else None
         window = personal.SearchWindow()
         if personal_spec is not None and personal_spec.incremental and not refusal:
             # spec-refresh-incremental: only what is new since the last successful run.
             window = await personal.search_window(
-                session, owner_id, purpose, scope["role_titles"], utcnow()
+                session,
+                owner_id,
+                purpose,
+                scope["role_titles"],
+                utcnow(),
+                scope,
+                pick.account if pick is not None else None,
             )
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
@@ -1527,6 +1733,9 @@ async def start_provider_run(
             "max_charge_usd": charge_usd,
             "estimated_cost_usd": estimate,
             "window_from": window.since,
+            # The key the run goes on (spec-apify-key-pool); a fallback may move it.
+            "key_id": pick.id if pick is not None else None,
+            "account_ref": pick.key.provider_user_id if pick is not None else None,
             "finished_at": utcnow() if refusal else None,
         }
         if existing is None:
@@ -1553,59 +1762,103 @@ async def start_provider_run(
     if actor is None:  # _refusal returns "no_actor" first; kept explicit for type checkers
         raise RuntimeError("no allowlisted actor")
     charge = float(charge_usd)
+    key_id = pick.id if pick is not None else None
+    seed_token = token
 
-    # 2. No transaction open from here until the result is written.
+    # 2. No transaction open from here until the result is written. A key Apify refuses
+    # (invalid, out of credit...) is marked and the NEXT usable key that fits takes the same
+    # start (one row, one cooldown): each key is tried at most once.
+    tried: list[uuid.UUID] = []
     calling = False  # True once the start request may have been sent
-    try:
-        if token is None:
-            if owner_id is None:
-                raise RuntimeError("a Student run needs its owner")
-            try:
-                async with get_sessionmaker()() as session:
-                    token = await accounts_service.decrypt_credential(session, owner_id)
-            except ProviderKeyUnreadableError:
-                return await _fail_run(run_id, owner_id, "key_unreadable")
-            except CredentialsUnavailableError:
-                return await _fail_run(run_id, owner_id, "credentials_unavailable")
-            if token is None:
-                return await _fail_run(run_id, owner_id, "no_key")
-        source = _mapping(purpose)
+    while True:
+        token = seed_token
+        calling = False
         try:
-            run_input = source.run_input(actor, _query(scope, limit, window))
+            if token is None:
+                if owner_id is None:
+                    raise RuntimeError("a Student run needs its owner")
+                try:
+                    async with get_sessionmaker()() as session:
+                        token = await accounts_service.decrypt_key(session, owner_id, key_id)
+                except ProviderKeyUnreadableError:
+                    moved = await _next_key(
+                        run_id, owner_id, key_id, None, charge_usd, tried,
+                        purpose=purpose, scope=scope,
+                    )
+                    if moved is not None:
+                        key_id, window = moved.key.id, moved.window or window
+                        continue
+                    return await _fail_run(run_id, owner_id, "key_unreadable")
+                except CredentialsUnavailableError:
+                    return await _fail_run(run_id, owner_id, "credentials_unavailable")
+                if token is None and key_id is None:
+                    return await _fail_run(run_id, owner_id, "no_key")
+                if token is None:
+                    # The key is gone (removed between the gate and now): the next one takes it.
+                    moved = await _next_key(
+                        run_id, owner_id, key_id, None, charge_usd, tried,
+                        purpose=purpose, scope=scope,
+                    )
+                    if moved is not None:
+                        key_id, window = moved.key.id, moved.window or window
+                        continue
+                    return await _fail_run(run_id, owner_id, "no_key")
+            source = _mapping(purpose)
+            try:
+                run_input = source.run_input(actor, _query(scope, limit, window))
+            except ValueError:
+                return await _fail_run(run_id, owner_id, "bad_input")
+            # What the run searches and what the search budget left out (ops counts only).
+            plan_counts = source.search_counts(actor, _query(scope, limit, window))
+            calling = True
+            apify_run_id = await get_provider_runner().start_run(
+                token, actor, run_input, max_items=limit, max_charge_usd=charge
+            )
+        except (ProviderKeyInvalid, ProviderRejected) as exc:
+            pause = await _pause_for(owner_id, exc, token)
+            busy = isinstance(exc, ProviderRejected) and exc.kind == "limit"
+            kind = (
+                "unavailable"
+                if busy
+                else "key_invalid"
+                if isinstance(exc, ProviderKeyInvalid)
+                else "rejected"
+            )
+            if owner_id is None or key_id is None:
+                return await _fail_run(run_id, owner_id, kind, pause=pause)
+            # A busy account (memory or concurrent-run limit) marks nothing; its own memory
+            # is no reason another key cannot take the run.
+            moved = await _next_key(
+                run_id, owner_id, key_id, pause, charge_usd, tried, purpose=purpose, scope=scope
+            )
+            if moved is not None:
+                key_id, window = moved.key.id, moved.window or window
+                continue
+            # The key's failure is already recorded by _next_key.
+            return await _fail_run(run_id, owner_id, kind)
+        except ProviderChargeBelowMinimum:
+            # spec-personal-sources: the actor's own minimum is above this run's cap; no run
+            # started. Never retried: the sweep rests the Source for this Student for a week.
+            return await _fail_run(run_id, owner_id, personal.CHARGE_BELOW_MINIMUM)
+        except (ProviderStartUnknown, ProviderResponseTooLarge):
+            # The start may have reached Apify but its answer is unusable (e.g. a read timeout
+            # after sending, a 5xx, a 2xx without a run id): the run may be live and billing,
+            # its id unknown. start_unknown counts toward the cooldown and at its cap in spend.
+            return await _fail_run(run_id, owner_id, "start_unknown")
+        except ProviderUnavailable:
+            # Only a definite refusal before any run: the connection never opened, or Apify's
+            # own 4xx/429 error answer.
+            return await _fail_run(run_id, owner_id, "unavailable")
         except ValueError:
             return await _fail_run(run_id, owner_id, "bad_input")
-        # What the run searches and what the search budget left out (ops counts only).
-        plan_counts = source.search_counts(actor, _query(scope, limit, window))
-        calling = True
-        apify_run_id = await get_provider_runner().start_run(
-            token, actor, run_input, max_items=limit, max_charge_usd=charge
-        )
-    except ProviderKeyInvalid as exc:
-        pause = await _pause_for(owner_id, exc, token)
-        return await _fail_run(run_id, owner_id, "key_invalid", pause=pause)
-    except ProviderRejected as exc:
-        pause = await _pause_for(owner_id, exc, token)
-        return await _fail_run(run_id, owner_id, "rejected", pause=pause)
-    except ProviderChargeBelowMinimum:
-        # spec-personal-sources: the actor's own minimum is above this run's cap; no run
-        # started. Never retried: the sweep rests the Source for this Student for a week.
-        return await _fail_run(run_id, owner_id, personal.CHARGE_BELOW_MINIMUM)
-    except (ProviderStartUnknown, ProviderResponseTooLarge):
-        # The start may have reached Apify but its answer is unusable (e.g. a read timeout
-        # after sending, a 5xx, a 2xx without a run id): the run may be live and billing,
-        # its id unknown. start_unknown counts toward the cooldown and at its cap in spend.
-        return await _fail_run(run_id, owner_id, "start_unknown")
-    except ProviderUnavailable:
-        # Only a definite refusal before any run: the connection never opened, or Apify's
-        # own 4xx/429 error answer.
-        return await _fail_run(run_id, owner_id, "unavailable")
-    except ValueError:
-        return await _fail_run(run_id, owner_id, "bad_input")
-    except Exception as exc:
-        # The class name only: an exception message could carry request details. Raised
-        # during the start call, nobody knows whether a run started: start_unknown.
-        logger.warning("provider_run_start_error", extra={"exc_type": type(exc).__name__})
-        return await _fail_run(run_id, owner_id, "start_unknown" if calling else "start_error")
+        except Exception as exc:
+            # The class name only: an exception message could carry request details. Raised
+            # during the start call, nobody knows whether a run started: start_unknown.
+            logger.warning("provider_run_start_error", extra={"exc_type": type(exc).__name__})
+            return await _fail_run(
+                run_id, owner_id, "start_unknown" if calling else "start_error"
+            )
+        break
 
     # 3. Store the run id and schedule the first poll, unless the row moved on meanwhile.
     async with get_sessionmaker()() as session:
@@ -1685,18 +1938,36 @@ async def poll_provider_run(
             return _outcome(run_id, run)
         owner_id, actor, apify_run_id = run.owner_id, run.actor, run.apify_run_id
         max_items, started_at = run.max_items, run.started_at
+        key_id = run.key_id
         manual = is_manual(run.run_key)
         purpose = run.purpose
+        run_job_types = list((run.params or {}).get("job_types") or [])
         if token is None:
             if owner_id is None:
                 raise ValueError("the System seed run is polled by its script with its token")
             failure: str | None = None
             try:
-                token = await accounts_service.decrypt_credential(session, owner_id)
+                if key_id is None:
+                    # A run an older instance started during a deploy overlap has no key: it
+                    # ran on what was then the Student's only key, the primary. Stamp it so
+                    # its spend counts against that key.
+                    keys = await accounts_service.list_keys(session, owner_id, utcnow())
+                    if keys:
+                        key_id = keys[0].id
+                        await repo.update_run(
+                            session,
+                            run_id,
+                            key_id=key_id,
+                            account_ref=keys[0].provider_user_id,
+                        )
+                        await session.commit()
+                token = await accounts_service.decrypt_key(session, owner_id, key_id)
             except ProviderKeyUnreadableError:
                 failure = "key_unreadable"
             except CredentialsUnavailableError:
                 failure = "credentials_unavailable"
+            except IntegrityError:  # the primary key was removed while we stamped the run
+                failure = "no_key"
             else:
                 failure = "no_key" if token is None else None
             if failure is not None:
@@ -1712,6 +1983,8 @@ async def poll_provider_run(
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "key_invalid", pause=pause)
     except ProviderRejected as exc:
+        if exc.kind == "limit":
+            raise ProviderUnavailable("Apify is busy (a memory or concurrency limit)") from None
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
     except ProviderResponseTooLarge:
@@ -1767,6 +2040,8 @@ async def poll_provider_run(
             run_id, owner_id, "key_invalid", cost_usd=state.usage_usd, pause=pause
         )
     except ProviderRejected as exc:
+        if exc.kind == "limit":
+            raise ProviderUnavailable("Apify is busy (a memory or concurrency limit)") from None
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(
             run_id, owner_id, "rejected", cost_usd=state.usage_usd, pause=pause
@@ -1794,6 +2069,13 @@ async def poll_provider_run(
             raise RuntimeError("a personal-source run always has its Student")
         kept, rejections = personal.relevant(drafts)
         reasons = dict(rejections)
+        if purpose == INDEED_SOURCE:
+            # Indeed's actor has no job-type input: a Student who asked only for full-time
+            # jobs is not served internships (and the other way round).
+            typed = personal.for_job_types(kept, run_job_types)
+            if len(typed) < len(kept):
+                reasons["job_type"] = len(kept) - len(typed)
+            kept = typed
         keyed = personal.private_drafts(owner_id, kept)
         bad_items += len(drafts) - len(keyed)
         drafts = keyed
@@ -1852,7 +2134,7 @@ async def fail_exhausted_poll(run_id: uuid.UUID) -> RunOutcome:
         if run is None or run.status != "running":
             return _outcome(run_id, run)
         owner_id, apify_run_id = run.owner_id, run.apify_run_id
-    await _abort(await _owner_token(owner_id), apify_run_id)
+    await _abort(await _run_token(owner_id, run_id), apify_run_id)
     return await _fail_run(run_id, owner_id, POLL_EXHAUSTED, only=("running",))
 
 
@@ -1891,7 +2173,7 @@ async def reap_stale_runs() -> int:
         reaped += outcome.error_kind == UNSTOP_STALLED
     stuck = {row[0]: row for row in [*running, *ingesting] if row[0] not in {u[0] for u in unstop}}
     for run_id, owner_id, apify_run_id in stuck.values():
-        await _abort(await _owner_token(owner_id), apify_run_id)
+        await _abort(await _run_token(owner_id, run_id), apify_run_id)
         outcome = await _fail_run(run_id, owner_id, POLL_EXHAUSTED, only=("running",))
         reaped += outcome.error_kind == POLL_EXHAUSTED
     return reaped
@@ -1917,16 +2199,25 @@ class ProviderUsage:
     caps: accounts_service.SpendCapsView
     month: repo.MonthSpend
     runs: list[ProviderRun]
+    # The keys with their own cap and spend, and the pooled budget (spec-apify-key-pool).
+    pool: keypool.Pool
 
 
 async def provider_usage(session: AsyncSession, owner_id: uuid.UUID) -> ProviderUsage:
     now = utcnow()
     status = await accounts_service.get_provider_status(session, owner_id)
+    caps = await accounts_service.get_spend_caps(session, owner_id)
+    pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now), caps=caps)
+    # The status the Student sees: the roll-up counts only while no key is usable.
+    shown = status.effective(now)
+    if pool.has_usable():
+        shown = accounts_service.ACTIVE_PROVIDER_STATUS
     return ProviderUsage(
-        status=status.effective(now),
-        caps=await accounts_service.get_spend_caps(session, owner_id),
+        status=shown,
+        caps=caps,
         month=await repo.month_spend(session, month_start(now), owner_id),
         runs=await repo.latest_runs(session, owner_id, USAGE_RUNS),
+        pool=pool,
     )
 
 
@@ -2900,6 +3191,8 @@ class SourceLine:
     reason: str | None = None
     ran_at: datetime | None = None
     next_allowed_at: datetime | None = None
+    # The key the source ran on (None for Unstop, a skipped source or a removed key).
+    key_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2917,6 +3210,9 @@ class PlanLine:
     reason: str | None = None
     ran_at: datetime | None = None
     next_allowed_at: datetime | None = None
+    # The key it would run on (spec-apify-key-pool); None when it would not run, and Unstop.
+    key_id: uuid.UUID | None = None
+    key_label: str | None = None
 
 
 @dataclass(frozen=True)
@@ -2935,6 +3231,7 @@ class RefreshStatus:
     total_usd: Decimal
     budget_left_usd: Decimal
     lines: list[SourceLine]
+    usable_keys: int = 0
 
 
 @dataclass(frozen=True)
@@ -3013,7 +3310,13 @@ async def _refresh_group(session: AsyncSession, owner_id: uuid.UUID) -> list[Pro
     return [latest] if latest is not None else []
 
 
-_RANK = {PURPOSE_JOBS: 0, NAUKRI_SOURCE: 1, WELLFOUND_SOURCE: 2, UNSTOP_SOURCE: 3}
+_RANK = {
+    PURPOSE_JOBS: 0,
+    NAUKRI_SOURCE: 1,
+    WELLFOUND_SOURCE: 2,
+    INDEED_SOURCE: 3,
+    UNSTOP_SOURCE: 4,
+}
 
 
 async def _waiting_sources(
@@ -3045,7 +3348,10 @@ def _order(runs: list[ProviderRun]) -> list[ProviderRun]:
 
 
 def _lines(
-    runs: list[ProviderRun], included: list[str], now: datetime
+    runs: list[ProviderRun],
+    included: list[str],
+    now: datetime,
+    labels: Mapping[uuid.UUID, str] | None = None,
 ) -> list[SourceLine]:
     lines: list[SourceLine] = []
     by_purpose = {r.purpose: r for r in runs}
@@ -3067,6 +3373,7 @@ def _lines(
                 found=run.items,
                 added=run.ingested,
                 reason=refresh_reason(run, now) if state in ("failed", "refused") else None,
+                key_label=(labels or {}).get(run.key_id) if run.key_id is not None else None,
             )
         )
     return lines
@@ -3087,7 +3394,9 @@ async def _refresh_plan(
     settings = get_settings()
     actors = settings.apify_actors
     plan: list[PlanLine] = []
-    reserved = Decimal("0")
+    # What the sources before this one would take, per key: each source is checked against
+    # the key it would really pick, so the monthly budget is per key (spec-apify-key-pool).
+    reserved: dict[uuid.UUID, Decimal] = {}
     for purpose in refresh_sources(toggles):
         label = _label(purpose)
         if purpose == UNSTOP_SOURCE:
@@ -3118,15 +3427,16 @@ async def _refresh_plan(
                 actor,
                 scope,
                 estimate=estimate,
-                charge=charge + reserved,
+                charge=charge,
                 caps=caps,
                 lock_platform=False,
                 purpose=purpose,
                 manual=True,
+                reserved=reserved,
             )
             up_to = not jobs
-            if gate.reason is None:
-                reserved += charge
+            if gate.reason is None and gate.key is not None:
+                reserved[gate.key.id] = reserved.get(gate.key.id, Decimal("0")) + charge
         will_run = gate.reason is None
         ran_at = (
             gate.next_allowed_at - refresh_cooldown(purpose, manual=True)
@@ -3143,6 +3453,8 @@ async def _refresh_plan(
                 reason=gate.reason,
                 ran_at=ran_at,
                 next_allowed_at=gate.next_allowed_at,
+                key_id=gate.key.id if will_run and gate.key is not None else None,
+                key_label=gate.key.key.label if will_run and gate.key is not None else None,
             )
         )
     return plan
@@ -3167,12 +3479,15 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
     params, toggles = await _refresh_scope(session, owner_id)
     caps = await accounts_service.get_spend_caps(session, owner_id)
     plan = await _refresh_plan(session, owner_id, params, toggles, caps, now)
-    month = await repo.month_spend(session, month_start(now), owner_id)
+    pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now), caps=caps)
     runs = _order(await _refresh_group(session, owner_id))
     first = next((r for r in runs if r.status != "refused"), runs[0] if runs else None)
     # May the click start? When any source can; else LinkedIn's reason (the click's refusal).
     blocking = None if any(p.will_run for p in plan) else plan[0].reason
-    lines = _lines(runs, await _waiting_sources(session, owner_id, runs, toggles, now), now)
+    labels = {k.id: k.key.label for k in pool.keys}
+    lines = _lines(
+        runs, await _waiting_sources(session, owner_id, runs, toggles, now), now, labels
+    )
     # A skipped source says when it last ran and when it may again (as the plan reads it now).
     waiting = {p.source: p for p in plan if p.reason in (COOLDOWN, IN_PROGRESS)}
     lines = [
@@ -3188,9 +3503,25 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
         next_allowed_at=_earliest_unlock(plan),
         plan=plan,
         total_usd=sum((p.usd for p in plan if p.will_run), Decimal("0")),
-        budget_left_usd=max(Decimal("0"), caps.monthly_usd - month.committed),
+        budget_left_usd=pool.budget_left,
         lines=lines,
+        usable_keys=len(pool.usable),
     )
+
+
+KEY_IN_USE_MESSAGE = (
+    "A collection is running on this key. Remove it once the run has finished."
+)
+
+
+async def on_provider_key_removing(session: AsyncSession, event: ProviderKeyRemoving) -> None:
+    """``ProviderKeyRemoving`` subscriber (spec-apify-key-pool): a key may not be removed while
+    a run is starting or running on it (the run would lose its token and its cost would be
+    counted against no key). Taken under the owner's spend lock, which every start and fallback
+    holds too, so a run cannot begin on the key between this check and the removal."""
+    await repo.lock_spend(session, f"owner:{event.owner_id}")
+    if await repo.key_run_in_flight(session, event.key_id, utcnow() - STARTING_CRASHED_AFTER):
+        raise ConflictError(KEY_IN_USE_MESSAGE, extra={"reason": "key_in_use"})
 
 
 async def on_provider_key_changed(session: AsyncSession, event: ProviderKeyChanged) -> None:

@@ -30,6 +30,7 @@ import {
   sourceKind,
   sourceLine,
   salaryText,
+  flagNotes,
 } from "./listings.ts";
 
 function listing(id: string, overrides: Partial<ListingOut> = {}): ListingOut {
@@ -308,4 +309,31 @@ test("personal sources: private attribution, the right Apply label, pay as state
   assert.equal(salaryText(naukri), "3-5 Lacs PA");
   assert.equal(salaryText(listing("a", { salary: "  " })), null);
   assert.equal(salaryText(listing("a")), null);
+});
+
+test("Indeed: private attribution, apply label by link host, pay notes", () => {
+  const indeed = listing("i", {
+    source: "indeed",
+    source_label: "Indeed",
+    url: "https://in.indeed.com/viewjob?jk=abc",
+    salary: "₹5,000 - ₹8,000 a month",
+    flags: ["low_pay", "bond"],
+  });
+  assert.equal(sourceKind("indeed"), "personal");
+  assert.equal(sourceLine(indeed), "via Indeed · only you see this");
+  assert.equal(applyLabel(indeed), "Apply on Indeed");
+  assert.equal(
+    applyLabel({ ...indeed, url: "https://www.smarther.co/career/" }),
+    "Apply on company site",
+  );
+  assert.equal(salaryText(indeed), "₹5,000 - ₹8,000 a month");
+  assert.deepEqual(flagNotes(indeed), [
+    "Low pay: under ₹10,000 a month",
+    "Mentions a service bond: check the terms",
+  ]);
+  assert.deepEqual(flagNotes({ flags: ["bond", "unknown"] }), [
+    "Mentions a service bond: check the terms",
+  ]);
+  assert.deepEqual(flagNotes({}), []);
+  assert.deepEqual(flagNotes({ flags: null }), []);
 });

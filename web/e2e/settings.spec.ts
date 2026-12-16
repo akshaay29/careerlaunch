@@ -128,6 +128,7 @@ test.describe("settings", () => {
       ["/settings/preferences", null],
       ["/settings/resumes", "resume-manager"],
       ["/settings/documents", null],
+      ["/settings/provider-key", "provider-key"],
     ] as const) {
       await page.goto(path);
       if (ready) await expect(page.getByTestId(ready)).toBeVisible({ timeout: 30_000 });

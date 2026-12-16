@@ -164,6 +164,7 @@ async def get_provider_key(actor: CurrentActor, session: Session) -> ProviderKey
     operation_id="putProviderKey",
     responses={
         403: {"description": "provider_runs consent is required", **_PROBLEM},
+        409: {"description": "duplicate_key: that Apify account is another of my keys", **_PROBLEM},
         422: {"description": "Apify did not accept the token", **_PROBLEM},
         503: {"description": "Apify or credential storage is unavailable", **_PROBLEM},
     },
@@ -171,8 +172,9 @@ async def get_provider_key(actor: CurrentActor, session: Session) -> ProviderKey
 async def put_provider_key(
     body: ProviderKeyInput, actor: CurrentActor, session: Session, runner: Runner
 ) -> ProviderKeyMeta:
-    """Validate the Apify token with Apify, then store it encrypted (replacing any existing
-    key). The token is never returned. Apify is called with no database transaction open."""
+    """Validate the Apify token with Apify, then store it encrypted, replacing my PRIMARY key
+    (the first one; the others are untouched, see ``/provider-keys``). The token is never
+    returned. Apify is called with no database transaction open."""
     await service.require_consent(session, actor.id, ConsentPurpose.PROVIDER_RUNS)
     service.ensure_credentials_available()
     # End the read transaction: no connection is held while Apify answers.
@@ -189,9 +191,14 @@ async def put_provider_key(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     operation_id="deleteProviderKey",
+    responses={
+        409: {"description": "key_in_use: a run is starting or running on the key", **_PROBLEM}
+    },
 )
 async def delete_provider_key(actor: CurrentActor, session: Session) -> Response:
-    """Delete my Provider Key and pause my collection. Idempotent."""
+    """Delete my PRIMARY Provider Key (the first one; any other key stays, see
+    ``DELETE /provider-keys/{id}``); collection is paused only when no key is left. Idempotent.
+    Refused with a 409 ``key_in_use`` while a run is in flight on that key."""
     await service.delete_credential(session, actor.id)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

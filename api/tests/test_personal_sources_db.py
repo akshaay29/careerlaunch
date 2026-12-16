@@ -15,7 +15,7 @@ import pytest
 from alembic import command
 from httpx import AsyncClient
 
-from app.adapters.apify import ApifyNaukriSource, ApifyWellfoundSource
+from app.adapters.apify import ApifyIndeedSource, ApifyNaukriSource, ApifyWellfoundSource
 from app.adapters.apify.personal_sources import NAUKRI_ACTOR, WELLFOUND_ACTOR
 from app.core.clock import utcnow
 from app.core.db import dispose_engine, get_sessionmaker
@@ -53,6 +53,7 @@ def personal_mappings() -> Any:
     saved = dict(source_adapter_port._personal_sources)
     source_adapter_port.install_personal_source(ApifyNaukriSource())
     source_adapter_port.install_personal_source(ApifyWellfoundSource())
+    source_adapter_port.install_personal_source(ApifyIndeedSource())
     yield
     source_adapter_port._personal_sources.clear()
     source_adapter_port._personal_sources.update(saved)
@@ -277,7 +278,7 @@ def _free_slot(db: RunsDb, owner: uuid.UUID) -> None:
     """Move the owner's personal runs 13 hours back under other keys (the next collection
     is a new slot past the cooldown)."""
     db.execute(
-        "UPDATE app.provider_runs SET run_key = run_key || ':old', "
+        "UPDATE app.provider_runs SET run_key = split_part(run_key, ':old:', 1) || ':old:' || id::text, "
         "created_at = created_at - interval '13 hours', "
         "finished_at = finished_at - interval '13 hours' "
         "WHERE owner_id = %s AND purpose <> 'jobs'",
@@ -307,9 +308,10 @@ async def test_every_source_starts_off(
     res = await client.get(URL, headers=_headers(accounts, tokens, owner))
     assert res.status_code == 200, res.text
     sources = {s["source"]: s for s in res.json()["sources"]}
-    assert set(sources) == {"naukri", "wellfound", "unstop"}
+    assert set(sources) == {"naukri", "wellfound", "indeed", "unstop"}
     assert not any(s["enabled"] for s in sources.values())
     assert sources["naukri"]["paid"] and sources["wellfound"]["paid"]
+    assert sources["indeed"]["paid"] and sources["indeed"]["incremental"]
     assert not sources["unstop"]["paid"] and sources["unstop"]["estimated_monthly_usd"] == 0
     assert 0 < sources["naukri"]["estimated_monthly_usd"] < 4
 

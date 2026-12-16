@@ -8,7 +8,7 @@ import { useCallback, useRef } from "react";
 import {
   type PreferencesOut,
   getPreferences,
-  getProviderKey,
+  listProviderKeys,
   getSkillProfile,
   listConsents,
 } from "@/api";
@@ -38,7 +38,7 @@ async function fetchSources(known: Pick<PreferencesOut, "saved"> | null): Promis
   const [skills, consents, key, prefs] = await Promise.all([
     loadFrom(() => getSkillProfile()),
     loadFrom(() => listConsents()),
-    loadFrom(() => getProviderKey()),
+    loadFrom(() => listProviderKeys()),
     known !== null
       ? Promise.resolve<Load<Pick<PreferencesOut, "saved">>>({ kind: "ok", data: known })
       : loadFrom(() => getPreferences()),
@@ -52,7 +52,15 @@ async function fetchSources(known: Pick<PreferencesOut, "saved"> | null): Promis
       skillProfile: okOrNull(skills),
       preferences: okOrNull(prefs),
       consents: consents.kind === "ok" ? consents.data.purposes : null,
-      providerKey: okOrNull(key),
+      // Connected means a key a run can use (spec-apify-key-pool), not just the first key.
+      providerKey:
+        key.kind === "ok"
+          ? {
+              has_key: key.data.keys.length > 0,
+              needs_reentry: false,
+              usable: key.data.usable_keys > 0,
+            }
+          : null,
     },
   };
 }

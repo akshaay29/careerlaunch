@@ -118,6 +118,7 @@ const FAILURES: Record<string, string> = {
   key_unreadable: "your saved token can't be read. Re-enter it.",
   credentials_unavailable: "tokens are temporarily unavailable.",
   no_key: "no Apify token is saved.",
+  no_usable_key: "none of your Apify keys can run right now.",
   timeout: "it took longer than 3 hours.",
   timed_out: "it timed out on Apify.",
   aborted: "it was aborted on Apify.",
@@ -182,6 +183,10 @@ const CAPS: RefreshAction = { label: "Spend caps", href: SPEND_CAPS_HREF };
 const BLOCKS: Record<string, RefreshBlock> = {
   in_progress: { message: "A collection is running.", action: null },
   no_key: { message: "Connect Apify to collect fresh jobs.", action: CONNECT },
+  no_usable_key: {
+    message: "None of your Apify keys can run right now.",
+    action: { label: "Apify keys", href: SETTINGS_PROVIDER_KEY_PATH },
+  },
   no_consent: {
     message: "Turn on consent for provider runs to collect.",
     action: { label: "Review consent", href: providerKeyConsentHref(FEED_PATH) },
@@ -271,6 +276,7 @@ const SKIP_REASONS: Record<string, string> = {
   run_cap: "its estimate is above your per-run cap",
   platform_cap: "the platform's monthly limit is reached",
   no_key: "no Apify token is saved",
+  no_usable_key: "none of your Apify keys can run right now",
   no_consent: "consent for provider runs is off",
   no_preferences: "no role titles in your Preferences",
   source_off: "it is turned off",
@@ -333,12 +339,16 @@ export function planText(plan: RefreshPlan | null | undefined, now: number): str
   if (!plan) return null;
   const starting = plan.sources.filter((s) => s.will_run);
   if (starting.length === 0) return null;
+  // With more than one usable key the line says which key each source starts on and that the
+  // budget is the keys' together.
+  const pooled = (plan.usable_keys ?? 0) > 1;
   const parts = starting.map((s) => {
+    const on = pooled && s.key_label ? ` on ${s.key_label}` : "";
     if (!(s.usd > 0)) return `${s.label} (free)`;
-    return `${s.label} (${s.up_to ? "up to" : "about"} ${usdText(s.usd)})`;
+    return `${s.label} (${s.up_to ? "up to" : "about"} ${usdText(s.usd)}${on})`;
   });
   let text = `Starts ${parts.join(", ")}.`;
-  const left = `${usdText(plan.budget_left_usd).replace(/^free$/, "$0.00")} left this month.`;
+  const left = `${usdText(plan.budget_left_usd).replace(/^free$/, "$0.00")} left ${pooled ? "across your keys " : ""}this month.`;
   if (plan.total_usd > 0 && starting.length > 1) {
     text += ` About ${usdText(plan.total_usd)} in total; ${left}`;
   } else if (plan.total_usd > 0) {

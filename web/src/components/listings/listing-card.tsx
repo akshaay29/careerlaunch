@@ -28,6 +28,7 @@ import {
   formatTimestampDate,
   listingDates,
   listingPath,
+  flagNotes,
   salaryText,
 } from "@/lib/listings";
 
@@ -122,6 +123,23 @@ export function SalaryLine({ salary }: { salary: string | null }) {
       <span className="sr-only">Pay: </span>
       {salary}
     </p>
+  );
+}
+
+/** The pay notes (low pay, service bond): plain neutral facts under the pay. */
+export function FlagNotes({ notes }: { notes: string[] }) {
+  if (notes.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-1.5" data-testid="listing-flags">
+      {notes.map((note) => (
+        <li
+          key={note}
+          className="rounded-md border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground"
+        >
+          {note}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -240,6 +258,7 @@ export function ListingCard({
         <ListingMetaLine listing={listing} />
         <LevelBadges listing={listing} />
         <SalaryLine salary={salaryText(listing)} />
+        <FlagNotes notes={flagNotes(listing)} />
         {now !== undefined ? <ListingAgeFlags listing={listing} now={now} newSince={newSince} /> : null}
         <ListingDatesLine dates={dates} />
       </div>

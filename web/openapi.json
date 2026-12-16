@@ -267,7 +267,7 @@
           "accounts"
         ],
         "summary": "Put Provider Key",
-        "description": "Validate the Apify token with Apify, then store it encrypted (replacing any existing\nkey). The token is never returned. Apify is called with no database transaction open.",
+        "description": "Validate the Apify token with Apify, then store it encrypted, replacing my PRIMARY key\n(the first one; the others are untouched, see ``/provider-keys``). The token is never\nreturned. Apify is called with no database transaction open.",
         "operationId": "putProviderKey",
         "requestBody": {
           "content": {
@@ -296,6 +296,12 @@
               "application/problem+json": {}
             }
           },
+          "409": {
+            "description": "duplicate_key: that Apify account is another of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
           "422": {
             "description": "Apify did not accept the token",
             "content": {
@@ -320,11 +326,17 @@
           "accounts"
         ],
         "summary": "Delete Provider Key",
-        "description": "Delete my Provider Key and pause my collection. Idempotent.",
+        "description": "Delete my PRIMARY Provider Key (the first one; any other key stays, see\n``DELETE /provider-keys/{id}``); collection is paused only when no key is left. Idempotent.\nRefused with a 409 ``key_in_use`` while a run is in flight on that key.",
         "operationId": "deleteProviderKey",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "key_in_use: a run is starting or running on the key",
+            "content": {
+              "application/problem+json": {}
+            }
           }
         },
         "security": [
@@ -1290,7 +1302,7 @@
           "listings"
         ],
         "summary": "Refresh Listings",
-        "description": "Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop\nthat I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.\nEach source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and\nruns one at a time; one that cannot start is skipped, with the reason in ``sources``. What\ndoes not fit the monthly cap is skipped, never run over it. Answers with the status; poll\n``GET /listings/refresh`` for progress.",
+        "description": "Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound, Indeed\nand Unstop that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.\nEach source keeps its own cooldown (LinkedIn 6 hours, Naukri, Wellfound and Indeed 2, Unstop 1) and\nruns one at a time; one that cannot start is skipped, with the reason in ``sources``. What\ndoes not fit the monthly cap is skipped, never run over it. Answers with the status; poll\n``GET /listings/refresh`` for progress.",
         "operationId": "refreshListings",
         "responses": {
           "202": {
@@ -1606,7 +1618,7 @@
           "listings"
         ],
         "summary": "List Personal Sources",
-        "description": "My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its\njobs private to me.",
+        "description": "My personal job sources (Naukri, Wellfound, Indeed, Unstop): each off until I turn it on, its\njobs private to me.",
         "operationId": "listPersonalSources",
         "responses": {
           "200": {
@@ -1633,7 +1645,7 @@
           "listings"
         ],
         "summary": "Set Personal Source",
-        "description": "Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409\n(``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run\nconsent. Off: its jobs leave my feed (saved ones stay).",
+        "description": "Turn one personal source on or off. Naukri, Wellfound and Indeed run on my own Apify key: 409\n(``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run\nconsent. Off: its jobs leave my feed (saved ones stay).",
         "operationId": "setPersonalSource",
         "security": [
           {
@@ -1649,6 +1661,7 @@
               "enum": [
                 "naukri",
                 "wellfound",
+                "indeed",
                 "unstop"
               ],
               "type": "string",
@@ -1691,6 +1704,351 @@
                   "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/provider-keys": {
+      "get": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "List Provider Keys",
+        "description": "My Apify keys in slot order with this month's spend, and the pooled budget.",
+        "operationId": "listProviderKeys",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyPool"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "Add Provider Key",
+        "description": "Validate the token with Apify, then store it encrypted under a label. Never returned.\nApify is called with no database transaction open.",
+        "operationId": "addProviderKey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyAdd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "provider_runs consent is required",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "409": {
+            "description": "key_limit (already 5 keys) or duplicate_key",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Bad token or label, or Apify did not accept the token",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "description": "Apify or credential storage is unavailable",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/provider-keys/{key_id}": {
+      "patch": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "Update Provider Key",
+        "description": "Rename a key, enable or disable it, or set its monthly cap (null: the default).",
+        "operationId": "updateProviderKey",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Bad label or cap",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "Remove Provider Key",
+        "description": "Remove a key. Its past runs keep their cost (counted against the Apify account they ran\non, so adding the same account again does not reset its budget). Refused with a 409\n``key_in_use`` while a run is starting or running on it: remove it once the run ends.",
+        "operationId": "removeProviderKey",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not one of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "409": {
+            "description": "key_in_use: a run is starting or running on this key",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/provider-keys/{key_id}/validate": {
+      "post": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "Validate Provider Key",
+        "description": "Re-check the stored token with Apify (a rejection is `status: invalid`, not an error).",
+        "operationId": "validateProviderKey",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "409": {
+            "description": "The stored key cannot be read: replace it",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "description": "Apify is unavailable",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/provider-keys/{key_id}/token": {
+      "put": {
+        "tags": [
+          "provider-keys"
+        ],
+        "summary": "Replace Provider Key Token",
+        "description": "Validate a new token, then replace the secret of this key in place.",
+        "operationId": "replaceProviderKeyToken",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "key_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Key Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProviderKeyTokenInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProviderKeyOut"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not one of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "403": {
+            "description": "provider_runs consent is required",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "409": {
+            "description": "duplicate_key",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Bad token, or Apify did not accept it",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "503": {
+            "description": "Apify or credential storage is unavailable",
+            "content": {
+              "application/problem+json": {}
             }
           }
         }
@@ -4229,6 +4587,18 @@
             ],
             "title": "Salary"
           },
+          "flags": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "low_pay",
+                "bond"
+              ]
+            },
+            "type": "array",
+            "title": "Flags",
+            "default": []
+          },
           "score": {
             "type": "integer",
             "maximum": 100.0,
@@ -4613,6 +4983,18 @@
             ],
             "title": "Salary"
           },
+          "flags": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "low_pay",
+                "bond"
+              ]
+            },
+            "type": "array",
+            "title": "Flags",
+            "default": []
+          },
           "description": {
             "anyOf": [
               {
@@ -4864,6 +5246,18 @@
               }
             ],
             "title": "Salary"
+          },
+          "flags": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "low_pay",
+                "bond"
+              ]
+            },
+            "type": "array",
+            "title": "Flags",
+            "default": []
           }
         },
         "type": "object",
@@ -5154,6 +5548,7 @@
             "enum": [
               "naukri",
               "wellfound",
+              "indeed",
               "unstop"
             ],
             "title": "Source"
@@ -5246,7 +5641,7 @@
           "hit_limit"
         ],
         "title": "PersonalSourceOut",
-        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new\nsince the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);\n``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run\ncontinues with the rest) or, for Unstop, the last \"Refresh now\" read was partial (a page\nfailed): there may be more jobs."
+        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new\nsince the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);\n``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run\ncontinues with the rest; Indeed has no memory to continue from, so some jobs may be missing)\nor, for Unstop, the last \"Refresh now\" read was partial (a page\nfailed): there may be more jobs."
       },
       "PersonalSourceUpdate": {
         "properties": {
@@ -5607,6 +6002,35 @@
         "title": "ProfileSkill",
         "description": "An effective skill. ``source`` is ``extracted`` when the active Resume mentions it,\nelse ``added`` (the Student added it)."
       },
+      "ProviderKeyAdd": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          },
+          "label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ProviderKeyAdd",
+        "description": "A key to validate and store, with an optional label (default ``Key <slot>``)."
+      },
       "ProviderKeyInput": {
         "properties": {
           "token": {
@@ -5675,6 +6099,229 @@
         "title": "ProviderKeyMeta",
         "description": "What the Student sees about their Provider Key: whether one is stored, its last four\ncharacters and when it was last validated. Never the token."
       },
+      "ProviderKeyOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "last4": {
+            "type": "string",
+            "title": "Last4"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "invalid",
+              "exhausted",
+              "not_permitted",
+              "blocked",
+              "needs_reentry"
+            ],
+            "title": "Status"
+          },
+          "status_until": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Until"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          },
+          "is_primary": {
+            "type": "boolean",
+            "title": "Is Primary"
+          },
+          "validated_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Validated At"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Created At"
+          },
+          "monthly_cap_usd": {
+            "type": "number",
+            "title": "Monthly Cap Usd"
+          },
+          "monthly_cap_is_default": {
+            "type": "boolean",
+            "title": "Monthly Cap Is Default"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "committed_usd": {
+            "type": "number",
+            "title": "Committed Usd"
+          },
+          "remaining_usd": {
+            "type": "number",
+            "title": "Remaining Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "slot",
+          "last4",
+          "enabled",
+          "status",
+          "status_until",
+          "usable",
+          "is_primary",
+          "validated_at",
+          "created_at",
+          "monthly_cap_usd",
+          "monthly_cap_is_default",
+          "spent_usd",
+          "committed_usd",
+          "remaining_usd"
+        ],
+        "title": "ProviderKeyOut",
+        "description": "One of my Apify keys. Never the token: ``last4`` only. ``status`` is the effective\nstatus now (an exhausted key whose end time has passed reads ``ok``); ``usable`` is\n``enabled`` and ``ok``. The spend figures are this UTC month's, from the key's runs;\n``remaining_usd`` is ``max(0, cap - committed)``."
+      },
+      "ProviderKeyPool": {
+        "properties": {
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderKeyOut"
+            },
+            "type": "array",
+            "title": "Keys"
+          },
+          "max_keys": {
+            "type": "integer",
+            "title": "Max Keys"
+          },
+          "usable_keys": {
+            "type": "integer",
+            "title": "Usable Keys"
+          },
+          "next_key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Key Id"
+          },
+          "budget_left_usd": {
+            "type": "number",
+            "title": "Budget Left Usd"
+          },
+          "monthly_cap_usd": {
+            "type": "number",
+            "title": "Monthly Cap Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keys",
+          "max_keys",
+          "usable_keys",
+          "next_key_id",
+          "budget_left_usd",
+          "monthly_cap_usd"
+        ],
+        "title": "ProviderKeyPool",
+        "description": "My keys in slot order and the pooled budget: ``budget_left_usd`` is the sum of the\nusable keys' ``remaining_usd``; ``monthly_cap_usd`` the sum of the enabled keys' caps (the\ndefault cap with no key); ``next_key_id`` the key the next run would use (null when none)."
+      },
+      "ProviderKeyTokenInput": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 8,
+            "format": "password",
+            "title": "Token",
+            "writeOnly": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "token"
+        ],
+        "title": "ProviderKeyTokenInput",
+        "description": "A new token for an existing key."
+      },
+      "ProviderKeyUpdate": {
+        "properties": {
+          "label": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "monthly_cap_usd": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 100.0,
+                "minimum": 0.25
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Cap Usd"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ProviderKeyUpdate",
+        "description": "Change a key. Every field is optional and at least one is required. ``monthly_cap_usd``\nnull resets the cap to the default; otherwise 0.25 to 100 and at least the per-run cap."
+      },
       "ProviderUsage": {
         "properties": {
           "status": {
@@ -5685,6 +6332,14 @@
           },
           "month": {
             "$ref": "#/components/schemas/ProviderUsageMonth"
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderUsageKey"
+            },
+            "type": "array",
+            "title": "Keys",
+            "default": []
           },
           "runs": {
             "items": {
@@ -5702,7 +6357,7 @@
           "runs"
         ],
         "title": "ProviderUsage",
-        "description": "My collection status, caps, this month's spend and my latest 30 runs, newest first."
+        "description": "My collection status, caps, this month's spend (pooled, and per key in ``keys``) and my\nlatest 30 runs, newest first."
       },
       "ProviderUsageCaps": {
         "properties": {
@@ -5727,6 +6382,74 @@
         ],
         "title": "ProviderUsageCaps"
       },
+      "ProviderUsageKey": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "slot": {
+            "type": "integer",
+            "title": "Slot"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "invalid",
+              "exhausted",
+              "not_permitted",
+              "blocked",
+              "needs_reentry"
+            ],
+            "title": "Status"
+          },
+          "usable": {
+            "type": "boolean",
+            "title": "Usable"
+          },
+          "monthly_cap_usd": {
+            "type": "number",
+            "title": "Monthly Cap Usd"
+          },
+          "spent_usd": {
+            "type": "number",
+            "title": "Spent Usd"
+          },
+          "committed_usd": {
+            "type": "number",
+            "title": "Committed Usd"
+          },
+          "remaining_usd": {
+            "type": "number",
+            "title": "Remaining Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "slot",
+          "enabled",
+          "status",
+          "usable",
+          "monthly_cap_usd",
+          "spent_usd",
+          "committed_usd",
+          "remaining_usd"
+        ],
+        "title": "ProviderUsageKey",
+        "description": "One of my keys' spend this UTC month (spec-apify-key-pool). Never the token."
+      },
       "ProviderUsageMonth": {
         "properties": {
           "spent_usd": {
@@ -5740,6 +6463,11 @@
           "monthly_cap_usd": {
             "type": "number",
             "title": "Monthly Cap Usd"
+          },
+          "budget_left_usd": {
+            "type": "number",
+            "title": "Budget Left Usd",
+            "default": 0.0
           }
         },
         "type": "object",
@@ -5828,6 +6556,29 @@
               }
             ],
             "title": "Ingested"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "key_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Label"
           }
         },
         "type": "object",
@@ -5902,6 +6653,11 @@
           "budget_left_usd": {
             "type": "number",
             "title": "Budget Left Usd"
+          },
+          "usable_keys": {
+            "type": "integer",
+            "title": "Usable Keys",
+            "default": 0
           }
         },
         "type": "object",
@@ -5921,6 +6677,7 @@
               "linkedin",
               "naukri",
               "wellfound",
+              "indeed",
               "unstop"
             ],
             "title": "Source"
@@ -5975,6 +6732,29 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          },
+          "key_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Label"
           }
         },
         "type": "object",
@@ -5989,7 +6769,7 @@
           "next_allowed_at"
         ],
         "title": "RefreshPlanSource",
-        "description": "What a refresh would do with one source now. ``usd`` is what it adds to the cost:\nLinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the\nrun's own cap; usually far less, because only new jobs are paid for). ``will_run`` false\nsays why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."
+        "description": "What a refresh would do with one source now. ``usd`` is what it adds to the cost:\nLinkedIn's estimate, or for Naukri, Wellfound and Indeed (``up_to``) the most a run can cost (the\nrun's own cap; usually far less, because only new jobs are paid for). ``will_run`` false\nsays why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."
       },
       "RefreshSourceStatus": {
         "properties": {
@@ -5999,6 +6779,7 @@
               "linkedin",
               "naukri",
               "wellfound",
+              "indeed",
               "unstop"
             ],
             "title": "Source"
@@ -6076,6 +6857,17 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "key_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Label"
           }
         },
         "type": "object",

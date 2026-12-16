@@ -73,6 +73,9 @@ class ListingOut(BaseModel):
     # spec-personal-sources: the source's own pay text, as written ("3-8 Lacs PA",
     # "₹4,000–7,000/month"); null = not stated. Only personal sources state it today.
     salary: str | None = None
+    # spec-indeed-source: neutral notes shown beside the pay: ``low_pay`` (the stated pay is
+    # under INR 10,000 a month) and ``bond`` (the text mentions a service bond). Empty = none.
+    flags: list[Literal["low_pay", "bond"]] = []
 
     @classmethod
     def from_listing(cls, listing: "Listing", source_label: str, **extra: Any) -> Self:
@@ -96,6 +99,7 @@ class ListingOut(BaseModel):
             experience_max_years=listing.experience_max_years,
             eligible_batches=sorted(b for b in listing.eligible_batches or [] if b is not None),
             salary=listing.salary,
+            flags=listing.flags or [],  # type: ignore[arg-type]
             **extra,
         )
 
@@ -203,7 +207,25 @@ class ProviderUsageMonth(BaseModel):
 
     spent_usd: float
     committed_usd: float
+    # The sum of the enabled keys' monthly caps (the default cap with no key).
     monthly_cap_usd: float
+    # The pooled budget: the sum of what the usable keys have left this month.
+    budget_left_usd: float = 0.0
+
+
+class ProviderUsageKey(BaseModel):
+    """One of my keys' spend this UTC month (spec-apify-key-pool). Never the token."""
+
+    id: uuid.UUID
+    label: str
+    slot: int
+    enabled: bool
+    status: Literal["ok", "invalid", "exhausted", "not_permitted", "blocked", "needs_reentry"]
+    usable: bool
+    monthly_cap_usd: float
+    spent_usd: float
+    committed_usd: float
+    remaining_usd: float
 
 
 class ProviderUsageRun(BaseModel):
@@ -211,8 +233,8 @@ class ProviderUsageRun(BaseModel):
     or ``refused``; ``error_kind`` says why it failed or was refused."""
 
     created_at: datetime
-    # Which Source the run collected (spec-personal-sources): ``linkedin``, ``naukri`` or
-    # ``wellfound``.
+    # Which Source the run collected (spec-personal-sources): ``linkedin``, ``naukri``,
+    # ``wellfound``, ``indeed`` or ``unstop``.
     source: str = "linkedin"
     status: Literal["starting", "running", "succeeded", "failed", "refused"]
     error_kind: str | None
@@ -220,14 +242,20 @@ class ProviderUsageRun(BaseModel):
     cost_usd: float | None
     items: int | None
     ingested: int | None
+    # The key the run was started on; null for a removed key (its cost stays in the totals)
+    # and for an Unstop read.
+    key_id: uuid.UUID | None = None
+    key_label: str | None = None
 
 
 class ProviderUsage(BaseModel):
-    """My collection status, caps, this month's spend and my latest 30 runs, newest first."""
+    """My collection status, caps, this month's spend (pooled, and per key in ``keys``) and my
+    latest 30 runs, newest first."""
 
     status: ProviderUsageStatus
     caps: ProviderUsageCaps
     month: ProviderUsageMonth
+    keys: list[ProviderUsageKey] = []
     runs: list[ProviderUsageRun]
 
 
@@ -237,7 +265,7 @@ RefreshState = Literal["none", "queued", "running", "ingesting", "succeeded", "f
 RefreshSourceState = Literal[
     "waiting", "queued", "running", "ingesting", "succeeded", "failed", "skipped"
 ]
-RefreshSourceId = Literal["linkedin", "naukri", "wellfound", "unstop"]
+RefreshSourceId = Literal["linkedin", "naukri", "wellfound", "indeed", "unstop"]
 
 
 class RefreshSourceStatus(BaseModel):
@@ -254,11 +282,13 @@ class RefreshSourceStatus(BaseModel):
     reason: str | None
     ran_at: datetime | None
     next_allowed_at: datetime | None
+    # The key the source ran on (null for Unstop, a skipped source or a removed key).
+    key_label: str | None = None
 
 
 class RefreshPlanSource(BaseModel):
     """What a refresh would do with one source now. ``usd`` is what it adds to the cost:
-    LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+    LinkedIn's estimate, or for Naukri, Wellfound and Indeed (``up_to``) the most a run can cost (the
     run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
     says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."""
 
@@ -270,6 +300,9 @@ class RefreshPlanSource(BaseModel):
     reason: str | None
     ran_at: datetime | None
     next_allowed_at: datetime | None
+    # The key it would run on (null when it would not run, and for Unstop).
+    key_id: uuid.UUID | None = None
+    key_label: str | None = None
 
 
 class RefreshPlan(BaseModel):
@@ -279,7 +312,9 @@ class RefreshPlan(BaseModel):
 
     sources: list[RefreshPlanSource]
     total_usd: float
+    # Pooled: the sum of what my usable keys have left this month.
     budget_left_usd: float
+    usable_keys: int = 0
 
 
 class RefreshStatus(BaseModel):
@@ -312,7 +347,7 @@ class RefreshStatus(BaseModel):
     plan: RefreshPlan
 
 
-PersonalSourceId = Literal["naukri", "wellfound", "unstop"]
+PersonalSourceId = Literal["naukri", "wellfound", "indeed", "unstop"]
 
 
 class PersonalSourceOut(BaseModel):
@@ -324,7 +359,8 @@ class PersonalSourceOut(BaseModel):
     ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
     since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
     ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
-    continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+    continues with the rest; Indeed has no memory to continue from, so some jobs may be missing)
+    or, for Unstop, the last "Refresh now" read was partial (a page
     failed): there may be more jobs."""
 
     source: PersonalSourceId

@@ -1,81 +1,82 @@
 "use client";
 
-import { CircleCheck, KeyRound, RefreshCw, Trash2 } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { type FormEvent, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  deleteProviderKey,
-  getProviderKey,
+  addProviderKey,
+  getSpendCaps,
   listConsents,
-  type ProviderKeyMeta,
-  putProviderKey,
+  listProviderKeys,
+  type ProviderKeyPool,
+  removeProviderKey,
+  replaceProviderKeyToken,
+  updateProviderKey,
+  validateProviderKey,
 } from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
 import { SkeletonList } from "@/components/ui/skeleton";
-import { Spinner } from "@/components/ui/spinner";
+import { ChangeGuard, addFormError, followUp, outcomeOf, outcomeOfNoContent, rowMessage } from "@/lib/key-changes";
+import { PROVIDER_KEY_CONSENT_REDIRECT } from "@/lib/provider-key";
 import {
-  hasProviderRunsConsent,
-  maskedHint,
-  precheckToken,
-  PROVIDER_KEY_CONSENT_REDIRECT,
-  saveFailure,
-} from "@/lib/provider-key";
+  CONSENT_CHECK_FAILED_MESSAGE,
+  type ConsentState,
+  KEYS_SPREAD_NOTE,
+  addFailure,
+  canAddKey,
+  consentStateOf,
+  keyCountText,
+  nextKeyLabel,
+  normalizeLabel,
+  poolSummary,
+  updateFailure,
+  validateFailure,
+  validateResult,
+} from "@/lib/provider-keys";
+import { ProviderKeyAddForm, type AddFormResult } from "./provider-key-add-form";
+import { ProviderKeyRow, type RowActions, type RowResult } from "./provider-key-row";
 
 type Load =
   | { kind: "loading" }
-  | { kind: "ok"; meta: ProviderKeyMeta; consented: boolean }
+  | { kind: "ok"; pool: ProviderKeyPool; consent: ConsentState; perRun: number | null }
   | { kind: "signed-out" }
   | { kind: "error"; message: string };
 
-async function fetchMeta(): Promise<Load> {
+async function fetchPool(): Promise<Load> {
   try {
-    // The consent status decides whether the paste form is offered at all, so a token is
-    // never typed only to be lost on the redirect to the consent page.
-    const [key, consents] = await Promise.all([getProviderKey(), listConsents()]);
-    if (key.response?.status === 401 || consents.response?.status === 401) {
+    // The keys, the consent status and the per-run cap are read independently: a failed consent
+    // read never hides the keys (it only pauses the add form, where consent matters), and the
+    // cap only sets the floor of a key's monthly cap.
+    const [keys, consents, caps] = await Promise.all([
+      listProviderKeys(),
+      listConsents().catch(() => null),
+      getSpendCaps().catch(() => null),
+    ]);
+    if (keys.response?.status === 401 || consents?.response?.status === 401) {
       return { kind: "signed-out" };
     }
-    if (key.data && consents.data) {
-      return {
-        kind: "ok",
-        meta: key.data,
-        consented: hasProviderRunsConsent(consents.data.purposes),
-      };
-    }
-    const status = key.data ? consents.response?.status : key.response?.status;
-    return { kind: "error", message: `HTTP ${status ?? "?"}` };
+    if (!keys.data) return { kind: "error", message: `HTTP ${keys.response?.status ?? "?"}` };
+    return {
+      kind: "ok",
+      pool: keys.data,
+      consent: consents ? consentStateOf(consents) : "unknown",
+      perRun: caps?.data?.per_run_usd ?? null,
+    };
   } catch {
     return { kind: "error", message: "API unreachable" };
   }
 }
 
-function formatTime(iso: string | null): string | null {
-  return iso ? new Date(iso).toLocaleString() : null;
-}
-
 /**
- * Add, replace or delete the Student's Apify token (FR-28). The token is sent once, on save,
- * and never shown again: after saving, only the masked last-4 hint is displayed.
- * `onChanged` runs after a save or delete; `onKeyState` gets whether a key is saved, once
- * loaded and after every change.
+ * The Student's Apify keys (up to 5; spec-apify-key-pool): the list with each key's status,
+ * spend and actions, and the "Add a key" form. A token is sent once, on add or replace, and
+ * never shown again: only the masked last-4 hint is displayed. `onChanged` runs after every
+ * change; `onKeyState` gets whether any key is saved, once loaded and after every change.
  */
 export function ProviderKeyManager({
   onChanged,
@@ -88,21 +89,14 @@ export function ProviderKeyManager({
   consentHref?: string;
 } = {}) {
   const router = useRouter();
-  const inputId = useId();
-  const errorId = `${inputId}-error`;
   const [load, setLoad] = useState<Load>({ kind: "loading" });
-  const [token, setToken] = useState("");
-  const [replacing, setReplacing] = useState(false);
   const [pending, setPending] = useState(false);
-  // Synchronous guard: a second click can arrive before `pending` re-renders.
-  const busy = useRef(false);
-  const [fieldError, setFieldError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
 
   useEffect(() => {
     let active = true;
-    fetchMeta().then((next) => {
+    fetchPool().then((next) => {
       if (active) setLoad(next);
     });
     return () => {
@@ -115,13 +109,36 @@ export function ProviderKeyManager({
   useEffect(() => {
     keyStateRef.current = onKeyState;
   });
-  const hasKey = load.kind === "ok" ? load.meta.has_key : null;
+  const hasKey = load.kind === "ok" ? load.pool.keys.length > 0 : null;
   useEffect(() => {
     if (hasKey !== null) keyStateRef.current?.(hasKey);
   }, [hasKey]);
 
+  const guard = useRef(new ChangeGuard());
+
+  /** One change at a time: run it, report it, then read the list again when it worked or the
+   * list was stale (404, conflict). Returns what the caller shows where it belongs. */
+  const change = useCallback(
+    async (work: Parameters<ChangeGuard["run"]>[0]) => {
+      setNotice(null);
+      const settled = await guard.current.run(work, setPending);
+      const next = followUp(settled);
+      if (next.signedOut) setLoad({ kind: "signed-out" });
+      if (next.redirect) router.push(consentHref);
+      if (next.notice) setNotice(next.notice);
+      if (next.reload) {
+        // If the read fails, keep the list already shown.
+        const fresh = await fetchPool();
+        if (fresh.kind === "ok" || fresh.kind === "signed-out") setLoad(fresh);
+        if (settled.kind === "done") onChanged?.(); // a change can clear a pause: usage refetches
+      }
+      return settled;
+    },
+    [router, consentHref, onChanged],
+  );
+
   if (load.kind === "loading") {
-    return <SkeletonList label="Loading your Apify connection…" count={1} />;
+    return <SkeletonList label="Loading your Apify keys…" count={1} />;
   }
   if (load.kind === "signed-out") {
     return (
@@ -137,7 +154,7 @@ export function ProviderKeyManager({
       <Alert variant="destructive">
         <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
           <span role="alert" className="text-destructive">
-            Could not load your Apify connection ({load.message}).
+            Could not load your Apify keys ({load.message}).
           </span>
           <Button
             type="button"
@@ -145,7 +162,7 @@ export function ProviderKeyManager({
             size="sm"
             onClick={() => {
               setLoad({ kind: "loading" });
-              fetchMeta().then(setLoad);
+              fetchPool().then(setLoad);
             }}
           >
             Try again
@@ -155,85 +172,78 @@ export function ProviderKeyManager({
     );
   }
 
-  const { meta, consented } = load;
-  const showForm = !meta.has_key || replacing || meta.needs_reentry;
-  const validatedAt = formatTime(meta.validated_at);
+  const { pool, consent, perRun } = load;
+  const consented = consent === "granted";
+  const hasKeys = pool.keys.length > 0;
+  const mayAdd = canAddKey(pool.keys.length, pool.max_keys);
+  const showForm = consented && mayAdd && (!hasKeys || adding);
+  const nextLabel = nextKeyLabel(pool);
+  const labelOf = (id: string) => pool.keys.find((k) => k.id === id)?.label ?? "Key";
 
-  async function onSave(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (pending || busy.current) return;
-    setNotice(null);
-    setFormError(null);
-    const precheck = precheckToken(token);
-    if (precheck) {
-      setFieldError(precheck);
-      return;
-    }
-    setFieldError(null);
-    busy.current = true;
-    setPending(true);
-    try {
-      const { data, error, response } = await putProviderKey({ body: { token: token.trim() } });
-      if (data) {
-        setToken("");
-        setReplacing(false);
-        setLoad({ kind: "ok", meta: data, consented: true });
-        setNotice("Your token was checked with Apify and saved.");
-        onChanged?.(); // saving a key clears a pause: the usage section must refetch
-      } else if (response?.status === 401) {
-        setLoad({ kind: "signed-out" });
-      } else {
-        const outcome = saveFailure(response?.status, error);
-        if (outcome.kind === "consent-required") {
-          // Consent was withdrawn meanwhile (the form is only offered with consent).
-          busy.current = false;
-          router.push(consentHref);
-          return;
-        }
-        if (outcome.kind === "field") setFieldError(outcome.message);
-        else setFormError(outcome.message);
-      }
-    } catch {
-      setFormError("Could not reach the server. Try again.");
-    }
-    busy.current = false;
-    setPending(false);
-  }
+  const toRow = async (work: Parameters<ChangeGuard["run"]>[0]): Promise<RowResult> =>
+    rowMessage(await change(work));
 
-  async function onDelete() {
-    if (pending || busy.current) return;
-    busy.current = true;
-    setPending(true);
-    setNotice(null);
-    setFormError(null);
-    try {
-      const { response } = await deleteProviderKey();
-      if (response?.status === 204) {
-        setReplacing(false);
-        setToken("");
-        setLoad({
-          kind: "ok",
-          meta: {
-            provider: "apify",
-            has_key: false,
-            last4: null,
-            validated_at: null,
-            needs_reentry: false,
-          },
-          consented,
-        });
-        setNotice("Your token was deleted. Collection under your key has stopped.");
-        onChanged?.();
-      } else if (response?.status === 401) {
-        setLoad({ kind: "signed-out" });
-      } else {
-        setFormError("Could not delete your token. Try again.");
-      }
-    } catch {
-      setFormError("Could not reach the server. Try again.");
-    }
-    busy.current = false;
-    setPending(false);
+  const actions: RowActions = {
+    rename: (id, label) =>
+      toRow(async () =>
+        outcomeOf(
+          await updateProviderKey({ path: { key_id: id }, body: { label: normalizeLabel(label) } }),
+          (k) => `Renamed to ${k.label}.`,
+          updateFailure,
+        ),
+      ),
+    setEnabled: (id, enabled) =>
+      toRow(async () =>
+        outcomeOf(
+          await updateProviderKey({ path: { key_id: id }, body: { enabled } }),
+          (k) => `${k.label} is ${enabled ? "on: it can be used again" : "off: it won't be used"}.`,
+          updateFailure,
+        ),
+      ),
+    setCap: (id, cap) =>
+      toRow(async () =>
+        outcomeOf(
+          await updateProviderKey({ path: { key_id: id }, body: { monthly_cap_usd: cap } }),
+          (k) => (cap === null ? `${k.label} uses your default cap.` : `Monthly cap of ${k.label} saved.`),
+          updateFailure,
+        ),
+      ),
+    recheck: (id) =>
+      toRow(async () =>
+        outcomeOf(await validateProviderKey({ path: { key_id: id } }), validateResult, validateFailure),
+      ),
+    replaceToken: (id, token) =>
+      toRow(async () =>
+        outcomeOf(
+          await replaceProviderKeyToken({ path: { key_id: id }, body: { token } }),
+          (k) => `${k.label}: the new token was checked with Apify and saved.`,
+          addFailure,
+        ),
+      ),
+    remove: (id) => {
+      const label = labelOf(id);
+      const last = pool.keys.length === 1;
+      return toRow(async () =>
+        outcomeOfNoContent(
+          await removeProviderKey({ path: { key_id: id } }),
+          `${label} was removed.${last ? " Collection under your keys has stopped." : ""}`,
+          updateFailure,
+        ),
+      );
+    },
+  };
+
+  async function onAdd(label: string, token: string): Promise<AddFormResult> {
+    const settled = await change(async () => {
+      const out = outcomeOf(
+        await addProviderKey({ body: { token, label: normalizeLabel(label) || null } }),
+        (k) => `${k.label} was checked with Apify and added.`,
+        addFailure,
+      );
+      if (out.ok) setAdding(false);
+      return out;
+    });
+    return addFormError(settled);
   }
 
   return (
@@ -241,57 +251,73 @@ export function ProviderKeyManager({
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
-          Your Apify token
+          Your Apify keys
         </CardTitle>
-        <CardDescription>Stored encrypted. Only the last four characters are shown.</CardDescription>
+        <CardDescription>
+          Stored encrypted. Only the last four characters are shown. {keyCountText(pool.keys.length, pool.max_keys)} added.
+        </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">
-        {notice ? (
-          <Alert variant="success">
-            <AlertDescription>
-              <span role="status" className="text-foreground">
-                {notice}
-              </span>
-            </AlertDescription>
-          </Alert>
-        ) : null}
+        {/* Always mounted, so screen readers announce what an add, change or removal did. */}
+        <div role="status" aria-live="polite" data-testid="provider-keys-notice">
+          {notice ? (
+            <Alert variant="success">
+              <AlertDescription className="text-foreground">{notice}</AlertDescription>
+            </Alert>
+          ) : null}
+        </div>
 
-        {meta.has_key ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 px-4 py-3">
-            <div className="flex flex-col gap-1">
-              <p className="text-sm">
-                Saved token:{" "}
-                <span className="font-mono font-medium" data-testid="provider-key-hint">
-                  {maskedHint(meta.last4)}
-                </span>
-              </p>
-              {validatedAt ? (
-                <p className="text-xs text-muted-foreground">Checked with Apify {validatedAt}</p>
-              ) : null}
-            </div>
-            {meta.needs_reentry ? null : (
-              <Badge variant="success">
-                <CircleCheck aria-hidden="true" />
-                Saved
-              </Badge>
-            )}
-          </div>
+        {hasKeys ? (
+          <>
+            <p className="text-sm" data-testid="provider-keys-summary">
+              {poolSummary(pool)}
+              {nextLabel && pool.keys.length > 1 ? ` · Next run uses ${nextLabel}` : ""}
+            </p>
+            {pool.keys.length > 1 ? (
+              <p className="-mt-2 text-xs text-muted-foreground">{KEYS_SPREAD_NOTE}</p>
+            ) : null}
+            <ul className="flex flex-col gap-3" data-testid="provider-keys-list" aria-label="Your Apify keys">
+              {pool.keys.map((k) => (
+                <ProviderKeyRow
+                  key={k.id}
+                  keyInfo={k}
+                  actions={actions}
+                  busy={pending}
+                  isNext={pool.keys.length > 1 && k.id === pool.next_key_id}
+                  perRunCap={perRun}
+                />
+              ))}
+            </ul>
+          </>
         ) : (
-          <p className="text-sm text-muted-foreground">No token saved yet.</p>
+          <p className="text-sm text-muted-foreground" data-testid="provider-keys-empty">
+            No token saved yet.
+          </p>
         )}
 
-        {meta.needs_reentry ? (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <span role="alert" className="text-destructive" data-testid="provider-key-reentry">
-                Re-enter your key: your saved token can no longer be read, so collection cannot
-                use it.
+        {consent === "unknown" && mayAdd ? (
+          <Alert variant="warning">
+            <AlertDescription className="flex flex-wrap items-center justify-between gap-3">
+              <span role="alert" className="text-foreground" data-testid="provider-key-consent-unknown">
+                {CONSENT_CHECK_FAILED_MESSAGE}
               </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  fetchPool().then((fresh) => {
+                    if (fresh.kind === "ok") setLoad(fresh);
+                  });
+                }}
+              >
+                Try again
+              </Button>
             </AlertDescription>
           </Alert>
         ) : null}
 
-        {showForm && !consented ? (
+        {consent === "missing" && mayAdd ? (
           <Alert variant="info">
             <AlertDescription className="text-foreground">
               <p data-testid="provider-key-consent-first">
@@ -308,98 +334,35 @@ export function ProviderKeyManager({
           </Alert>
         ) : null}
 
-        {showForm && consented ? (
-          <form className="flex flex-col gap-2" onSubmit={onSave} noValidate>
-            <label htmlFor={inputId} className="text-sm font-medium">
-              {meta.has_key ? "New Apify token" : "Apify token"}
-            </label>
-            <Input
-              id={inputId}
-              type="password"
-              autoComplete="off"
-              spellCheck={false}
-              value={token}
-              onChange={(e) => {
-                setToken(e.target.value);
-                setFieldError(null);
-              }}
-              aria-invalid={fieldError ? true : undefined}
-              aria-describedby={fieldError ? errorId : undefined}
-              disabled={pending}
-              className="font-mono"
-            />
-            {fieldError ? (
-              <p id={errorId} role="alert" className="text-sm text-destructive">
-                {fieldError}
-              </p>
-            ) : null}
-            <div className="flex flex-wrap gap-2 pt-1">
-              <Button type="submit" disabled={pending}>
-                {pending ? <Spinner /> : null}
-                {pending ? "Checking with Apify…" : "Save"}
+        {showForm ? (
+          <ProviderKeyAddForm
+            onAdd={onAdd}
+            pending={pending}
+            hasKeys={hasKeys}
+            onCancel={hasKeys ? () => setAdding(false) : undefined}
+          />
+        ) : null}
+
+        {consented && hasKeys && !adding ? (
+          mayAdd ? (
+            <div>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                onClick={() => setAdding(true)}
+                data-testid="provider-key-add-open"
+              >
+                <Plus aria-hidden="true" />
+                Add another key
               </Button>
-              {replacing ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => {
-                    setReplacing(false);
-                    setToken("");
-                    setFieldError(null);
-                  }}
-                >
-                  Cancel
-                </Button>
-              ) : null}
             </div>
-          </form>
-        ) : null}
-
-        {formError ? (
-          <Alert variant="destructive">
-            <AlertDescription>
-              <span role="alert" className="text-destructive">
-                {formError}
-              </span>
-            </AlertDescription>
-          </Alert>
-        ) : null}
-
-        {meta.has_key && !replacing ? (
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={pending}
-              onClick={() => setReplacing(true)}
-            >
-              <RefreshCw aria-hidden="true" />
-              Replace
-            </Button>
-            <AlertDialog>
-              <AlertDialogTrigger asChild>
-                <Button type="button" variant="destructive" size="sm" disabled={pending}>
-                  <Trash2 aria-hidden="true" />
-                  Delete
-                </Button>
-              </AlertDialogTrigger>
-              <AlertDialogContent>
-                <AlertDialogHeader>
-                  <AlertDialogTitle>Delete your Apify token?</AlertDialogTitle>
-                  <AlertDialogDescription>
-                    CareerLaunch will stop collecting Listings under your Apify account. You can
-                    still browse the shared pool, and you can add a token again later.
-                  </AlertDialogDescription>
-                </AlertDialogHeader>
-                <AlertDialogFooter>
-                  <AlertDialogCancel>Cancel</AlertDialogCancel>
-                  <AlertDialogAction onClick={onDelete}>Delete</AlertDialogAction>
-                </AlertDialogFooter>
-              </AlertDialogContent>
-            </AlertDialog>
-          </div>
+          ) : (
+            <p className="text-sm text-muted-foreground" data-testid="provider-key-limit">
+              You have the maximum of {pool.max_keys} keys. Remove one to add another.
+            </p>
+          )
         ) : null}
       </CardContent>
     </Card>

@@ -44,6 +44,12 @@ class FakeProviderRunner:
 
     started: list[StartCall] = field(default_factory=list)
     start_error: Exception | None = None
+    # Per token (the key pool): a start with that token raises this instead (a token missing
+    # here uses ``start_error``); ``user_ids`` gives a token its own Apify account id and
+    # ``invalid_tokens`` makes ``validate_token`` reject just those.
+    start_errors: dict[str, Exception] = field(default_factory=dict)
+    user_ids: dict[str, str | None] = field(default_factory=dict)
+    invalid_tokens: set[str] = field(default_factory=set)
     states: deque[RunState] = field(default_factory=deque)
     get_error: ProviderError | None = None
     gets: list[tuple[str, str]] = field(default_factory=list)
@@ -56,11 +62,13 @@ class FakeProviderRunner:
 
     async def validate_token(self, token: SecretStr) -> ProviderAccount:
         self.validated.append(token.get_secret_value())
+        if token.get_secret_value() in self.invalid_tokens:
+            raise ProviderKeyInvalid("fake: token rejected")
         if self.mode == "invalid":
             raise ProviderKeyInvalid("fake: token rejected")
         if self.mode == "unavailable":
             raise ProviderUnavailable("fake: provider down")
-        return ProviderAccount(user_id=self.user_id)
+        return ProviderAccount(user_id=self.user_ids.get(token.get_secret_value(), self.user_id))
 
     async def start_run(
         self,
@@ -75,8 +83,9 @@ class FakeProviderRunner:
         self.started.append(
             StartCall(token.get_secret_value(), actor, run_input, max_items, max_charge_usd)
         )
-        if self.start_error is not None:
-            raise self.start_error
+        error = self.start_errors.get(token.get_secret_value(), self.start_error)
+        if error is not None:
+            raise error
         return f"run{len(self.started)}"
 
     def queue(self, *states: RunState) -> None:

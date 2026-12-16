@@ -1,6 +1,6 @@
 """Contact-data guards for the personal sources (spec-personal-sources).
 
-Naukri, Wellfound and Unstop items can carry recruiter or company contact data. None of it
+Naukri, Wellfound, Indeed and Unstop items can carry recruiter or company contact data. None of it
 is ever stored: :func:`strip_contacts` drops the contact fields from a raw item, at any depth,
 before an adapter reads anything else, and :func:`scrub_contacts` removes e-mail addresses
 and phone numbers from description text before it becomes an excerpt or search lexemes.
@@ -23,6 +23,8 @@ CONTACT_FIELDS: frozenset[str] = frozenset(
         "companyemails",
         # Unstop: an organisation's official e-mail domains
         "official_email_domains",
+        # Indeed (valig/indeed-jobs-scraper): a named person at the employer
+        "ceoname",
     }
 )
 # Any key starting with this (recruiterName, recruiter_email, recruiterProfile, ...).

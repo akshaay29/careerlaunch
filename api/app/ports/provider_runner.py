@@ -58,15 +58,18 @@ class ProviderStartUnknown(ProviderUnavailable):
     Only :meth:`ProviderRunner.start_run` raises it."""
 
 
-RejectionKind = Literal["credit", "permission", "blocked"]
+RejectionKind = Literal["credit", "permission", "blocked", "limit"]
 
 
 class ProviderRejected(ProviderError):
     """The provider refused the request for the account's credit or plan (HTTP 402 or 403
     on a run call). ``kind`` says why, and ``listings`` pauses the Student accordingly:
 
-    * ``credit``: the account's credit or usage limit is used up (402, or a usage/credit
-      error type);
+    * ``credit``: the account's credit or usage limit is used up (a usage/credit/payment error
+      type, or a 402 without a type);
+    * ``limit``: the account is busy, not broken (a memory, concurrent-run or rate limit,
+      e.g. 402 ``actor-memory-limit-exceeded``): ``listings`` marks no key and pauses nobody,
+      the run fails as ``unavailable``;
     * ``permission``: the token may not do this (403 ``insufficient-permissions``);
     * ``blocked``: any other refusal (e.g. a blocked or disabled account).
     """

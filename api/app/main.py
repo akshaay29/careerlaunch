@@ -34,6 +34,7 @@ from app.modules.accounts.router import admin_router as accounts_admin_router
 from app.modules.accounts.router import router as accounts_router
 from app.modules.accounts.service import get_or_provision
 from app.modules.listings import events as listings_events
+from app.modules.listings.keys_router import router as keys_router
 from app.modules.listings.router import router as listings_router
 from app.modules.matching import events as matching_events
 from app.modules.matching.router import router as matching_router
@@ -181,9 +182,10 @@ def install_provider_source_port(
         source = apify.ApifyLinkedInSource()
     app.state.provider_source = source
     install_provider_source(source)
-    # spec-personal-sources: the Naukri and Wellfound mappings (fixed actors).
+    # spec-personal-sources: the Naukri, Wellfound and Indeed mappings (fixed actors).
     install_personal_source(apify.ApifyNaukriSource())
     install_personal_source(apify.ApifyWellfoundSource())
+    install_personal_source(apify.ApifyIndeedSource())
     return source
 
 
@@ -260,7 +262,14 @@ def create_app(
     # /{id}/... can never shadow /api/v1/admin/* or /api/v1/public/*.
     include_public_router(app, system_router)
     include_admin_router(app, accounts_admin_router)
-    for router in (accounts_router, profile_router, listings_router, matching_router, tracker_router):
+    for router in (
+        accounts_router,
+        profile_router,
+        listings_router,
+        keys_router,
+        matching_router,
+        tracker_router,
+    ):
         include_api_router(app, router)
     include_internal_router(app, internal_router)
     return app

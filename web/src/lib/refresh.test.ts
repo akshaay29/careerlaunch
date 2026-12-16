@@ -273,6 +273,32 @@ test("the plan says what each source adds and the most it could cost", () => {
   );
 });
 
+test("with more than one usable key the plan names each key and the pooled budget", () => {
+  const plan = {
+    sources: [
+      planSource({ key_id: "k1", key_label: "Main key" }),
+      planSource({ source: "naukri", label: "Naukri", usd: 0.05, up_to: true, key_id: "k2", key_label: "Second" }),
+      planSource({ source: "unstop", label: "Unstop", usd: 0, key_id: null, key_label: null }),
+    ],
+    total_usd: 0.25,
+    budget_left_usd: 5.7,
+    usable_keys: 2,
+  };
+  assert.equal(
+    planText(plan, NOW),
+    "Starts LinkedIn (about $0.20 on Main key), Naukri (up to $0.05 on Second), Unstop (free). About $0.25 in total; $5.70 left across your keys this month.",
+  );
+  // One usable key reads as before: no key names.
+  assert.equal(
+    planText({ ...plan, usable_keys: 1 }, NOW),
+    "Starts LinkedIn (about $0.20), Naukri (up to $0.05), Unstop (free). About $0.25 in total; $5.70 left this month.",
+  );
+  assert.equal(
+    blockInfo("no_usable_key", null, NOW)?.message,
+    "None of your Apify keys can run right now.",
+  );
+});
+
 test("the plan explains a source that would be skipped, and stays quiet for one that is off", () => {
   const ran = new Date(NOW - 40 * MIN).toISOString();
   const plan = {

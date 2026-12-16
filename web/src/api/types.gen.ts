@@ -628,6 +628,10 @@ export type FeedItem = {
      */
     salary?: string | null;
     /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
+    /**
      * Score
      */
     score: number;
@@ -862,6 +866,10 @@ export type ListingDetail = {
      */
     salary?: string | null;
     /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
+    /**
      * Description
      */
     description?: string | null;
@@ -987,6 +995,10 @@ export type ListingOut = {
      * Salary
      */
     salary?: string | null;
+    /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
 };
 
 /**
@@ -1184,14 +1196,15 @@ export type PersonalSourceList = {
  * ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
  * since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
  * ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
- * continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+ * continues with the rest; Indeed has no memory to continue from, so some jobs may be missing)
+ * or, for Unstop, the last "Refresh now" read was partial (a page
  * failed): there may be more jobs.
  */
 export type PersonalSourceOut = {
     /**
      * Source
      */
-    source: 'naukri' | 'wellfound' | 'unstop';
+    source: 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -1417,6 +1430,18 @@ export type ProfileSkill = {
 };
 
 /**
+ * ProviderKeyAdd
+ *
+ * A key to validate and store, with an optional label (default ``Key <slot>``).
+ */
+export type ProviderKeyAdd = {
+    /**
+     * Label
+     */
+    label?: string | null;
+};
+
+/**
  * ProviderKeyInput
  *
  * A Provider Key to validate and store. Trimmed, then 8 to 200 printable ASCII
@@ -1460,14 +1485,161 @@ export type ProviderKeyMeta = {
 };
 
 /**
+ * ProviderKeyOut
+ *
+ * One of my Apify keys. Never the token: ``last4`` only. ``status`` is the effective
+ * status now (an exhausted key whose end time has passed reads ``ok``); ``usable`` is
+ * ``enabled`` and ``ok``. The spend figures are this UTC month's, from the key's runs;
+ * ``remaining_usd`` is ``max(0, cap - committed)``.
+ */
+export type ProviderKeyOut = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Slot
+     */
+    slot: number;
+    /**
+     * Last4
+     */
+    last4: string;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Status
+     */
+    status: 'ok' | 'invalid' | 'exhausted' | 'not_permitted' | 'blocked' | 'needs_reentry';
+    /**
+     * Status Until
+     */
+    status_until: string | null;
+    /**
+     * Usable
+     */
+    usable: boolean;
+    /**
+     * Is Primary
+     */
+    is_primary: boolean;
+    /**
+     * Validated At
+     */
+    validated_at: string;
+    /**
+     * Created At
+     */
+    created_at: string;
+    /**
+     * Monthly Cap Usd
+     */
+    monthly_cap_usd: number;
+    /**
+     * Monthly Cap Is Default
+     */
+    monthly_cap_is_default: boolean;
+    /**
+     * Spent Usd
+     */
+    spent_usd: number;
+    /**
+     * Committed Usd
+     */
+    committed_usd: number;
+    /**
+     * Remaining Usd
+     */
+    remaining_usd: number;
+};
+
+/**
+ * ProviderKeyPool
+ *
+ * My keys in slot order and the pooled budget: ``budget_left_usd`` is the sum of the
+ * usable keys' ``remaining_usd``; ``monthly_cap_usd`` the sum of the enabled keys' caps (the
+ * default cap with no key); ``next_key_id`` the key the next run would use (null when none).
+ */
+export type ProviderKeyPool = {
+    /**
+     * Keys
+     */
+    keys: Array<ProviderKeyOut>;
+    /**
+     * Max Keys
+     */
+    max_keys: number;
+    /**
+     * Usable Keys
+     */
+    usable_keys: number;
+    /**
+     * Next Key Id
+     */
+    next_key_id: string | null;
+    /**
+     * Budget Left Usd
+     */
+    budget_left_usd: number;
+    /**
+     * Monthly Cap Usd
+     */
+    monthly_cap_usd: number;
+};
+
+/**
+ * ProviderKeyTokenInput
+ *
+ * A new token for an existing key.
+ */
+export type ProviderKeyTokenInput = {
+    /**
+     * Token
+     */
+    token: string;
+};
+
+/**
+ * ProviderKeyUpdate
+ *
+ * Change a key. Every field is optional and at least one is required. ``monthly_cap_usd``
+ * null resets the cap to the default; otherwise 0.25 to 100 and at least the per-run cap.
+ */
+export type ProviderKeyUpdate = {
+    /**
+     * Label
+     */
+    label?: string | null;
+    /**
+     * Enabled
+     */
+    enabled?: boolean | null;
+    /**
+     * Monthly Cap Usd
+     */
+    monthly_cap_usd?: number | string | null;
+};
+
+/**
  * ProviderUsage
  *
- * My collection status, caps, this month's spend and my latest 30 runs, newest first.
+ * My collection status, caps, this month's spend (pooled, and per key in ``keys``) and my
+ * latest 30 runs, newest first.
  */
 export type ProviderUsage = {
     status: ProviderUsageStatus;
     caps: ProviderUsageCaps;
     month: ProviderUsageMonth;
+    /**
+     * Keys
+     */
+    keys?: Array<ProviderUsageKey>;
     /**
      * Runs
      */
@@ -1493,6 +1665,54 @@ export type ProviderUsageCaps = {
 };
 
 /**
+ * ProviderUsageKey
+ *
+ * One of my keys' spend this UTC month (spec-apify-key-pool). Never the token.
+ */
+export type ProviderUsageKey = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Slot
+     */
+    slot: number;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Status
+     */
+    status: 'ok' | 'invalid' | 'exhausted' | 'not_permitted' | 'blocked' | 'needs_reentry';
+    /**
+     * Usable
+     */
+    usable: boolean;
+    /**
+     * Monthly Cap Usd
+     */
+    monthly_cap_usd: number;
+    /**
+     * Spent Usd
+     */
+    spent_usd: number;
+    /**
+     * Committed Usd
+     */
+    committed_usd: number;
+    /**
+     * Remaining Usd
+     */
+    remaining_usd: number;
+};
+
+/**
  * ProviderUsageMonth
  *
  * This UTC calendar month: ``spent_usd`` recorded so far; ``committed_usd`` adds what
@@ -1511,6 +1731,10 @@ export type ProviderUsageMonth = {
      * Monthly Cap Usd
      */
     monthly_cap_usd: number;
+    /**
+     * Budget Left Usd
+     */
+    budget_left_usd?: number;
 };
 
 /**
@@ -1552,6 +1776,14 @@ export type ProviderUsageRun = {
      * Ingested
      */
     ingested: number | null;
+    /**
+     * Key Id
+     */
+    key_id?: string | null;
+    /**
+     * Key Label
+     */
+    key_label?: string | null;
 };
 
 /**
@@ -1596,13 +1828,17 @@ export type RefreshPlan = {
      * Budget Left Usd
      */
     budget_left_usd: number;
+    /**
+     * Usable Keys
+     */
+    usable_keys?: number;
 };
 
 /**
  * RefreshPlanSource
  *
  * What a refresh would do with one source now. ``usd`` is what it adds to the cost:
- * LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+ * LinkedIn's estimate, or for Naukri, Wellfound and Indeed (``up_to``) the most a run can cost (the
  * run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
  * says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...).
  */
@@ -1610,7 +1846,7 @@ export type RefreshPlanSource = {
     /**
      * Source
      */
-    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -1639,6 +1875,14 @@ export type RefreshPlanSource = {
      * Next Allowed At
      */
     next_allowed_at: string | null;
+    /**
+     * Key Id
+     */
+    key_id?: string | null;
+    /**
+     * Key Label
+     */
+    key_label?: string | null;
 };
 
 /**
@@ -1653,7 +1897,7 @@ export type RefreshSourceStatus = {
     /**
      * Source
      */
-    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -1682,6 +1926,10 @@ export type RefreshSourceStatus = {
      * Next Allowed At
      */
     next_allowed_at: string | null;
+    /**
+     * Key Label
+     */
+    key_label?: string | null;
 };
 
 /**
@@ -2415,6 +2663,22 @@ export type ValidationError = {
     };
 };
 
+/**
+ * ProviderKeyAdd
+ *
+ * A key to validate and store, with an optional label (default ``Key <slot>``).
+ */
+export type ProviderKeyAddWritable = {
+    /**
+     * Token
+     */
+    token: string;
+    /**
+     * Label
+     */
+    label?: string | null;
+};
+
 export type GetHealthData = {
     body?: never;
     path?: never;
@@ -2567,6 +2831,13 @@ export type DeleteProviderKeyData = {
     url: '/api/v1/provider-key';
 };
 
+export type DeleteProviderKeyErrors = {
+    /**
+     * key_in_use: a run is starting or running on the key
+     */
+    409: unknown;
+};
+
 export type DeleteProviderKeyResponses = {
     /**
      * Successful Response
@@ -2604,6 +2875,10 @@ export type PutProviderKeyErrors = {
      * provider_runs consent is required
      */
     403: unknown;
+    /**
+     * duplicate_key: that Apify account is another of my keys
+     */
+    409: unknown;
     /**
      * Apify did not accept the token
      */
@@ -3391,7 +3666,7 @@ export type SetPersonalSourceData = {
         /**
          * Source
          */
-        source: 'naukri' | 'wellfound' | 'unstop';
+        source: 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     };
     query?: never;
     url: '/api/v1/personal-sources/{source}';
@@ -3418,6 +3693,213 @@ export type SetPersonalSourceResponses = {
 };
 
 export type SetPersonalSourceResponse = SetPersonalSourceResponses[keyof SetPersonalSourceResponses];
+
+export type ListProviderKeysData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/provider-keys';
+};
+
+export type ListProviderKeysResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderKeyPool;
+};
+
+export type ListProviderKeysResponse = ListProviderKeysResponses[keyof ListProviderKeysResponses];
+
+export type AddProviderKeyData = {
+    body: ProviderKeyAddWritable;
+    path?: never;
+    query?: never;
+    url: '/api/v1/provider-keys';
+};
+
+export type AddProviderKeyErrors = {
+    /**
+     * provider_runs consent is required
+     */
+    403: unknown;
+    /**
+     * key_limit (already 5 keys) or duplicate_key
+     */
+    409: unknown;
+    /**
+     * Bad token or label, or Apify did not accept the token
+     */
+    422: unknown;
+    /**
+     * Apify or credential storage is unavailable
+     */
+    503: unknown;
+};
+
+export type AddProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    201: ProviderKeyOut;
+};
+
+export type AddProviderKeyResponse = AddProviderKeyResponses[keyof AddProviderKeyResponses];
+
+export type RemoveProviderKeyData = {
+    body?: never;
+    path: {
+        /**
+         * Key Id
+         */
+        key_id: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-keys/{key_id}';
+};
+
+export type RemoveProviderKeyErrors = {
+    /**
+     * Not one of my keys
+     */
+    404: unknown;
+    /**
+     * key_in_use: a run is starting or running on this key
+     */
+    409: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RemoveProviderKeyError = RemoveProviderKeyErrors[keyof RemoveProviderKeyErrors];
+
+export type RemoveProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type RemoveProviderKeyResponse = RemoveProviderKeyResponses[keyof RemoveProviderKeyResponses];
+
+export type UpdateProviderKeyData = {
+    body: ProviderKeyUpdate;
+    path: {
+        /**
+         * Key Id
+         */
+        key_id: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-keys/{key_id}';
+};
+
+export type UpdateProviderKeyErrors = {
+    /**
+     * Not one of my keys
+     */
+    404: unknown;
+    /**
+     * Bad label or cap
+     */
+    422: unknown;
+};
+
+export type UpdateProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderKeyOut;
+};
+
+export type UpdateProviderKeyResponse = UpdateProviderKeyResponses[keyof UpdateProviderKeyResponses];
+
+export type ValidateProviderKeyData = {
+    body?: never;
+    path: {
+        /**
+         * Key Id
+         */
+        key_id: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-keys/{key_id}/validate';
+};
+
+export type ValidateProviderKeyErrors = {
+    /**
+     * Not one of my keys
+     */
+    404: unknown;
+    /**
+     * The stored key cannot be read: replace it
+     */
+    409: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+    /**
+     * Apify is unavailable
+     */
+    503: unknown;
+};
+
+export type ValidateProviderKeyError = ValidateProviderKeyErrors[keyof ValidateProviderKeyErrors];
+
+export type ValidateProviderKeyResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderKeyOut;
+};
+
+export type ValidateProviderKeyResponse = ValidateProviderKeyResponses[keyof ValidateProviderKeyResponses];
+
+export type ReplaceProviderKeyTokenData = {
+    body: ProviderKeyTokenInput;
+    path: {
+        /**
+         * Key Id
+         */
+        key_id: string;
+    };
+    query?: never;
+    url: '/api/v1/provider-keys/{key_id}/token';
+};
+
+export type ReplaceProviderKeyTokenErrors = {
+    /**
+     * provider_runs consent is required
+     */
+    403: unknown;
+    /**
+     * Not one of my keys
+     */
+    404: unknown;
+    /**
+     * duplicate_key
+     */
+    409: unknown;
+    /**
+     * Bad token, or Apify did not accept it
+     */
+    422: unknown;
+    /**
+     * Apify or credential storage is unavailable
+     */
+    503: unknown;
+};
+
+export type ReplaceProviderKeyTokenResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProviderKeyOut;
+};
+
+export type ReplaceProviderKeyTokenResponse = ReplaceProviderKeyTokenResponses[keyof ReplaceProviderKeyTokenResponses];
 
 export type GetListingMatchData = {
     body?: never;

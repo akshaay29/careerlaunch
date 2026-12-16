@@ -97,6 +97,8 @@ class Listing(Base):
     senior_title: Mapped[bool | None] = mapped_column(Boolean)
     # spec-personal-sources (0027): the source's own pay text; NULL = not stated.
     salary: Mapped[str | None] = mapped_column(Text)
+    # spec-indeed-source (0030): neutral notes on the terms (``low_pay``, ``bond``); NULL = none.
+    flags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
 
 
 class ProviderRun(Base):
@@ -131,6 +133,11 @@ class ProviderRun(Base):
     hit_limit: Mapped[bool] = mapped_column(Boolean, server_default="false")
     window_from: Mapped[date | None] = mapped_column(Date)
     oldest_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # spec-apify-key-pool (0029): the key the run was started on (NULL: removed, or none).
+    key_id: Mapped[uuid.UUID | None] = mapped_column()
+    # The Apify account (``provider_user_id``) that key held when the run started: credit is per
+    # account, so a re-added key inherits the spend (NULL: a scoped token, or no key).
+    account_ref: Mapped[str | None] = mapped_column(Text)
     error_kind: Mapped[str | None] = mapped_column(Text)
     poll_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

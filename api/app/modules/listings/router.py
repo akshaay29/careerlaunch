@@ -32,6 +32,7 @@ from app.modules.listings.schemas import (
     PersonalSourceUpdate,
     ProviderUsage,
     ProviderUsageCaps,
+    ProviderUsageKey,
     ProviderUsageMonth,
     ProviderUsageRun,
     ProviderUsageStatus,
@@ -114,6 +115,7 @@ async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> Refresh
                 reason=line.reason,
                 ran_at=line.ran_at,
                 next_allowed_at=line.next_allowed_at,
+                key_label=line.key_label,
             )
             for line in view.lines
         ],
@@ -128,11 +130,14 @@ async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> Refresh
                     reason=p.reason,
                     ran_at=p.ran_at,
                     next_allowed_at=p.next_allowed_at,
+                    key_id=p.key_id,
+                    key_label=p.key_label,
                 )
                 for p in view.plan
             ],
             total_usd=float(view.total_usd),
             budget_left_usd=float(view.budget_left_usd),
+            usable_keys=view.usable_keys,
         ),
     )
 
@@ -169,9 +174,9 @@ async def get_refresh_status(actor: CurrentActor, session: Session) -> RefreshSt
     },
 )
 async def refresh_listings(actor: CurrentActor, session: Session) -> RefreshStatus:
-    """Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
-    that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
-    Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+    """Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound, Indeed
+    and Unstop that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+    Each source keeps its own cooldown (LinkedIn 6 hours, Naukri, Wellfound and Indeed 2, Unstop 1) and
     runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
     does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
     ``GET /listings/refresh`` for progress."""
@@ -279,8 +284,24 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
         month=ProviderUsageMonth(
             spent_usd=float(usage.month.spent),
             committed_usd=float(usage.month.committed),
-            monthly_cap_usd=float(usage.caps.monthly_usd),
+            monthly_cap_usd=float(usage.pool.monthly_cap_total),
+            budget_left_usd=float(usage.pool.budget_left),
         ),
+        keys=[
+            ProviderUsageKey(
+                id=k.id,
+                label=k.key.label,
+                slot=k.key.slot,
+                enabled=k.key.enabled,
+                status=k.key.status,  # type: ignore[arg-type]
+                usable=k.usable,
+                monthly_cap_usd=float(k.cap),
+                spent_usd=float(k.spent),
+                committed_usd=float(k.committed),
+                remaining_usd=float(k.remaining),
+            )
+            for k in usage.pool.keys
+        ],
         runs=[
             ProviderUsageRun(
                 created_at=run.created_at,
@@ -291,6 +312,10 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
                 cost_usd=_usd(run.cost_usd),
                 items=run.items,
                 ingested=run.ingested,
+                key_id=run.key_id if usage.pool.get(run.key_id) is not None else None,
+                key_label=(
+                    key.key.label if (key := usage.pool.get(run.key_id)) is not None else None
+                ),
             )
             for run in usage.runs
         ],
@@ -323,7 +348,7 @@ def _personal_out(view: personal.SourceView) -> PersonalSourceOut:
     "/personal-sources", response_model=PersonalSourceList, operation_id="listPersonalSources"
 )
 async def list_personal_sources(actor: CurrentActor, session: Session) -> PersonalSourceList:
-    """My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its
+    """My personal job sources (Naukri, Wellfound, Indeed, Unstop): each off until I turn it on, its
     jobs private to me."""
     views = await personal.list_for_owner(session, actor.id)
     return PersonalSourceList(sources=[_personal_out(v) for v in views])
@@ -341,7 +366,7 @@ async def set_personal_source(
     actor: CurrentActor,
     session: Session,
 ) -> PersonalSourceOut:
-    """Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409
+    """Turn one personal source on or off. Naukri, Wellfound and Indeed run on my own Apify key: 409
     (``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run
     consent. Off: its jobs leave my feed (saved ones stay)."""
     view = await personal.set_enabled(session, actor.id, source, body.enabled)

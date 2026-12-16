@@ -97,7 +97,7 @@ _UPSERT = text(
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
         experience_min_years, experience_max_years, eligible_batches, levels_source,
-        quality_version, description, description_trimmed, senior_title, salary
+        quality_version, description, description_trimmed, senior_title, salary, flags
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -120,7 +120,8 @@ _UPSERT = text(
         CAST(:kept_description AS text),
         CAST(:description_trimmed AS boolean),
         CAST(:senior_title AS boolean),
-        NULLIF(CAST(:salary AS text), '')
+        NULLIF(CAST(:salary AS text), ''),
+        CAST(:flags AS text[])
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -172,6 +173,10 @@ _UPSERT = text(
         senior_title = CASE WHEN {_AUTH} THEN EXCLUDED.senior_title ELSE l.senior_title END,
         -- spec-personal-sources: a thinner scrape (no pay text) keeps the stored one.
         salary = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.salary, l.salary) ELSE l.salary END,
+        -- spec-indeed-source: the pay / bond notes of a full scrape replace the stored ones (an
+        -- empty array clears them); a scrape that read none (NULL, a thin one) keeps them, as
+        -- the pay text above is kept.
+        flags = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.flags, l.flags) ELSE l.flags END,
         -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
         description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
                            THEN EXCLUDED.description ELSE l.description END,
@@ -228,6 +233,7 @@ async def upsert_listing(
     description_trimmed: bool | None = None,
     senior_title: bool | None = None,
     salary: str = "",
+    flags: Sequence[str] | None = None,
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write. ``eligible_batches`` empty is stored as NULL.
@@ -263,6 +269,7 @@ async def upsert_listing(
                 ),
                 "senior_title": senior_title,
                 "salary": salary,
+                "flags": None if flags is None else list(flags),
                 # A deadline is a day in India (spec-feed-ux): compare with today in IST.
                 "today": local_day(None),
             },
@@ -885,6 +892,34 @@ def _of_purpose(purpose: str | None) -> Any:
     return true() if purpose is None else ProviderRun.purpose == purpose
 
 
+async def key_run_in_flight(
+    session: AsyncSession, key_id: uuid.UUID, starting_since: datetime
+) -> bool:
+    """Whether a run is in flight on the key: ``running``, or ``starting`` and created at or
+    after ``starting_since`` (an older ``starting`` row crashed mid-start)."""
+    stmt = (
+        select(ProviderRun.id)
+        .where(
+            ProviderRun.key_id == key_id,
+            or_(
+                ProviderRun.status == "running",
+                (ProviderRun.status == "starting") & (ProviderRun.created_at >= starting_since),
+            ),
+        )
+        .limit(1)
+    )
+    return (await session.execute(stmt)).first() is not None
+
+
+async def last_succeeded_key(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str, since: datetime | None
+) -> tuple[uuid.UUID | None, str | None] | None:
+    """``(key_id, account_ref)`` of the owner's newest SUCCEEDED run of ``purpose`` created at
+    or after ``since``, or None without one: the key a source goes back to (spec-apify-key-pool)."""
+    run = await last_succeeded_run(session, owner_id, purpose, since)
+    return None if run is None else (run.key_id, run.account_ref)
+
+
 async def active_run(
     session: AsyncSession,
     owner_id: uuid.UUID,
@@ -1028,6 +1063,45 @@ async def month_spend(
     return MonthSpend(spent, spent + rest)
 
 
+async def month_spend_by_key(
+    session: AsyncSession, since: datetime, owner_id: uuid.UUID
+) -> dict[tuple[uuid.UUID | None, str | None], MonthSpend]:
+    """:func:`month_spend` of one owner split by ``(key_id, account_ref)``: the key each run was
+    started on and the Apify account that key held then (spec-apify-key-pool). Credit is per
+    Apify ACCOUNT, so :func:`app.modules.listings.keypool.load_pool` attributes a run to the key
+    whose ``provider_user_id`` is its ``account_ref`` (a removed and re-added key inherits its
+    account's spend), or by ``key_id`` when the run has no ``account_ref`` (a scoped token). The
+    rest is no key's."""
+    remaining = case(
+        (
+            ProviderRun.status.in_(_IN_FLIGHT),
+            func.greatest(ProviderRun.max_charge_usd - _COST, 0),
+        ),
+        else_=0,
+    )
+    stmt = (
+        select(
+            ProviderRun.key_id,
+            ProviderRun.account_ref,
+            func.coalesce(func.sum(_SPENT), 0),
+            func.coalesce(func.sum(remaining), 0),
+        )
+        .where(
+            ProviderRun.owner_id == owner_id,
+            or_(
+                (ProviderRun.created_at >= since) & (ProviderRun.status != "refused"),
+                ProviderRun.status.in_(_IN_FLIGHT),
+            ),
+        )
+        .group_by(ProviderRun.key_id, ProviderRun.account_ref)
+    )
+    out: dict[tuple[uuid.UUID | None, str | None], MonthSpend] = {}
+    for key_id, ref, spent, rest in (await session.execute(stmt)).all():
+        spent_d, rest_d = Decimal(str(spent)), Decimal(str(rest))
+        out[(key_id, ref)] = MonthSpend(spent_d, spent_d + rest_d)
+    return out
+
+
 async def latest_runs(
     session: AsyncSession, owner_id: uuid.UUID, limit: int
 ) -> list[ProviderRun]:
@@ -1150,14 +1224,15 @@ _PURGE_BATCH = text(
 )
 
 # A Student's own Naukri / Wellfound rows are never evicted: those sources' incremental state
-# counts the jobs as seen, so an evicted one would never be returned again. Age expiry (45 days)
-# bounds them.
+# counts the jobs as seen, so an evicted one would never be returned again. Indeed's are kept
+# too: its next window starts after the last run, so an evicted job would not come back either.
+# Age expiry (45 days) bounds them.
 _EVICT_BATCH = text(
     """
     WITH due AS MATERIALIZED (
         SELECT id FROM listings
         WHERE expired_at IS NULL AND pin_count = 0
-          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound'))
+          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound', 'indeed'))
         ORDER BY relevance, last_seen_at, id
         LIMIT :batch
         FOR UPDATE SKIP LOCKED
@@ -1231,7 +1306,7 @@ async def count_active(session: AsyncSession) -> int:
 
 async def evict_batch(session: AsyncSession, *, batch: int) -> int:
     """Delete up to ``batch`` active, unpinned Listings: lowest relevance, then oldest
-    ``last_seen_at``. A Student's own Naukri / Wellfound rows are left alone (see
+    ``last_seen_at``. A Student's own Naukri / Wellfound / Indeed rows are left alone (see
     ``_EVICT_BATCH``)."""
     result = await session.execute(_EVICT_BATCH, {"batch": batch})
     return len(result.all())
@@ -2191,10 +2266,16 @@ async def latest_purpose_run(
 
 
 async def last_succeeded_run(
-    session: AsyncSession, owner_id: uuid.UUID, purpose: str, since: datetime | None
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    purpose: str,
+    since: datetime | None,
+    *,
+    complete_only: bool = False,
 ) -> ProviderRun | None:
     """The owner's newest SUCCEEDED run of ``purpose`` created at or after ``since`` (any
-    time when None): where the next incremental window starts."""
+    time when None): where the next incremental window starts. ``complete_only`` skips runs that
+    hit their limit (they may have left jobs behind)."""
     stmt = (
         select(ProviderRun)
         .where(
@@ -2208,6 +2289,8 @@ async def last_succeeded_run(
     )
     if since is not None:
         stmt = stmt.where(ProviderRun.created_at >= since)
+    if complete_only:
+        stmt = stmt.where(ProviderRun.hit_limit.is_(False))
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
