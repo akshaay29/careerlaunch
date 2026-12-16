@@ -6,6 +6,7 @@ import {
   SETTINGS_JOB_SOURCES_PATH,
   cadenceText,
   HIT_LIMIT_NOTE,
+  PARTIAL_READ_NOTE,
   costNote,
   hitLimitNote,
   lastRunLine,
@@ -100,10 +101,17 @@ test("personal sources: refusals and the last run explain themselves", () => {
   );
 });
 
-test("personal sources: a run that reached its limit says there may be more jobs", () => {
+test("personal sources: a run that reached its limit says the next one continues", () => {
+  assert.equal(hitLimitNote({ source: "naukri", enabled: true, hit_limit: true }), HIT_LIMIT_NOTE);
+  assert.match(HIT_LIMIT_NOTE, /reached its limit; the next run continues with the rest/);
   assert.equal(hitLimitNote({ enabled: true, hit_limit: true }), HIT_LIMIT_NOTE);
-  assert.match(HIT_LIMIT_NOTE, /reached its limit; there may be more jobs/);
-  assert.equal(hitLimitNote({ enabled: true, hit_limit: false }), null);
-  assert.equal(hitLimitNote({ enabled: false, hit_limit: true }), null);
+  assert.equal(hitLimitNote({ source: "naukri", enabled: true, hit_limit: false }), null);
+  assert.equal(hitLimitNote({ source: "naukri", enabled: false, hit_limit: true }), null);
   assert.equal(hitLimitNote({ enabled: true }), null);
+});
+
+test("personal sources: a partial Unstop read says jobs may be missing", () => {
+  assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: true }), PARTIAL_READ_NOTE);
+  assert.doesNotMatch(PARTIAL_READ_NOTE, /next run continues/);
+  assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: false }), null);
 });

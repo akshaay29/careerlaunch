@@ -45,11 +45,21 @@ export function costNote(source: SourceCost & { label: string }): string {
   );
 }
 
-export const HIT_LIMIT_NOTE = "The last run reached its limit; there may be more jobs.";
+export const HIT_LIMIT_NOTE =
+  "The last run reached its limit; the next run continues with the rest.";
+export const PARTIAL_READ_NOTE =
+  "The last read was partial; some jobs may be missing until the next read.";
 
-/** The note when a source's last run returned as many jobs as it was allowed to. */
-export function hitLimitNote(source: { enabled: boolean; hit_limit?: boolean | null }): string | null {
-  return source.enabled && source.hit_limit ? HIT_LIMIT_NOTE : null;
+/** The note when a source's last run returned as many jobs as it was allowed to (Naukri and
+ * Wellfound pick up where it stopped: their actors remember what they returned), or Unstop's
+ * last read did not reach every page. */
+export function hitLimitNote(source: {
+  source?: string;
+  enabled: boolean;
+  hit_limit?: boolean | null;
+}): string | null {
+  if (!source.enabled || !source.hit_limit) return null;
+  return source.source === "unstop" ? PARTIAL_READ_NOTE : HIT_LIMIT_NOTE;
 }
 
 /** The line under the estimate: how it sits against the Student's monthly spend cap

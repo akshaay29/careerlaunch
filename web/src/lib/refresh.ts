@@ -127,6 +127,8 @@ const FAILURES: Record<string, string> = {
   oversized: "Apify returned too much data.",
   bad_input: "the search could not be built.",
   start_error: "it could not be started.",
+  read_failed: "the site could not be read.",
+  read_stalled: "the read did not finish.",
 };
 
 /** The error line (and toast) for a failed run. */
@@ -325,7 +327,7 @@ export function hasSourceLines(status: Pick<RefreshStatus, "sources"> | null | u
 }
 
 /** What a click would do, before it: "Starts LinkedIn (about $0.20), Naukri (up to $0.05).
- * At most $0.25 in total; $1.50 left this month. Wellfound skipped: ...". Null when no source
+ * About $0.25 in total; $1.50 left this month. Wellfound skipped: ...". Null when no source
  * would start. */
 export function planText(plan: RefreshPlan | null | undefined, now: number): string | null {
   if (!plan) return null;
@@ -338,7 +340,7 @@ export function planText(plan: RefreshPlan | null | undefined, now: number): str
   let text = `Starts ${parts.join(", ")}.`;
   const left = `${usdText(plan.budget_left_usd).replace(/^free$/, "$0.00")} left this month.`;
   if (plan.total_usd > 0 && starting.length > 1) {
-    text += ` At most ${usdText(plan.total_usd)} in total; ${left}`;
+    text += ` About ${usdText(plan.total_usd)} in total; ${left}`;
   } else if (plan.total_usd > 0) {
     text += ` ${left}`;
   }
