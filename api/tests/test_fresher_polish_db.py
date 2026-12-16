@@ -476,3 +476,37 @@ async def test_the_provisional_twin_agrees_on_keywords_seniority_and_hidden_jobs
     if params.get("experience") == "0":
         assert str(ids[1]) not in _ids(ready)
     assert ready["facets"]["total"] == len(ready["items"])
+
+
+async def test_a_contract_job_counts_as_full_time(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student,
+    other_student: Student,
+) -> None:
+    """Preferences asking for full-time keep contract roles in the pool, and the feed's
+    Full-time filter keeps them (ready and provisional)."""
+    await ingest(
+        engine,
+        [
+            draft(1, title="Backend Developer - Contract", job_type="full_time"),
+            draft(2, title="Backend Developer", company_raw="Beta", job_type="full_time"),
+            draft(3, title="Backend Intern", company_raw="Gamma"),
+        ],
+    )
+    contract, full_time, intern = (db.id_of(f"job-{n}") for n in (1, 2, 3))
+    assert db.execute("SELECT job_type FROM app.listings WHERE id = %s", (contract,)) == [
+        ("contract",)
+    ]
+    ready_owner, ready_headers = student
+    provisional_owner, provisional_headers = other_student
+    for owner in (ready_owner, provisional_owner):
+        _setup(db, owner, threshold=0)
+        db.set_preferences(owner, ["Backend"], job_types=["full_time"])
+    for listing_id in (contract, full_time, intern):
+        _put_score(db, ready_owner, listing_id, 80)
+
+    params = {"job_type": "full_time", "show_below_threshold": "true"}
+    ready = (await client.get(FEED, params=params, headers=ready_headers)).json()
+    provisional = (await client.get(FEED, params=params, headers=provisional_headers)).json()
+    assert provisional["state"] == "provisional"
+    assert set(_ids(ready)) == {str(contract), str(full_time)}
+    assert set(_ids(provisional)) == {str(contract), str(full_time)}

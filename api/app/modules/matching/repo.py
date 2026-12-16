@@ -25,7 +25,7 @@ from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.modules.listings import dedupe, places
+from app.modules.listings import dedupe, jobtype, places
 from app.modules.listings.repo import FeedKeyword
 from app.modules.listings.models import Listing, Source
 from app.modules.matching.models import (
@@ -309,7 +309,7 @@ REMOTE_WORDS = ("remote", "work from home", "work-from-home", "wfh")
 @dataclass(frozen=True)
 class FeedFilters:
     """Optional feed filters. ``job_types``: any of them (a NULL job type matches only when
-    empty). ``location``: a case-insensitive substring of the location. ``remote``: the
+    empty; ``full_time`` also keeps ``contract``, :func:`jobtype.with_contract`). ``location``: a case-insensitive substring of the location. ``remote``: the
     location or title mentions one of :data:`REMOTE_WORDS` (a heuristic). ``sources``: any of
     these Source ids (spec-multi-source-collection).
 
@@ -390,7 +390,7 @@ def _filtered(
 ) -> list[Any]:
     clauses: list[Any] = []
     if filters.job_types:
-        clauses.append(listing.job_type.in_(list(filters.job_types)))
+        clauses.append(listing.job_type.in_(jobtype.with_contract(filters.job_types)))
     if filters.location:
         clauses.append(location_clause(listing.location, filters.location))
     if filters.sources:

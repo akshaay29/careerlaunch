@@ -44,7 +44,7 @@ from app.core.events import (
 )
 from app.core.jobs import DEFAULT_QUEUE, PRIORITY_QUEUE, enqueue, job_pending
 from app.core.ops import record_event, record_event_once
-from app.modules.listings import dedupe, places
+from app.modules.listings import dedupe, jobtype, places
 from app.modules.listings import fingerprint as fingerprints
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo
@@ -815,7 +815,7 @@ def matches_filters(
     provisional feed's scored set and the facet counts. ``first_scored``: the score rows'
     ``first_scored_at`` by Listing id (the "new since" filter)."""
     listing = item.listing
-    if filters.job_types and listing.job_type not in filters.job_types:
+    if filters.job_types and listing.job_type not in jobtype.with_contract(filters.job_types):
         return False
     if filters.location and not location_matches(listing.location, filters.location):
         return False

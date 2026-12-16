@@ -34,7 +34,7 @@ from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.sql.functions import Function
 
 from app.core.clock import local_day
-from app.modules.listings import dedupe, places
+from app.modules.listings import dedupe, jobtype, places
 from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
 from app.ports.source_adapter import MANUAL_SOURCE
 
@@ -665,7 +665,8 @@ async def candidate_scoring_inputs(
       no role filter; empty (role titles with no word in them): nothing matches.
     * location: the location contains one of ``locations``, ignoring case, or is unknown
       (empty);
-    * job type: ``job_type`` is one of ``job_types``, or NULL;
+    * job type: ``job_type`` is one of ``job_types`` (``full_time`` also keeps ``contract``),
+      or NULL;
 
     plus every Listing private to the Student (``source='manual'``), never capped."""
     visible = (_visible_to(owner_id), Listing.expired_at.is_(None))
@@ -720,7 +721,10 @@ async def candidate_scoring_inputs(
         )
     if job_types:
         filters.append(
-            or_(Listing.job_type.is_(None), Listing.job_type.in_(list(job_types)))
+            or_(
+                Listing.job_type.is_(None),
+                Listing.job_type.in_(jobtype.with_contract(job_types)),
+            )
         )
 
     pool = (
