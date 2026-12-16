@@ -162,7 +162,7 @@ export type CapsCheck =
   | { ok: true; perRun: number; monthly: number }
   | { ok: false; field: "per_run_usd" | "monthly_usd"; message: string };
 
-function parseUsd(raw: string): number | null {
+export function parseUsd(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^\d+(\.\d{1,4})?$|^\.\d{1,4}$/.test(trimmed)) return null;
   return Number(trimmed);
