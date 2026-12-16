@@ -45,6 +45,8 @@ import {
   sourceIds,
   toggleSource,
   toggleType,
+  QUERY_INVALID_FALLBACK,
+  queryProblem,
 } from "./feed.ts";
 
 function item(id: string, score = 70, overrides: Partial<FeedItem> = {}): FeedItem {
@@ -614,4 +616,18 @@ test("the empty-state buttons appear only when they change something", () => {
   assert.equal(hidden.message, BELOW_THRESHOLD_EMPTY_MESSAGE);
   assert.equal(hidden.showBelow, true);
   assert.equal(hidden.lowerThreshold, true);
+});
+
+test("queryProblem reads the API's message for the keywords only", () => {
+  const problem = {
+    errors: [
+      { loc: ["query", "location"], msg: "Bad location." },
+      { loc: ["query", "q"], msg: " Enter at least 2 letters or digits. " },
+    ],
+  };
+  assert.equal(queryProblem(problem), "Enter at least 2 letters or digits.");
+  assert.equal(queryProblem({ errors: [{ loc: ["query", "q"], msg: "" }] }), QUERY_INVALID_FALLBACK);
+  assert.equal(queryProblem({ errors: [{ loc: ["query", "location"], msg: "x" }] }), null);
+  assert.equal(queryProblem({ detail: "nope" }), null);
+  assert.equal(queryProblem(null), null);
 });

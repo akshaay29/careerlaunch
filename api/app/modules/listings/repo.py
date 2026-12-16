@@ -358,6 +358,16 @@ def trigram_expressions(schema: str, phrase: Any, title_company: Any) -> tuple[A
     return similar, similarity
 
 
+@dataclass(frozen=True)
+class FeedKeyword:
+    """The feed's keyword search (spec-fresher-polish): a prefix ``tsquery`` over
+    ``search_doc``, or, when every token is an English stop word ("IT", "the", "can"),
+    ``words``: tokens that must each match the title or the company as a whole word."""
+
+    tsquery: str | None = None
+    words: tuple[str, ...] = ()
+
+
 async def tsquery_has_lexemes(session: AsyncSession, tsquery: str) -> bool:
     """Whether ``to_tsquery('english', tsquery)`` keeps any term (a query of only stop words
     such as "the" or "to be" is empty and would match nothing by full text)."""

@@ -8,13 +8,25 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import delete, exists, func, literal, literal_column, or_, select, text, tuple_
+from sqlalchemy import (
+    and_,
+    delete,
+    exists,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    text,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from app.modules.listings import dedupe, places
+from app.modules.listings.repo import FeedKeyword
 from app.modules.listings.models import Listing, Source
 from app.modules.matching.models import (
     ListingDismissal,
@@ -308,7 +320,7 @@ class FeedFilters:
     new_since: datetime | None = None
     # spec-fresher-polish: the feed's keyword search, and (for the Python twin) the ids of
     # the scored Listings it matches (None: not computed).
-    keyword: str | None = None
+    keyword: FeedKeyword | None = None
     keyword_ids: frozenset[uuid.UUID] | None = None
 
 
@@ -320,10 +332,17 @@ def hides_senior(max_experience_years: int | None) -> bool:
     return max_experience_years is not None and max_experience_years <= FRESHER_LEVEL_MAX_YEARS
 
 
-def keyword_sql(keyword: str, listing: Any = Listing) -> Any:
-    """``search_doc`` matches the keyword tsquery (built from sanitised tokens only)."""
-    return listing.search_doc.op("@@")(
-        func.to_tsquery(literal_column("'english'::regconfig"), literal(keyword))
+def keyword_sql(keyword: FeedKeyword, listing: Any = Listing) -> Any:
+    """``search_doc`` matches the keyword tsquery (built from sanitised tokens only); a
+    stop-word-only keyword matches each token as a whole word (``\\m...\\M``, case-insensitive)
+    in the title or company. Tokens are letters and digits, so they are safe in a regex."""
+    if keyword.tsquery is not None:
+        return listing.search_doc.op("@@")(
+            func.to_tsquery(literal_column("'english'::regconfig"), literal(keyword.tsquery))
+        )
+    patterns = [literal(rf"\m{word}\M") for word in keyword.words]
+    return and_(
+        *(or_(listing.title.op("~*")(p), listing.company.op("~*")(p)) for p in patterns)
     )
 
 
@@ -656,7 +675,7 @@ async def shown_scores(
 
 
 async def keyword_matches(
-    session: AsyncSession, listing_ids: Sequence[uuid.UUID], keyword: str
+    session: AsyncSession, listing_ids: Sequence[uuid.UUID], keyword: FeedKeyword
 ) -> frozenset[uuid.UUID]:
     """The ids among ``listing_ids`` whose ``search_doc`` matches the keyword tsquery (the
     Python twin's input for ``FeedFilters.keyword``), in one query."""
