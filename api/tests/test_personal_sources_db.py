@@ -106,6 +106,12 @@ def _turn_off(db: RunsDb, owner: uuid.UUID, source: str) -> None:
     )
 
 
+def _days_ago(days: float) -> str:
+    """A posting date a little way back (the age-based expiry rule must never depend on the
+    day the suite runs)."""
+    return (utcnow() - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+
 def naukri_item(n: int, **overrides: Any) -> dict[str, Any]:
     """An item shaped like blackfalcondata/naukri-jobs-feed's output (fetchDetails false),
     with synthetic contact data that must never be stored."""
@@ -119,7 +125,7 @@ def naukri_item(n: int, **overrides: Any) -> dict[str, Any]:
         "salary": "3-5 Lacs PA",
         "location": "Bengaluru",
         "locations": [{"label": "Bengaluru"}],
-        "createdDate": "2026-12-15T09:46:43.154Z",
+        "createdDate": _days_ago(1),
         "portalUrl": f"https://www.naukri.com/job-listings-backend-developer-16122600{n:04d}",
         "companyApplyUrl": None,
         "applyRedirectUrl": None,
@@ -152,7 +158,7 @@ def wellfound_item(n: int, **overrides: Any) -> dict[str, Any]:
         "yearsExperienceMin": 0,
         "yearsExperienceMax": 1,
         "compensation": "₹4L – ₹8L",
-        "postedAt": "2026-12-14T10:00:00Z",
+        "postedAt": _days_ago(2),
         "jobType": "full-time",
         "companyEmails": [FAKE_EMAIL],
         "extractedEmails": [FAKE_EMAIL],
@@ -670,59 +676,76 @@ async def test_the_monthly_cap_refuses_a_personal_run(
 # --------------------------------------------------------------------------- expiry
 
 
-def _age_listings(db: RunsDb, owner: uuid.UUID, days: int) -> None:
+def _age_listing(
+    db: RunsDb, listing_id: uuid.UUID, *, posted_days: float | None, seen_days: float
+) -> None:
+    """A Listing posted ``posted_days`` ago (None: no posting date), last seen ``seen_days`` ago."""
     db.execute(
-        "UPDATE app.listings SET last_seen_at = now() - make_interval(days => %s) "
-        "WHERE visibility_owner_id = %s",
-        (days, owner),
-    )
-    # The collecting run itself is older than that: only the runs added below count.
-    db.execute(
-        "UPDATE app.provider_runs SET created_at = now() - make_interval(days => %s), "
-        "finished_at = now() - make_interval(days => %s) WHERE owner_id = %s",
-        (days + 2, days + 1, owner),
+        "UPDATE app.listings SET last_seen_at = now() - make_interval(secs => %s), "
+        "posted_at = CASE WHEN %s::float8 IS NULL THEN NULL "
+        "ELSE now() - make_interval(secs => %s::float8) END WHERE id = %s",
+        (
+            seen_days * 86400,
+            posted_days,
+            (posted_days or 0) * 86400,
+            listing_id,
+        ),
     )
 
 
+@pytest.mark.parametrize("source", ["naukri", "wellfound"])
 @pytest.mark.parametrize(
-    ("case", "expires"),
+    ("posted_days", "seen_days", "expires"),
     [
-        ("three_runs", True),
-        ("two_runs", False),
-        ("failed_runs", False),
-        ("refused_runs", False),
-        ("other_students_runs", False),
-        ("pinned", False),
-        ("wellfound_runs", False),
+        # An incremental run returns only new postings, so a job it does not return is
+        # still live: never expired for that (the regression of spec-refresh-incremental).
+        (20, 20, False),
+        (29, 29, False),
+        (44, 44, False),
+        (60, 1, True),  # posted more than 45 days ago, though just seen
+        (46, 46, True),
+        (None, 29, False),  # no posting date: 30 days unseen
+        (None, 31, True),
     ],
 )
-async def test_unseen_expiry_counts_the_owners_own_succeeded_runs(
-    case: str,
+async def test_naukri_and_wellfound_rows_expire_by_age_never_by_not_being_returned(
+    source: str,
+    posted_days: float | None,
+    seen_days: float,
     expires: bool,
     accounts: AccountFactory,
     runs_db: RunsDb,
     runner: FakeProviderRunner,
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    other = await make_student(accounts, runs_db)
+    await _collect(runs_db, runner, owner, source, [PAID[source].item(1)])
+    (row,) = _rows(runs_db, owner, source)
+    _age_listing(runs_db, row["id"], posted_days=posted_days, seen_days=seen_days)
+    # Many succeeded runs since the job was last seen, none returning it: under the old rule
+    # (three succeeded runs) every case here would have expired.
+    for n in range(5):
+        _insert_run(runs_db, owner, source, "succeeded", hours_ago=24 + n)
+    await service.expire_listings()
+    assert bool(_rows(runs_db, owner, source, expired=True)) is expires
+
+
+@pytest.mark.parametrize("case", ["pinned", "toggle_off", "other_student_off"])
+async def test_age_expiry_still_respects_pins_and_the_toggle(
+    case: str, accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    other = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
     await _collect(runs_db, runner, owner, "naukri", [naukri_item(1)])
     (row,) = _rows(runs_db, owner, "naukri")
-    _age_listings(runs_db, owner, 15)
     if case == "pinned":
+        _age_listing(runs_db, row["id"], posted_days=60, seen_days=1)
         _pin(runs_db, row["id"])
-    who, purpose, status, count = owner, "naukri", "succeeded", 3
-    if case == "two_runs":
-        count = 2
-    if case in ("failed_runs", "refused_runs"):
-        status = case.removesuffix("_runs")
-    if case == "other_students_runs":
-        who = other
-    if case == "wellfound_runs":
-        purpose = "wellfound"
-    for n in range(count):
-        _insert_run(runs_db, who, purpose, status, hours_ago=24 + n)
+    elif case == "toggle_off":
+        _turn_off(runs_db, owner, "naukri")  # as when it was unsaved after being turned off
+    else:
+        _turn_off(runs_db, other, "naukri")  # another Student's toggle is not this one's
     await service.expire_listings()
-    assert bool(_rows(runs_db, owner, "naukri", expired=True)) is expires
+    assert bool(_rows(runs_db, owner, "naukri", expired=True)) is (case == "toggle_off")
 
 
 @pytest.mark.parametrize(("passes", "expires"), [((True, True, True), True), ((True, True, False), False)])
@@ -754,18 +777,28 @@ async def test_unstop_rows_expire_after_three_succeeded_reads(
     assert bool(_rows(runs_db, owner, "unstop", expired=True)) is expires
 
 
-async def test_a_personal_row_expires_after_thirty_days_unseen_whatever_the_runs(
-    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+async def test_an_unstop_row_expires_after_thirty_days_unseen_whatever_the_reads(
+    accounts: AccountFactory, runs_db: RunsDb, board: Any
 ) -> None:
-    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    await _collect(runs_db, runner, owner, "naukri", [naukri_item(1), naukri_item(2)])
-    old, fresh = _rows(runs_db, owner, "naukri")
+    """Unstop is read in full on every pass, so "unseen" still means gone for it."""
+    owner = await make_student(accounts, runs_db, key=False, provider_runs=False)
+    _turn_on(runs_db, owner, "unstop")
+    board.set(
+        FakeJobBoardClient(
+            unstop=[
+                _unstop("101", "Software Engineer Intern"),
+                _unstop("102", "Backend Engineer Intern"),
+            ]
+        )
+    )
+    await collection.collect_unstop()
+    old, fresh = _rows(runs_db, owner, "unstop")
     runs_db.execute(
         "UPDATE app.listings SET last_seen_at = now() - interval '31 days' WHERE id = %s",
         (old["id"],),
     )
     await service.expire_listings()
-    assert [r["id"] for r in _rows(runs_db, owner, "naukri")] == [fresh["id"]]
+    assert [r["id"] for r in _rows(runs_db, owner, "unstop")] == [fresh["id"]]
 
 
 # --------------------------------------------------------------------------- toggle off
@@ -1075,3 +1108,239 @@ async def test_migration_0027_constraints_and_rls(
             "VALUES (%s, 'linkedin', true)",
             (owner,),
         )
+
+
+# --------------------------------------------------------------------------- only new jobs
+
+
+def _state_key(runner: FakeProviderRunner) -> str:
+    run_input = runner.started[-1].run_input
+    assert run_input["incremental"] is True
+    return run_input["stateKey"]
+
+
+def _set_started(db: RunsDb, run_id: uuid.UUID, days_ago: float) -> None:
+    db.execute(
+        "UPDATE app.provider_runs SET started_at = now() - make_interval(secs => %s), "
+        "created_at = now() - make_interval(secs => %s) WHERE id = %s",
+        (days_ago * 86400, days_ago * 86400, run_id),
+    )
+
+
+def _from_date(runner: FakeProviderRunner) -> date:
+    return date.fromisoformat(runner.started[-1].run_input["fromDate"])
+
+
+async def test_naukri_state_key_is_stable_per_student_and_new_for_a_new_search_or_toggle(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    a = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    b = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, a, "naukri", [naukri_item(1)])
+    first = _state_key(runner)
+    assert first.startswith("cl-") and str(a) not in first and a.hex not in first
+    _free_slot(runs_db, a)
+    await _collect(runs_db, runner, a, "naukri", [naukri_item(2)])
+    assert _state_key(runner) == first  # incremental: the same state run after run
+    # Another Student with the same search has their own state.
+    await _collect(runs_db, runner, b, "naukri", [naukri_item(1)])
+    assert _state_key(runner) != first
+    # A new search is a new state.
+    runs_db.set_preferences(a, ["Data Analyst"], ["Bengaluru, Karnataka, India"], ["internship"])
+    _free_slot(runs_db, a)
+    await _collect(runs_db, runner, a, "naukri", [naukri_item(3)])
+    changed = _state_key(runner)
+    assert changed != first
+    # Off then on again (their rows were expired while it was off) is a new state too.
+    headers = _headers(accounts, tokens, a)
+    await client.put(f"{URL}/naukri", json={"enabled": False}, headers=headers)
+    await client.put(f"{URL}/naukri", json={"enabled": True}, headers=headers)
+    _free_slot(runs_db, a)
+    await _collect(runs_db, runner, a, "naukri", [naukri_item(4)])
+    assert _state_key(runner) != changed
+
+
+async def test_a_run_lost_on_our_side_starts_a_fresh_naukri_state_once(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """The actor marks the jobs it emitted as seen; when the run then fails on our side
+    (nothing stored), the next run must not depend on that state."""
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(1)])
+    first = _state_key(runner)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "naukri", [], states=("FAILED",))
+    assert _latest_run(runs_db, owner, "naukri")["status"] == "failed"
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(2)])
+    fresh = _state_key(runner)
+    assert fresh != first
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(3)])
+    assert _state_key(runner) == fresh  # and stable again afterwards
+
+
+async def test_a_refused_or_unreached_run_does_not_reset_the_naukri_state(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(1)])
+    first = _state_key(runner)
+    _insert_run(runs_db, owner, "naukri", "refused", error_kind="monthly_cap", hours_ago=14)
+    _insert_run(runs_db, owner, "naukri", "failed", error_kind="unavailable", hours_ago=14)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(2)])
+    assert _state_key(runner) == first
+
+
+async def test_wellfound_asks_only_since_the_last_succeeded_run(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    today = utcnow().date()
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
+    assert _from_date(runner) == today - timedelta(days=14)  # no earlier run
+    assert runner.started[-1].max_items == 30  # never lowered
+    assert runs_db.run(run_id)["window_from"] == today - timedelta(days=14)
+    # The next run's window starts a day before the last one started.
+    _set_started(runs_db, run_id, 3)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
+    assert _from_date(runner) == (utcnow() - timedelta(days=3)).date() - timedelta(days=1)
+    assert runner.started[-1].run_input["maxResults"] == 30
+
+
+async def test_wellfound_window_falls_back_to_fourteen_days(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    today = utcnow().date()
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
+    # The last succeeded run is older than the window.
+    _set_started(runs_db, run_id, 20)
+    _free_slot(runs_db, owner)
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
+    assert _from_date(runner) == today - timedelta(days=14)
+    # A failed run in between does not move the window; only a succeeded one does.
+    _set_started(runs_db, run_id, 2)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [], states=("FAILED",))
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(3)])
+    assert _from_date(runner) == (utcnow() - timedelta(days=2)).date() - timedelta(days=1)
+    # A new role title is a new search: the whole window again.
+    runs_db.set_preferences(owner, ["Data Analyst"], ["Bengaluru, Karnataka, India"], ["internship"])
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(4)])
+    assert _from_date(runner) == today - timedelta(days=14)
+
+
+async def test_wellfound_window_restarts_after_turning_the_source_off_and_on(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    headers = _headers(accounts, tokens, owner)
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
+    _set_started(runs_db, run_id, 2)
+    await client.put(f"{URL}/wellfound", json={"enabled": False}, headers=headers)
+    await client.put(f"{URL}/wellfound", json={"enabled": True}, headers=headers)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
+    # The rows were expired while it was off: read the whole window again.
+    assert _from_date(runner) == utcnow().date() - timedelta(days=14)
+
+
+async def test_enabled_since_moves_only_when_a_source_goes_from_off_to_on(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    headers = _headers(accounts, tokens, owner)
+
+    def since() -> Any:
+        return runs_db.execute(
+            "SELECT enabled_since FROM app.personal_sources "
+            "WHERE owner_id = %s AND source = 'wellfound'",
+            (owner,),
+        )[0][0]
+
+    await client.put(f"{URL}/wellfound", json={"enabled": True}, headers=headers)
+    first = since()
+    assert first is not None
+    await client.put(f"{URL}/wellfound", json={"enabled": True}, headers=headers)
+    assert since() == first  # a repeated "on" changes nothing
+    await client.put(f"{URL}/wellfound", json={"enabled": False}, headers=headers)
+    await client.put(f"{URL}/wellfound", json={"enabled": True}, headers=headers)
+    assert since() > first
+
+
+async def test_a_run_that_returns_exactly_its_limit_is_flagged_and_settings_say_so(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    headers = _headers(accounts, tokens, owner)
+    items = [wellfound_item(n, postedAt=_days_ago(n / 4)) for n in range(1, 31)]
+    run_id = await _collect(runs_db, runner, owner, "wellfound", items)
+    run = runs_db.run(run_id)
+    assert run["status"] == "succeeded" and run["items"] == 30 and run["hit_limit"] is True
+    oldest = run["oldest_posted_at"]
+    assert oldest is not None and abs((utcnow() - oldest).total_seconds() - 7.5 * 86400) < 600
+    listed = {s["source"]: s for s in (await client.get(URL, headers=headers)).json()["sources"]}
+    assert listed["wellfound"]["hit_limit"] is True and listed["wellfound"]["incremental"] is True
+    assert listed["naukri"]["hit_limit"] is False and listed["unstop"]["incremental"] is False
+    # A run that stops short of the limit is not flagged.
+    _free_slot(runs_db, owner)
+    run_id = await _collect(runs_db, runner, owner, "wellfound", items[:29])
+    assert runs_db.run(run_id)["hit_limit"] is False
+    listed = {s["source"]: s for s in (await client.get(URL, headers=headers)).json()["sources"]}
+    assert listed["wellfound"]["hit_limit"] is False
+
+
+async def test_the_wellfound_window_does_not_advance_after_a_limited_run(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    items = [wellfound_item(n, postedAt=_days_ago(1 + n / 10)) for n in range(1, 31)]
+    run_id = await _collect(runs_db, runner, owner, "wellfound", items)
+    assert runs_db.run(run_id)["hit_limit"] is True
+    window = utcnow().date() - timedelta(days=6)
+    runs_db.execute("UPDATE app.provider_runs SET window_from = %s WHERE id = %s", (window, run_id))
+    _set_started(runs_db, run_id, 1)
+    _free_slot(runs_db, owner)
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(40)])
+    # Not "the day before the last run" (2 days ago): the limited run's own window, so what
+    # its limit cut off is still inside this one.
+    assert _from_date(runner) == window
+
+
+async def test_a_repeated_posting_is_one_row_whose_last_seen_moves(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, owner, "naukri", [naukri_item(1), naukri_item(2)])
+    before = {r["source_job_id"]: r for r in _rows(runs_db, owner, "naukri")}
+    _free_slot(runs_db, owner)
+    run_id = await _collect(runs_db, runner, owner, "naukri", [naukri_item(2), naukri_item(3)])
+    after = {r["source_job_id"]: r for r in _rows(runs_db, owner, "naukri")}
+    assert len(before) == 2 and len(after) == 3
+    repeat = next(k for k in before if k.endswith(naukri_item(2)["jobId"]))
+    assert after[repeat]["id"] == before[repeat]["id"]
+    assert after[repeat]["first_seen_at"] == before[repeat]["first_seen_at"]
+    assert after[repeat]["last_seen_at"] > before[repeat]["last_seen_at"]
+    # The run counts what it stored, a repeat included; nothing was rejected.
+    run = runs_db.run(run_id)
+    assert (run["items"], run["ingested"], run["rejected"]) == (2, 2, 0)

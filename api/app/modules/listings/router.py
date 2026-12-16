@@ -275,6 +275,8 @@ def _personal_out(view: personal.SourceView) -> PersonalSourceOut:
         last_run_at=view.last_run_at,
         last_status=view.last_status,
         last_error=view.last_error,
+        incremental=spec.incremental,
+        hit_limit=view.hit_limit,
     )
 
 

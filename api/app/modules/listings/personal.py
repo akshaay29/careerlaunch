@@ -12,6 +12,10 @@ Student for their own job search. Every Listing they bring is private to that St
   the cost cap as below its minimum), and ``listings.collect_unstop`` when Unstop is due.
 * :func:`collect_for_owner`: one Naukri / Wellfound run for a Student through
   ``service.start_provider_run`` (the same caps, gate, poll and ingest as LinkedIn).
+* :func:`search_window` (spec-refresh-incremental): what a Naukri / Wellfound run asks for, so
+  that it pays only for postings new since the Student's last successful run: a per-Student
+  incremental state for Naukri, a ``fromDate`` for Wellfound. Their Listings expire by age
+  (:data:`INCREMENTAL_POSTED_DAYS`), never because an incremental run did not return them.
 * :func:`private_drafts` and :func:`relevant`: what every personal draft goes through before
   ``service.ingest_drafts(..., private=True)``: the relevance filter, then the Student's
   own ``source_job_id`` prefix (``<owner hex>:<job id>``), so one Student's row is never
@@ -23,7 +27,7 @@ import uuid
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 
 from pydantic import ValidationError
@@ -65,6 +69,16 @@ GATE_REFUSALS: tuple[str, ...] = ("in_progress", "cooldown")
 # Students handled per Source per sweep (the sweep runs hourly).
 SWEEP_BATCH = 500
 DAYS_PER_MONTH = 30
+# spec-refresh-incremental. A Naukri / Wellfound Listing expires when it was posted more than
+# this many days ago; with no posting date, when unseen for UNSEEN_DAYS (also the cap for
+# Unstop). An incremental run returns only new postings, so "not returned" is no signal.
+INCREMENTAL_POSTED_DAYS = 45
+UNSEEN_DAYS = 30
+# Wellfound's window: never older than this (the v1.0.14 fixed window), and a run's window
+# starts this much before the last successful run began (so nothing falls between two runs).
+WELLFOUND_WINDOW = timedelta(days=14)
+WELLFOUND_OVERLAP = timedelta(days=1)
+WELLFOUND_DEFAULT_TITLE = "software engineer"
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,14 @@ class PersonalSpec:
     start_usd: Decimal
     item_usd: Decimal
     task: str
+    # "Refresh now": no two manual or scheduled runs of this Source for one Student closer than
+    # this (shorter than ``cooldown``: an incremental run only pays for what is new).
+    manual_cooldown: timedelta = timedelta(hours=2)
+
+    @property
+    def incremental(self) -> bool:
+        """Whether its runs return only what is new since the last one."""
+        return self.source in APIFY_PERSONAL_SOURCES
 
     @property
     def estimated_run_usd(self) -> Decimal:
@@ -136,6 +158,7 @@ SPECS: dict[str, PersonalSpec] = {
         start_usd=Decimal("0"),
         item_usd=Decimal("0"),
         task=COLLECT_UNSTOP,
+        manual_cooldown=timedelta(hours=1),
     ),
 }
 
@@ -236,6 +259,100 @@ def for_job_types(drafts: Iterable[ListingDraft], job_types: Iterable[str]) -> l
     return kept
 
 
+# --------------------------------------------------------------------------- search window
+
+
+def first_title(role_titles: Iterable[str]) -> str:
+    """The role title a Wellfound run searches (the first non-blank one, case-folded; the
+    adapter's default without any): a changed title is a different search."""
+    for raw in role_titles:
+        title = " ".join(raw.split())
+        if title:
+            return title.casefold()
+    return WELLFOUND_DEFAULT_TITLE
+
+
+@dataclass(frozen=True)
+class LastRun:
+    """What the next Wellfound window needs of the Student's last succeeded run."""
+
+    started: datetime
+    title: str
+    window_from: date | None = None
+    oldest_posted: datetime | None = None
+    hit_limit: bool = False
+
+
+def wellfound_since(today: date, last: LastRun | None, title: str) -> date:
+    """The ``fromDate`` of a Wellfound run: the start of the last succeeded run less
+    :data:`WELLFOUND_OVERLAP`, but never older than :data:`WELLFOUND_WINDOW` before
+    ``today``, which is also the answer without a last run, when it is older than that, or
+    when it searched another role title. After a run that hit its limit the window does not
+    advance: it starts at the earlier of that run's own start and the oldest posting it
+    returned, so what the limit cut off stays inside the next window."""
+    floor = today - WELLFOUND_WINDOW
+    if last is None or last.title != title:
+        return floor
+    start = last.started.date() - WELLFOUND_OVERLAP
+    if last.hit_limit:
+        starts = [start]
+        if last.window_from is not None:
+            starts.append(last.window_from)
+        if last.oldest_posted is not None:
+            starts.append(last.oldest_posted.date())
+        start = min(starts)
+    return max(start, floor)
+
+
+def state_salt(
+    owner_id: uuid.UUID, enabled_since: datetime | None, lost_run_id: uuid.UUID | None
+) -> str:
+    """What a Naukri state key is salted with, besides the search itself: the Student, when
+    they last turned the Source on (their rows were expired while it was off) and the last run
+    that may have marked jobs seen without us storing them. Any of these changing starts a
+    fresh state, so nothing is ever lost to a state that is ahead of the Student's rows."""
+    since = enabled_since.isoformat() if enabled_since is not None else ""
+    return f"{owner_id}|{since}|{lost_run_id or ''}"
+
+
+@dataclass(frozen=True)
+class SearchWindow:
+    """What a run adds to its :class:`SourceQuery`: ``state_salt`` (Naukri's incremental
+    state) or ``since`` (Wellfound's first posting date)."""
+
+    state_salt: str | None = None
+    since: date | None = None
+
+
+async def search_window(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    source: str,
+    role_titles: Iterable[str],
+    now: datetime,
+) -> SearchWindow:
+    """The window of the Student's next ``source`` run (see the module docstring)."""
+    enabled_since = await repo.personal_enabled_since(session, owner_id, source)
+    if source == NAUKRI_SOURCE:
+        lost = await repo.last_lost_run_id(session, owner_id, source)
+        return SearchWindow(state_salt=state_salt(owner_id, enabled_since, lost))
+    if source != WELLFOUND_SOURCE:
+        raise ValueError(f"{source!r} has no search window")
+    run = await repo.last_succeeded_run(session, owner_id, source, enabled_since)
+    last = (
+        None
+        if run is None
+        else LastRun(
+            started=run.started_at or run.created_at,
+            title=first_title((run.params or {}).get("role_titles") or []),
+            window_from=run.window_from,
+            oldest_posted=run.oldest_posted_at,
+            hit_limit=bool(run.hit_limit),
+        )
+    )
+    return SearchWindow(since=wellfound_since(now.date(), last, first_title(role_titles)))
+
+
 # --------------------------------------------------------------------------- toggles
 
 
@@ -248,6 +365,9 @@ class SourceView:
     last_run_at: datetime | None
     last_status: str | None
     last_error: str | None
+    # spec-refresh-incremental: the last run came back with exactly its limit, so there may
+    # be more jobs than it returned.
+    hit_limit: bool = False
 
 
 TURN_ON_REFUSALS: dict[str, str] = {
@@ -266,6 +386,7 @@ def _view(source: str, enabled: bool, run: ProviderRun | None, served: datetime 
         run.created_at if run is not None else None,
         run.status if run is not None else None,
         run.error_kind if run is not None else None,
+        bool(run.hit_limit) if run is not None and run.status == "succeeded" else False,
     )
 
 
