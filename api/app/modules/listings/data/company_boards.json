@@ -20,7 +20,7 @@
   {
     "ats": "ashby",
     "slug": "Commure",
-    "company_name": "Commure",
+    "company_name": "Commure + Athelas",
     "category": "startup"
   },
   {
@@ -794,7 +794,7 @@
   {
     "ats": "ashby",
     "slug": "level-ai",
-    "company_name": "level-ai",
+    "company_name": "Level AI",
     "category": "startup"
   },
   {
@@ -1724,7 +1724,7 @@
   {
     "ats": "greenhouse",
     "slug": "66degrees",
-    "company_name": "66degrees",
+    "company_name": "66 Degrees",
     "category": "startup"
   },
   {
@@ -4172,7 +4172,7 @@
   {
     "ats": "smartrecruiters",
     "slug": "Blend360",
-    "company_name": "Blend360",
+    "company_name": "Blend",
     "category": "startup"
   },
   {
@@ -4184,13 +4184,13 @@
   {
     "ats": "smartrecruiters",
     "slug": "Continental",
-    "company_name": "Continental",
+    "company_name": "Continental AG",
     "category": "big"
   },
   {
     "ats": "smartrecruiters",
     "slug": "Experian",
-    "company_name": "Experian",
+    "company_name": "Experian plc",
     "category": "big"
   },
   {
@@ -4202,7 +4202,7 @@
   {
     "ats": "smartrecruiters",
     "slug": "Intuitive",
-    "company_name": "Intuitive",
+    "company_name": "Intuitive Surgical",
     "category": "big"
   },
   {
@@ -4214,13 +4214,13 @@
   {
     "ats": "smartrecruiters",
     "slug": "Mirantis",
-    "company_name": "Mirantis",
+    "company_name": "Mirantis Inc.",
     "category": "startup"
   },
   {
     "ats": "smartrecruiters",
     "slug": "NECSWS",
-    "company_name": "NECSWS",
+    "company_name": "NEC Software Solutions",
     "category": "startup"
   },
   {
@@ -4238,7 +4238,7 @@
   {
     "ats": "smartrecruiters",
     "slug": "Sia",
-    "company_name": "Sia",
+    "company_name": "Sia Partners",
     "category": "big"
   },
   {
@@ -4250,7 +4250,7 @@
   {
     "ats": "smartrecruiters",
     "slug": "Sutherland",
-    "company_name": "Sutherland",
+    "company_name": "Sutherland Global Services",
     "category": "big"
   },
   {

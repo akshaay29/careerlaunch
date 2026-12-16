@@ -395,7 +395,7 @@ _WEAK_ZERO = re.compile(
 )
 _WEAK_TITLE = re.compile(
     r"\b(?:new ?-?grad(?:uate)?s?|entry ?-?level|early ?-?careers?|graduate|grad|"
-    r"university|campus|leadership development program\w*|ldp)\b",
+    r"university|campus|leadership development program\w*)\b",
     _I,
 )
 # Before a marker: a negation ("not for freshers", "non-fresher").
