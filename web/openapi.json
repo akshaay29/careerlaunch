@@ -1265,7 +1265,7 @@
           "listings"
         ],
         "summary": "Get Refresh Status",
-        "description": "My latest collection run (manual or scheduled) and whether \"Refresh now\" may start\n(``can_refresh``; if not, ``blocking_reason`` says why). Poll it while a run is in\nflight.",
+        "description": "My latest refresh (manual, covering every source I have on, or the scheduled LinkedIn\nrun), one line per source, what a new \"Refresh now\" would cost and do (``plan``), and\nwhether it may start (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while\na run is in flight.",
         "operationId": "getRefreshStatus",
         "responses": {
           "200": {
@@ -1290,7 +1290,7 @@
           "listings"
         ],
         "summary": "Refresh Listings",
-        "description": "Refresh now: start a collection on my own Apify key, within my spend caps, scoped to\nmy Preferences (at most once every 6 hours, one run at a time). Answers with the status;\npoll ``GET /listings/refresh`` for progress.",
+        "description": "Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop\nthat I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.\nEach source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and\nruns one at a time; one that cannot start is skipped, with the reason in ``sources``. What\ndoes not fit the monthly cap is skipped, never run over it. Answers with the status; poll\n``GET /listings/refresh`` for progress.",
         "operationId": "refreshListings",
         "responses": {
           "202": {
@@ -1304,13 +1304,13 @@
             }
           },
           "409": {
-            "description": "Refused (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`",
+            "description": "Nothing could start (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap` (LinkedIn's reason first)",
             "content": {
               "application/problem+json": {}
             }
           },
           "429": {
-            "description": "Within 6 hours of the last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header",
+            "description": "Nothing could start, LinkedIn within 6 hours of its last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header",
             "content": {
               "application/problem+json": {}
             }
@@ -5219,6 +5219,14 @@
               }
             ],
             "title": "Last Error"
+          },
+          "incremental": {
+            "type": "boolean",
+            "title": "Incremental"
+          },
+          "hit_limit": {
+            "type": "boolean",
+            "title": "Hit Limit"
           }
         },
         "type": "object",
@@ -5233,10 +5241,12 @@
           "estimated_monthly_usd",
           "last_run_at",
           "last_status",
-          "last_error"
+          "last_error",
+          "incremental",
+          "hit_limit"
         ],
         "title": "PersonalSourceOut",
-        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read."
+        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new\nsince the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);\n``hit_limit``: the last run returned exactly its limit, so there may be more jobs."
       },
       "PersonalSourceUpdate": {
         "properties": {
@@ -5876,6 +5886,212 @@
         "title": "ProviderUsageStatus",
         "description": "Whether collection runs for the Student now. ``reason`` (when paused):\n``key_invalid``, ``credit_exhausted``, ``not_permitted`` or ``account_blocked``;\n``exhausted_until``: when exhausted credit stops blocking (the billing-cycle end)."
       },
+      "RefreshPlan": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/RefreshPlanSource"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "total_usd": {
+            "type": "number",
+            "title": "Total Usd"
+          },
+          "budget_left_usd": {
+            "type": "number",
+            "title": "Budget Left Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sources",
+          "total_usd",
+          "budget_left_usd"
+        ],
+        "title": "RefreshPlan",
+        "description": "What one click would do now: each source in the order it starts, the cost of the ones\nthat would run (``total_usd``) and what is left of the month's spend cap. Sources I have\nturned off are not in it."
+      },
+      "RefreshPlanSource": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "naukri",
+              "wellfound",
+              "unstop"
+            ],
+            "title": "Source"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "usd": {
+            "type": "number",
+            "title": "Usd"
+          },
+          "up_to": {
+            "type": "boolean",
+            "title": "Up To"
+          },
+          "will_run": {
+            "type": "boolean",
+            "title": "Will Run"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ran_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ran At"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "label",
+          "usd",
+          "up_to",
+          "will_run",
+          "reason",
+          "ran_at",
+          "next_allowed_at"
+        ],
+        "title": "RefreshPlanSource",
+        "description": "What a refresh would do with one source now. ``usd`` is what it adds to the cost:\nLinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the\nrun's own cap; usually far less, because only new jobs are paid for). ``will_run`` false\nsays why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."
+      },
+      "RefreshSourceStatus": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "linkedin",
+              "naukri",
+              "wellfound",
+              "unstop"
+            ],
+            "title": "Source"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "waiting",
+              "queued",
+              "running",
+              "ingesting",
+              "succeeded",
+              "failed",
+              "skipped"
+            ],
+            "title": "State"
+          },
+          "found": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Found"
+          },
+          "added": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Added"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "ran_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ran At"
+          },
+          "next_allowed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Allowed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "label",
+          "state",
+          "found",
+          "added",
+          "reason",
+          "ran_at",
+          "next_allowed_at"
+        ],
+        "title": "RefreshSourceStatus",
+        "description": "One source of the latest refresh. ``state``: ``waiting`` (not started yet), ``queued``,\n``running``, ``ingesting``, ``succeeded`` (``found`` items, ``added`` Listings), ``failed``\nor ``skipped`` (``reason`` says why: ``cooldown``, ``in_progress``, ``monthly_cap``,\n``no_key``...; ``ran_at`` / ``next_allowed_at`` say when it last ran and may again)."
+      },
       "RefreshStatus": {
         "properties": {
           "state": {
@@ -6001,6 +6217,16 @@
               }
             ],
             "title": "Next Allowed At"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/RefreshSourceStatus"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/RefreshPlan"
           }
         },
         "type": "object",
@@ -6015,10 +6241,12 @@
           "reason",
           "can_refresh",
           "blocking_reason",
-          "next_allowed_at"
+          "next_allowed_at",
+          "sources",
+          "plan"
         ],
         "title": "RefreshStatus",
-        "description": "My latest collection run and whether \"Refresh now\" may start.\n\n``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is\nsearching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or\n``refused``. ``trigger`` is ``manual`` (\"Refresh now\") or ``scheduled`` (the daily run).\n``found`` is the number of items Apify returned, ``added`` the Listings ingested (added\nor refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when\n``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,\n``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,\n``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;\n``next_allowed_at`` is when the cooldown ends (null when none is running)."
+        "description": "My latest refresh (all its sources as one) and whether \"Refresh now\" may start. The\nfields below describe it as a whole: ``state``, the first ``run_id``, when it ``started_at``\nand ``finished_at``, the sums ``found`` and ``added``; ``sources`` has one line per source.\n\n``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is\nsearching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or\n``refused``. ``trigger`` is ``manual`` (\"Refresh now\") or ``scheduled`` (the daily run).\n``found`` is the number of items the sources returned, ``added`` the Listings ingested\n(added or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when\n``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,\n``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,\n``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;\n``next_allowed_at`` is when the cooldown ends (null when none is running)."
       },
       "ResumeDownload": {
         "properties": {
