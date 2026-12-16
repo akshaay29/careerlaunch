@@ -1229,7 +1229,7 @@ async def feed(
     }
     visible = await listings_service.visible_items(session, owner_id, scored)
     # spec-fresher-polish: never a Listing the Student marked "Not interested".
-    hidden_ids = await repo.dismissed_ids(session, owner_id, [i.listing.id for i in visible])
+    hidden_ids = await repo.hidden_postings(session, owner_id, [i.listing.id for i in visible])
     visible = [item for item in visible if item.listing.id not in hidden_ids]
     filters = await _with_keyword_ids(session, filters, [i.listing.id for i in visible])
     matching = [item for item in visible if matches_filters(item, filters)]

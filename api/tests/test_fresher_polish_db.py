@@ -39,6 +39,13 @@ def student(accounts: AccountFactory, tokens: TokenFactory) -> Student:
 
 
 @pytest.fixture
+def other_student(accounts: AccountFactory, tokens: TokenFactory) -> Student:
+    owner = accounts.create()
+    _, email, _ = accounts.row(owner)  # type: ignore[misc]
+    return owner, tokens.headers(tokens.token(owner, email))
+
+
+@pytest.fixture
 def db(migrated_db: str) -> Any:
     match_db = MatchDb(migrated_db)
     match_db.clear()
@@ -377,3 +384,95 @@ def test_migration_0026_columns_and_table(db: MatchDb) -> None:
         "WHERE oid = 'app.listing_dismissals'::regclass"
     )
     assert forced == [(True, True)]
+
+
+async def test_hiding_one_copy_hides_the_whole_posting(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student,
+    other_student: Student,
+) -> None:
+    """Not interested covers the posting: no other copy of it (same fingerprint, another
+    Source) takes the hidden card's place, in the stored feed, its counts, the new count and
+    the provisional feed."""
+    owner, headers = student
+    _setup(db, owner)
+    copy = {"title": "Backend Intern", "company_raw": "Acme Corp", "location_raw": "Bengaluru"}
+    await ingest(
+        engine,
+        [
+            draft(1, **copy),
+            draft(2, source="greenhouse", source_job_id="gh-1",
+                  url="https://boards.greenhouse.io/acme/jobs/1", **copy),
+            draft(3, title="Platform Intern", company_raw="Beta"),
+        ],
+    )  # fmt: skip
+    a, b, other = db.id_of("job-1"), db.id_of("gh-1"), db.id_of("job-3")
+    for listing_id, value in ((a, 80), (b, 75), (other, 80)):
+        _put_score(db, owner, listing_id, value)
+    since = (db.now() - timedelta(days=1)).isoformat()
+    before = (await client.get(FEED, headers=headers)).json()
+    shown = next(i for i in _ids(before) if i in {str(a), str(b)})
+    assert len(_ids(before)) == 2  # the copies collapse to one card
+
+    assert (await client.put(f"{HIDDEN}/{shown}", headers=headers)).status_code == 204
+    body = (await client.get(FEED, params={"include_facets": "true"}, headers=headers)).json()
+    assert _ids(body) == [str(other)]
+    assert body["facets"]["total"] == 1
+    count = await client.get(NEW_COUNT, params={"since": since}, headers=headers)
+    assert count.json()["count"] == 1
+    # Only the copy the Student hid is listed (and can be unhidden).
+    listed = (await client.get(HIDDEN, headers=headers)).json()["items"]
+    assert [item["listing_id"] for item in listed] == [shown]
+
+    # The provisional feed (no stored scores) agrees.
+    provisional_owner, provisional_headers = other_student
+    _setup(db, provisional_owner, threshold=0)
+    params = {"show_below_threshold": "true"}
+    seen = await client.get(FEED, params=params, headers=provisional_headers)
+    assert seen.json()["state"] == "provisional"
+    assert set(_ids(seen.json())) & {str(a), str(b)}
+    await client.put(f"{HIDDEN}/{shown}", headers=provisional_headers)
+    after = await client.get(FEED, params=params, headers=provisional_headers)
+    assert not set(_ids(after.json())) & {str(a), str(b)}
+
+
+@pytest.mark.parametrize(
+    "params",
+    [{"q": "react"}, {"q": "IT"}, {"experience": "0"}, {"experience": "0", "q": "backend"}],
+)
+async def test_the_provisional_twin_agrees_on_keywords_seniority_and_hidden_jobs(
+    client: AsyncClient,
+    engine: AsyncEngine,
+    db: MatchDb,
+    student: Student,
+    other_student: Student,
+    params: dict[str, str],
+) -> None:
+    await ingest(
+        engine,
+        [
+            draft(1, title="React Backend Intern"),
+            draft(2, title="Senior Backend Engineer", company_raw="Beta"),
+            draft(3, title="IT Backend Developer", company_raw="Gamma"),
+            draft(4, title="Backend Developer", company_raw="Delta"),
+            draft(5, title="React Developer", company_raw="Hidden Co"),
+        ],
+    )
+    ids = [db.id_of(f"job-{n}") for n in range(1, 6)]
+    ready_owner, ready_headers = student
+    _setup(db, ready_owner, threshold=0)
+    for listing_id in ids:
+        _put_score(db, ready_owner, listing_id, 80)
+    provisional_owner, provisional_headers = other_student
+    _setup(db, provisional_owner, threshold=0)
+    for headers in (ready_headers, provisional_headers):
+        assert (await client.put(f"{HIDDEN}/{ids[4]}", headers=headers)).status_code == 204
+
+    query = {**params, "show_below_threshold": "true", "include_facets": "true"}
+    ready = (await client.get(FEED, params=query, headers=ready_headers)).json()
+    provisional = (await client.get(FEED, params=query, headers=provisional_headers)).json()
+    assert ready["state"] == "ready" and provisional["state"] == "provisional"
+    assert set(_ids(ready)) == set(_ids(provisional)), params
+    assert str(ids[4]) not in _ids(ready)
+    if params.get("experience") == "0":
+        assert str(ids[1]) not in _ids(ready)
+    assert ready["facets"]["total"] == len(ready["items"])
