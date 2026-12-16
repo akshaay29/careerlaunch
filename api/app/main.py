@@ -51,7 +51,11 @@ from app.ports.provider_runner import (
     ProviderRunner,
     install_provider_runner,
 )
-from app.ports.source_adapter import ProviderSource, install_provider_source
+from app.ports.source_adapter import (
+    ProviderSource,
+    install_personal_source,
+    install_provider_source,
+)
 
 API_V1 = "/api/v1"
 API_ADMIN = f"{API_V1}/admin"
@@ -177,6 +181,9 @@ def install_provider_source_port(
         source = apify.ApifyLinkedInSource()
     app.state.provider_source = source
     install_provider_source(source)
+    # spec-personal-sources: the Naukri and Wellfound mappings (fixed actors).
+    install_personal_source(apify.ApifyNaukriSource())
+    install_personal_source(apify.ApifyWellfoundSource())
     return source
 
 

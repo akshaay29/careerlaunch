@@ -1,6 +1,7 @@
 """listings.models: ``sources`` and ``listings`` (DDL in migration 0011_listings),
 ``provider_runs`` (0013_provider_runs), ``listing_blocks`` (0015_listing_maintenance),
-``company_boards`` and ``source_passes`` (0022_multi_source).
+``company_boards`` and ``source_passes`` (0022_multi_source), ``personal_sources``
+(0027_personal_sources: an owner table, one row per Student and personal Source).
 
 ``sources``, ``listings`` and ``listing_blocks`` are global tables with no ``owner_id`` (AD-5).
 Foreign keys are declared in the migration (AD-2: no ORM link into another module's table).
@@ -94,6 +95,8 @@ class Listing(Base):
     # spec-fresher-polish (0026): the title carries a seniority marker
     # (``relevance.senior_marker``); NULL = not computed yet (read as not senior).
     senior_title: Mapped[bool | None] = mapped_column(Boolean)
+    # spec-personal-sources (0027): the source's own pay text; NULL = not stated.
+    salary: Mapped[str | None] = mapped_column(Text)
 
 
 class ProviderRun(Base):
@@ -188,3 +191,19 @@ class SourcePass(Base):
     succeeded: Mapped[bool | None] = mapped_column(Boolean)
     # The highest board id counted so far: a repeated job never counts a board twice.
     last_board_id: Mapped[int] = mapped_column(BigInteger, server_default="0")
+
+
+class PersonalSource(Base):
+    """A Student's choice for one personal Source (spec-personal-sources, 0027): Naukri,
+    Wellfound or Unstop, collected for that Student only. No row means off."""
+
+    __tablename__ = "personal_sources"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    source: Mapped[str] = mapped_column(Text, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    # Unstop: when a shared read last served this Student (NULL: not since turned on).
+    last_served_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

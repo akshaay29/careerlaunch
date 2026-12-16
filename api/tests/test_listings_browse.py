@@ -44,6 +44,7 @@ ITEM_FIELDS = {
     "experience_min_years",
     "experience_max_years",
     "eligible_batches",
+    "salary",
 }
 
 

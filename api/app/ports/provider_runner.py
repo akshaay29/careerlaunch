@@ -38,6 +38,17 @@ class ProviderResponseTooLarge(ProviderUnavailable):
     instead of retrying it."""
 
 
+class ProviderChargeBelowMinimum(ProviderUnavailable):
+    """The actor refused the run's ``maxTotalChargeUsd`` as below its own minimum (HTTP 400
+    ``max-total-charge-usd-below-minimum``): no run was started. ``minimum_usd`` is the
+    minimum Apify names, when it could be read. Asking again with the same cap gets the same
+    answer, so callers never retry it (spec-personal-sources)."""
+
+    def __init__(self, message: str = "", *, minimum_usd: float | None = None) -> None:
+        super().__init__(message)
+        self.minimum_usd = minimum_usd
+
+
 class ProviderStartUnknown(ProviderUnavailable):
     """A start request may have reached the provider but its answer is unusable (a read
     timeout or transport error after sending, a 5xx that could come from a proxy, a 2xx that

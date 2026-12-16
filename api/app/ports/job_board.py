@@ -103,6 +103,13 @@ class JobBoardClient(Protocol):
         filtered queries. Raises :class:`BoardFetchError`."""
         ...
 
+    async def list_unstop(self) -> list[Posting]:
+        """Open Unstop jobs and internships (spec-personal-sources): a few pages of the
+        public search API, every posting mapped (``entry_level`` when its eligibility
+        includes Fresher). Contact data never leaves the adapter. Raises
+        :class:`BoardFetchError`."""
+        ...
+
     async def aclose(self) -> None:
         """Release connections."""
         ...

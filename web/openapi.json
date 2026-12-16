@@ -1600,6 +1600,102 @@
         ]
       }
     },
+    "/api/v1/personal-sources": {
+      "get": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "List Personal Sources",
+        "description": "My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its\njobs private to me.",
+        "operationId": "listPersonalSources",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalSourceList"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/personal-sources/{source}": {
+      "put": {
+        "tags": [
+          "listings"
+        ],
+        "summary": "Set Personal Source",
+        "description": "Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409\n(``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run\nconsent. Off: its jobs leave my feed (saved ones stay).",
+        "operationId": "setPersonalSource",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "source",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "enum": [
+                "naukri",
+                "wellfound",
+                "unstop"
+              ],
+              "type": "string",
+              "title": "Source"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PersonalSourceUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PersonalSourceOut"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {}
+            },
+            "description": "Conflict"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/listings/{listing_id}/match": {
       "get": {
         "tags": [
@@ -4122,6 +4218,17 @@
             "title": "Eligible Batches",
             "default": []
           },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
           "score": {
             "type": "integer",
             "maximum": 100.0,
@@ -4495,6 +4602,17 @@
             "title": "Eligible Batches",
             "default": []
           },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
+          },
           "description": {
             "anyOf": [
               {
@@ -4735,6 +4853,17 @@
             "type": "array",
             "title": "Eligible Batches",
             "default": []
+          },
+          "salary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Salary"
           }
         },
         "type": "object",
@@ -5001,6 +5130,128 @@
         ],
         "title": "Me",
         "description": "The calling account. ``role`` comes from the database, never from the token."
+      },
+      "PersonalSourceList": {
+        "properties": {
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/PersonalSourceOut"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sources"
+        ],
+        "title": "PersonalSourceList"
+      },
+      "PersonalSourceOut": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "naukri",
+              "wellfound",
+              "unstop"
+            ],
+            "title": "Source"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "paid": {
+            "type": "boolean",
+            "title": "Paid"
+          },
+          "cadence_hours": {
+            "type": "integer",
+            "title": "Cadence Hours"
+          },
+          "max_results": {
+            "type": "integer",
+            "title": "Max Results"
+          },
+          "estimated_run_usd": {
+            "type": "number",
+            "title": "Estimated Run Usd"
+          },
+          "estimated_monthly_usd": {
+            "type": "number",
+            "title": "Estimated Monthly Usd"
+          },
+          "last_run_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Run At"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "label",
+          "enabled",
+          "paid",
+          "cadence_hours",
+          "max_results",
+          "estimated_run_usd",
+          "estimated_monthly_usd",
+          "last_run_at",
+          "last_status",
+          "last_error"
+        ],
+        "title": "PersonalSourceOut",
+        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read."
+      },
+      "PersonalSourceUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "PersonalSourceUpdate",
+        "description": "Turn a personal Source on or off."
       },
       "PreferencesIn": {
         "properties": {
@@ -5496,6 +5747,11 @@
             "type": "string",
             "format": "date-time",
             "title": "Created At"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source",
+            "default": "linkedin"
           },
           "status": {
             "type": "string",

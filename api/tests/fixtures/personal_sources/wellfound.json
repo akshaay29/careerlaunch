@@ -1,0 +1,76 @@
+[
+ {
+  "id": "4981464",
+  "title": "Software Engineer",
+  "portalUrl": "https://wellfound.com/jobs/4981464-software-engineer",
+  "detailUrl": "https://wellfound.com/jobs/4981464-software-engineer",
+  "compensation": null,
+  "description": "**About the role** \n\n- Build [APIs](https://example.test)\n- Write to jobs@example.test\n\n**Location**: Remote \n\n**Department**: Engineering \n\n**Employment Type**: Full-Time\n\n**About Vested** \n\nAt Vested, we are reimagining the world of cross-border wealth. We believe that the opportunity to preserve and grow one's wealth should be universal, no matter where you are. Our mission is to allow international citizens to diversify their wealth beyond their local markets. We are currently th",
+  "jobType": "full-time",
+  "postedAt": "2026-11-04T09:47:28.000Z",
+  "locationNames": [
+   "Bangalore Urban"
+  ],
+  "remote": true,
+  "remoteKind": "REMOTE",
+  "yearsExperienceMin": 2,
+  "yearsExperienceMax": null,
+  "companyName": "Vested Finance",
+  "companyEmails": [
+   "founders@example.test"
+  ],
+  "extractedEmails": [
+   "hr@example.test"
+  ],
+  "extractedPhones": [
+   "+1 415 555 0100"
+  ],
+  "isRepost": false,
+  "recruiterEmail": "r@example.test"
+ },
+ {
+  "id": "4748627",
+  "title": "Senior Software Engineer",
+  "portalUrl": "https://wellfound.com/jobs/4748627-senior-software-engineer",
+  "detailUrl": "https://wellfound.com/jobs/4748627-senior-software-engineer",
+  "compensation": "$58k – $58k",
+  "description": "Bitwarden promotes better internet security and safety with the leading open source password management solution for individuals, teams, and business organizations. Our philosophy on security is that “we are all in this together” – we continue to offer a full-featured free version of Bitwarden so that everyone can be protected with strong password management. We also provide enterprise-grade solut",
+  "jobType": "full-time",
+  "postedAt": "2026-10-13T20:13:48.000Z",
+  "locationNames": [
+   "Noida"
+  ],
+  "remote": false,
+  "remoteKind": null,
+  "yearsExperienceMin": null,
+  "yearsExperienceMax": null,
+  "companyName": "Bitwarden",
+  "companyEmails": [],
+  "extractedEmails": [],
+  "extractedPhones": [],
+  "isRepost": false
+ },
+ {
+  "id": "4692240",
+  "title": "Software Engineer (Secrets Manager )",
+  "portalUrl": "https://wellfound.com/jobs/4692240-software-engineer-secrets-manager",
+  "detailUrl": "https://wellfound.com/jobs/4692240-software-engineer-secrets-manager",
+  "compensation": "$36k – $36k",
+  "description": null,
+  "jobType": "full-time",
+  "postedAt": "2026-11-26T21:12:34.000Z",
+  "locationNames": [
+   "Delhi",
+   "Noida"
+  ],
+  "remote": false,
+  "remoteKind": null,
+  "yearsExperienceMin": null,
+  "yearsExperienceMax": null,
+  "companyName": "Bitwarden",
+  "companyEmails": [],
+  "extractedEmails": [],
+  "extractedPhones": [],
+  "isRepost": false
+ }
+]
