@@ -275,7 +275,18 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 
 ## Verification
 
-(filled in at the end)
+- API: `tests/test_key_pool.py` (29 pure tests: selection order, budgets, reservation per key,
+  refusal reasons, label and cap rules, no token field) and `tests/test_key_pool_db.py` (DB, CI
+  only: the endpoints and their errors, user isolation, selection, per-key caps, fallback on
+  `key_invalid` / credit / permission / blocked with each key tried once, replaced-token guard,
+  polling with the run's own key, removed key, two clicks at once, usage and plan figures, the
+  previous release's endpoints, constraints, forced RLS, account deletion, migration 0029 with
+  data and its downgrade). Older tests adapted where the contract moved (isolation registry, the
+  usage run fields, the exhausted-credit resume now also moves the key's own end time, the
+  fake runner's per-token behaviour, hand-written run rows attached to the owner's first key).
+  `uv run lint-imports`: 9 kept, 0 broken. No DB locally, so DB tests run in CI.
+- Client: `npm run gen:api` regenerated and committed.
+- No live Apify use.
 
 Risks and left out
 - DB tests run in CI only.
