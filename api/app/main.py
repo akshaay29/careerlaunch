@@ -182,9 +182,10 @@ def install_provider_source_port(
         source = apify.ApifyLinkedInSource()
     app.state.provider_source = source
     install_provider_source(source)
-    # spec-personal-sources: the Naukri and Wellfound mappings (fixed actors).
+    # spec-personal-sources: the Naukri, Wellfound and Indeed mappings (fixed actors).
     install_personal_source(apify.ApifyNaukriSource())
     install_personal_source(apify.ApifyWellfoundSource())
+    install_personal_source(apify.ApifyIndeedSource())
     return source
 
 

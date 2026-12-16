@@ -97,7 +97,7 @@ _UPSERT = text(
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
         experience_min_years, experience_max_years, eligible_batches, levels_source,
-        quality_version, description, description_trimmed, senior_title, salary
+        quality_version, description, description_trimmed, senior_title, salary, flags
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -120,7 +120,8 @@ _UPSERT = text(
         CAST(:kept_description AS text),
         CAST(:description_trimmed AS boolean),
         CAST(:senior_title AS boolean),
-        NULLIF(CAST(:salary AS text), '')
+        NULLIF(CAST(:salary AS text), ''),
+        CAST(:flags AS text[])
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -172,6 +173,8 @@ _UPSERT = text(
         senior_title = CASE WHEN {_AUTH} THEN EXCLUDED.senior_title ELSE l.senior_title END,
         -- spec-personal-sources: a thinner scrape (no pay text) keeps the stored one.
         salary = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.salary, l.salary) ELSE l.salary END,
+        -- spec-indeed-source: the pay / bond notes of a full scrape replace the stored ones.
+        flags = CASE WHEN {_AUTH} THEN EXCLUDED.flags ELSE l.flags END,
         -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
         description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
                            THEN EXCLUDED.description ELSE l.description END,
@@ -228,6 +231,7 @@ async def upsert_listing(
     description_trimmed: bool | None = None,
     senior_title: bool | None = None,
     salary: str = "",
+    flags: Sequence[str] = (),
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write. ``eligible_batches`` empty is stored as NULL.
@@ -263,6 +267,7 @@ async def upsert_listing(
                 ),
                 "senior_title": senior_title,
                 "salary": salary,
+                "flags": list(flags) or None,
                 # A deadline is a day in India (spec-feed-ux): compare with today in IST.
                 "today": local_day(None),
             },

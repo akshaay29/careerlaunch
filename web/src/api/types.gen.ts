@@ -628,6 +628,10 @@ export type FeedItem = {
      */
     salary?: string | null;
     /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
+    /**
      * Score
      */
     score: number;
@@ -862,6 +866,10 @@ export type ListingDetail = {
      */
     salary?: string | null;
     /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
+    /**
      * Description
      */
     description?: string | null;
@@ -987,6 +995,10 @@ export type ListingOut = {
      * Salary
      */
     salary?: string | null;
+    /**
+     * Flags
+     */
+    flags?: Array<'low_pay' | 'bond'>;
 };
 
 /**
@@ -1184,14 +1196,15 @@ export type PersonalSourceList = {
  * ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
  * since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
  * ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
- * continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+ * continues with the rest; Indeed has no memory to continue from, so some jobs may be missing)
+ * or, for Unstop, the last "Refresh now" read was partial (a page
  * failed): there may be more jobs.
  */
 export type PersonalSourceOut = {
     /**
      * Source
      */
-    source: 'naukri' | 'wellfound' | 'unstop';
+    source: 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -1825,7 +1838,7 @@ export type RefreshPlan = {
  * RefreshPlanSource
  *
  * What a refresh would do with one source now. ``usd`` is what it adds to the cost:
- * LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+ * LinkedIn's estimate, or for Naukri, Wellfound and Indeed (``up_to``) the most a run can cost (the
  * run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
  * says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...).
  */
@@ -1833,7 +1846,7 @@ export type RefreshPlanSource = {
     /**
      * Source
      */
-    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -1884,7 +1897,7 @@ export type RefreshSourceStatus = {
     /**
      * Source
      */
-    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     /**
      * Label
      */
@@ -3642,7 +3655,7 @@ export type SetPersonalSourceData = {
         /**
          * Source
          */
-        source: 'naukri' | 'wellfound' | 'unstop';
+        source: 'naukri' | 'wellfound' | 'indeed' | 'unstop';
     };
     query?: never;
     url: '/api/v1/personal-sources/{source}';

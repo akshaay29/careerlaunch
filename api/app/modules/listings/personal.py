@@ -1,4 +1,4 @@
-"""Personal sources (spec-personal-sources): Naukri, Wellfound and Unstop, turned on by a
+"""Personal sources (spec-personal-sources): Naukri, Wellfound, Indeed and Unstop, turned on by a
 Student for their own job search. Every Listing they bring is private to that Student.
 
 * :data:`SPECS`: each Source's cadence, run size, per-run cost cap and prices (the Settings
@@ -7,8 +7,8 @@ Student for their own job search. Every Listing they bring is private to that St
   Source needs the Student's Apify key and ``provider_runs`` consent to be turned on; turning
   any Source off expires its unpinned Listings of that Student.
 * :func:`sweep` (the hourly ``listings.personal_sources_sweep``): enqueues
-  ``listings.collect_naukri`` / ``listings.collect_wellfound`` for every Student whose Source
-  is due (one run per 12-hour slot / per day, never again within 7 days of an actor refusing
+  ``listings.collect_naukri`` / ``listings.collect_wellfound`` / ``listings.collect_indeed`` for
+  every Student whose Source is due (one run per 12-hour slot / per day, never again within 7 days of an actor refusing
   the cost cap as below its minimum), and ``listings.collect_unstop`` when Unstop is due.
 * :func:`collect_for_owner`: one Naukri / Wellfound run for a Student through
   ``service.start_provider_run`` (the same caps, gate, poll and ingest as LinkedIn).
@@ -42,9 +42,15 @@ from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import jobtype, relevance, repo
 from app.modules.listings.models import ProviderRun
-from app.modules.listings.tasks import COLLECT_NAUKRI, COLLECT_UNSTOP, COLLECT_WELLFOUND
+from app.modules.listings.tasks import (
+    COLLECT_INDEED,
+    COLLECT_NAUKRI,
+    COLLECT_UNSTOP,
+    COLLECT_WELLFOUND,
+)
 from app.ports.source_adapter import (
     APIFY_PERSONAL_SOURCES,
+    INDEED_SOURCE,
     MAX_SOURCE_JOB_ID_CHARS,
     NAUKRI_SOURCE,
     PERSONAL_SOURCES,
@@ -148,6 +154,18 @@ SPECS: dict[str, PersonalSpec] = {
         start_usd=Decimal("0.010"),
         item_usd=Decimal("0.00079"),
         task=COLLECT_WELLFOUND,
+    ),
+    INDEED_SOURCE: PersonalSpec(
+        source=INDEED_SOURCE,
+        label="Indeed",
+        paid=True,
+        cadence=timedelta(hours=24),
+        max_items=100,
+        max_charge_usd=Decimal("0.05"),
+        # One actor start a run at USD 0.001, USD 0.0001 a result.
+        start_usd=Decimal("0.001"),
+        item_usd=Decimal("0.0001"),
+        task=COLLECT_INDEED,
     ),
     UNSTOP_SOURCE: PersonalSpec(
         source=UNSTOP_SOURCE,
@@ -311,6 +329,48 @@ def state_salt(
     return f"{owner_id}|{since}|{lost_run_id or ''}"
 
 
+# spec-indeed-source: Indeed's own date filter has no memory (no incremental state), so a run asks
+# for the posting window since the last succeeded run. A new search, or none before, reads this
+# many days back.
+INDEED_FIRST_DAYS = 7
+INDEED_OVERLAP = timedelta(hours=1)
+
+
+def indeed_signature(params: dict[str, object] | None) -> tuple[object, ...]:
+    """What makes two Indeed searches the same one: the role titles (the first three, case- and
+    space-folded, in order), the places, the experience bucket and the job types. A run for a
+    different search cannot say what the last one covered."""
+    params = params or {}
+
+    def folded(key: str, limit: int | None = None) -> tuple[str, ...]:
+        raw = params.get(key) or []
+        if not isinstance(raw, list):
+            return ()
+        values = [" ".join(str(v).split()).casefold() for v in raw]
+        return tuple(values[:limit] if limit else values)
+
+    experience = params.get("max_experience_years") or []
+    return (
+        folded("role_titles", 3),
+        folded("locations"),
+        tuple(str(v) for v in experience) if isinstance(experience, list) else (),
+        tuple(sorted(set(folded("job_types")))),
+    )
+
+
+def indeed_since(now: datetime, last_started: datetime | None, same_search: bool) -> date:
+    """The first posting date an Indeed run asks for (the adapter turns it into the smallest
+    ``datePosted`` window of 1, 3, 7 or 14 days that reaches it): back to the start of the
+    Student's last succeeded run plus one hour of overlap, rounded UP to whole days; a week
+    when there is no earlier run (since the source was turned on) or the search changed. Never
+    older than 14 days (the actor's widest window)."""
+    if last_started is None or not same_search:
+        return now.date() - timedelta(days=INDEED_FIRST_DAYS)
+    elapsed = now - last_started + INDEED_OVERLAP
+    days = max(1, -(-int(elapsed.total_seconds()) // 86400))
+    return now.date() - timedelta(days=min(days, 14))
+
+
 @dataclass(frozen=True)
 class SearchWindow:
     """What a run adds to its :class:`SourceQuery`: ``state_salt`` (the actor's incremental
@@ -326,11 +386,23 @@ async def search_window(
     source: str,
     role_titles: Iterable[str],
     now: datetime,
+    scope: dict[str, list[str]] | None = None,
 ) -> SearchWindow:
-    """The window of the Student's next ``source`` run (see the module docstring)."""
+    """The window of the Student's next ``source`` run (see the module docstring). ``scope`` is
+    the run's params (Indeed compares it with the last run's search)."""
     if source not in APIFY_PERSONAL_SOURCES:
         raise ValueError(f"{source!r} has no search window")
     enabled_since = await repo.personal_enabled_since(session, owner_id, source)
+    if source == INDEED_SOURCE:
+        # No actor state: the window is measured from the last SUCCEEDED run (a failed one
+        # changes nothing), so nothing between two good runs is skipped.
+        run = await repo.last_succeeded_run(session, owner_id, source, enabled_since)
+        same = run is not None and indeed_signature(run.params) == indeed_signature(
+            scope if scope is not None else {"role_titles": list(role_titles)}
+        )
+        return SearchWindow(
+            since=indeed_since(now, run.created_at if run is not None else None, same)
+        )
     lost = await repo.last_lost_run_id(session, owner_id, source)
     salt = state_salt(owner_id, enabled_since, lost)
     if source == NAUKRI_SOURCE:

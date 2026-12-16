@@ -6,6 +6,8 @@ import {
   SETTINGS_JOB_SOURCES_PATH,
   cadenceText,
   HIT_LIMIT_NOTE,
+  INDEED_HIT_LIMIT_NOTE,
+  INDEED_NOTE,
   PARTIAL_READ_NOTE,
   costNote,
   hitLimitNote,
@@ -114,4 +116,25 @@ test("personal sources: a partial Unstop read says jobs may be missing", () => {
   assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: true }), PARTIAL_READ_NOTE);
   assert.doesNotMatch(PARTIAL_READ_NOTE, /next run continues/);
   assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: false }), null);
+});
+
+test("personal sources: Indeed has its own limit and cost wording", () => {
+  assert.equal(
+    hitLimitNote({ source: "indeed", enabled: true, hit_limit: true }),
+    INDEED_HIT_LIMIT_NOTE,
+  );
+  assert.match(INDEED_HIT_LIMIT_NOTE, /some may be missing/);
+  const indeed = {
+    source: "indeed",
+    label: "Indeed",
+    paid: true,
+    estimated_run_usd: 0.011,
+    estimated_monthly_usd: 0.33,
+    cadence_hours: 24,
+  };
+  const note = costNote(indeed);
+  assert.match(note, /Runs on your own Apify key and costs money/);
+  assert.match(note, /about \$0\.33 a month/);
+  assert.ok(note.endsWith(INDEED_NOTE));
+  assert.ok(!costNote({ ...indeed, source: "naukri" }).includes(INDEED_NOTE));
 });

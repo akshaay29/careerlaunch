@@ -32,6 +32,7 @@ import {
   formatDate,
   formatJobType,
   formatTimestampDate,
+  flagNotes,
   salaryText,
 } from "@/lib/listings";
 
@@ -39,7 +40,7 @@ import { DeleteManualListing } from "./delete-manual-listing";
 import { NotInterestedButton } from "./not-interested-button";
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
 import { ListingDescription } from "./listing-description";
-import { LevelBadges, ListingAgeFlags, SkillChips } from "./listing-card";
+import { FlagNotes, LevelBadges, ListingAgeFlags, SkillChips } from "./listing-card";
 
 type Load =
   | { kind: "loading" }
@@ -239,6 +240,7 @@ export function ListingDetail({ id }: { id: string }) {
         <Fact label="Apply by" icon={CalendarClock} value={formatDate(listing.deadline)} />
         <Fact label="Pay" icon={IndianRupee} value={salaryText(listing)} />
       </dl>
+      <FlagNotes notes={flagNotes(listing)} />
       {listing.skills.length > 0 ? (
         <section className="flex flex-col gap-2">
           <h2 className="text-sm font-medium">Skills</h2>

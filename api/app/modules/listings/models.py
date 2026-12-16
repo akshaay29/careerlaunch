@@ -97,6 +97,8 @@ class Listing(Base):
     senior_title: Mapped[bool | None] = mapped_column(Boolean)
     # spec-personal-sources (0027): the source's own pay text; NULL = not stated.
     salary: Mapped[str | None] = mapped_column(Text)
+    # spec-indeed-source (0030): neutral notes on the terms (``low_pay``, ``bond``); NULL = none.
+    flags: Mapped[list[str] | None] = mapped_column(ARRAY(Text))
 
 
 class ProviderRun(Base):

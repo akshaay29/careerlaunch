@@ -39,6 +39,7 @@ ITEM_FIELDS = {
     "source",
     "source_label",
     "attribution_url",
+    "flags",
     "skills",
     "first_seen_at",
     "experience_min_years",
