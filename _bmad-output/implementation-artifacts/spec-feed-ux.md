@@ -165,6 +165,26 @@ All nullable without defaults: metadata-only. No schedule row, no job, nothing e
 
 ## Implementation Notes
 
+- **Description** (`listings/description.py`). Bullets (`-`, `*`, `·`, `1.` …, a bullet glyph alone on its line) become `• `; a blank line between two bullets is dropped (`</li><li>`). A requirements section runs from its heading to the next heading-like line (ends with `:`, or stands alone after a blank line with no closing punctuation). The adapters now emit `<li>` as `• ` and keep Lever list headings and SmartRecruiters section titles. The upsert writes `description`/`description_trimmed` only for an authorised writer with a non-empty description (`:kept_description`), next to the existing `_AUTH` rule.
+- **Detail API.** `getListing` returns `ListingDetail`; `repo.get_visible(with_description=True)` undefers the two columns. Browse, search and the feed never load them.
+- **Facets** are computed in `matching.service.feed_facets` with the Python twins over `repo.scored_listings` (ready) or the provisional scored set. One count per control value (about 15 passes); measured **12 ms** for the owner's 351 scored Listings.
+- **Visits.** `repo.record_feed_visit` is one upsert with `now()`; the router commits when `visited` (or `queued`). `new_only` before any visit uses "now" as the baseline (nothing is new).
+- **Web.** `lib/feed-facets.ts`, `lib/listing-age.ts`, `lib/listing-description.ts` (all tested with `node --test`). `components/ui/sheet.tsx` wraps Radix Dialog. The desktop controls sit in `hidden md:contents` wrappers, so one location box and one sort serve both layouts and test ids stay unique; the sheet's copies use `feed-sheet-*` ids and exist only while it is open. A dead chip uses `aria-disabled` (still focusable, `title` and an `sr-only` reason); a dead switch is `disabled` with the reason in its label. The sheet's counts are those of the applied filters (it stages changes without refetching).
+- **AD-7** in the architecture spine is amended in place.
+
 ## Spec Change Log
 
+- Counts in the phone sheet describe the applied filters, not the staged ones (no refetch while the sheet is open).
+- The age line shows on feed cards (the page passes its clock); browse and search cards are unchanged.
+
 ## Verification
+
+**Prod, read-only (2026-12-16), with this branch's code:**
+- DB 33 MB of 500 MiB; `listings` 14.2 MB for 1,047 rows (13.6 KB each); arithmetic above.
+- **Owner's facets** (Preferences: threshold 70, Experience Any, batch 2027, no level filters):
+  - at the threshold: 12 cards; Company sites 3, **Remote job boards 0**, LinkedIn 9; Internship 7, Full-time 5; Fresher 10, up to 1 yr 11, 2 yrs 12, 3 yrs 12; Remote 1; hide unstated 10; **batch_named 0** (Only my batch disabled).
+  - with "show below": 335 cards; Company sites 219, **Remote job boards 0**, LinkedIn 119; Internship 30, Full-time 184; Fresher 131; Remote 20; stated 245; **batch_named 0**.
+  - So "Remote job boards" and "Only my batch" are disabled with their reasons, as the audit asked.
+- **Old postings:** 250 of 1,044 active Listings (24 %) and 140 of the owner's 351 scored ones are posted or first seen more than 30 days ago (every row has `posted_at`).
+- **Descriptions:** 0 stored today; they fill on each Source's next normal pass (boards every few hours, aggregators every 12 h, LinkedIn on the next Apify run). Expected at today's 1,047 rows: ≈ 0.9 MB.
+- **Checks (local):** `pytest` pure suites (description, facets, adapters, levels, feed quality) pass; `lint-imports` 9 kept; web `lint`, `tsc`, `e2e:typecheck`, `npm test` (283 + new) and `npm run build` pass. The DB suite and schema check run in CI (Docker is unavailable locally).
