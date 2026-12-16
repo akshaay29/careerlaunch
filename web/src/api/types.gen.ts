@@ -624,6 +624,10 @@ export type FeedItem = {
      */
     eligible_batches?: Array<number>;
     /**
+     * Salary
+     */
+    salary?: string | null;
+    /**
      * Score
      */
     score: number;
@@ -854,6 +858,10 @@ export type ListingDetail = {
      */
     eligible_batches?: Array<number>;
     /**
+     * Salary
+     */
+    salary?: string | null;
+    /**
      * Description
      */
     description?: string | null;
@@ -975,6 +983,10 @@ export type ListingOut = {
      * Eligible Batches
      */
     eligible_batches?: Array<number>;
+    /**
+     * Salary
+     */
+    salary?: string | null;
 };
 
 /**
@@ -1149,6 +1161,85 @@ export type Me = {
      * Role
      */
     role: 'student' | 'admin';
+};
+
+/**
+ * PersonalSourceList
+ */
+export type PersonalSourceList = {
+    /**
+     * Sources
+     */
+    sources: Array<PersonalSourceOut>;
+};
+
+/**
+ * PersonalSourceOut
+ *
+ * One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own
+ * Apify key and costs money (``estimated_run_usd`` a run, at most about
+ * ``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are
+ * private to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or
+ * ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
+ * ``last_run_at`` is the last shared read.
+ */
+export type PersonalSourceOut = {
+    /**
+     * Source
+     */
+    source: 'naukri' | 'wellfound' | 'unstop';
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Enabled
+     */
+    enabled: boolean;
+    /**
+     * Paid
+     */
+    paid: boolean;
+    /**
+     * Cadence Hours
+     */
+    cadence_hours: number;
+    /**
+     * Max Results
+     */
+    max_results: number;
+    /**
+     * Estimated Run Usd
+     */
+    estimated_run_usd: number;
+    /**
+     * Estimated Monthly Usd
+     */
+    estimated_monthly_usd: number;
+    /**
+     * Last Run At
+     */
+    last_run_at: string | null;
+    /**
+     * Last Status
+     */
+    last_status: string | null;
+    /**
+     * Last Error
+     */
+    last_error: string | null;
+};
+
+/**
+ * PersonalSourceUpdate
+ *
+ * Turn a personal Source on or off.
+ */
+export type PersonalSourceUpdate = {
+    /**
+     * Enabled
+     */
+    enabled: boolean;
 };
 
 /**
@@ -1421,6 +1512,10 @@ export type ProviderUsageRun = {
      * Created At
      */
     created_at: string;
+    /**
+     * Source
+     */
+    source?: string;
     /**
      * Status
      */
@@ -3146,6 +3241,56 @@ export type GetProviderUsageResponses = {
 };
 
 export type GetProviderUsageResponse = GetProviderUsageResponses[keyof GetProviderUsageResponses];
+
+export type ListPersonalSourcesData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/personal-sources';
+};
+
+export type ListPersonalSourcesResponses = {
+    /**
+     * Successful Response
+     */
+    200: PersonalSourceList;
+};
+
+export type ListPersonalSourcesResponse = ListPersonalSourcesResponses[keyof ListPersonalSourcesResponses];
+
+export type SetPersonalSourceData = {
+    body: PersonalSourceUpdate;
+    path: {
+        /**
+         * Source
+         */
+        source: 'naukri' | 'wellfound' | 'unstop';
+    };
+    query?: never;
+    url: '/api/v1/personal-sources/{source}';
+};
+
+export type SetPersonalSourceErrors = {
+    /**
+     * Conflict
+     */
+    409: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SetPersonalSourceError = SetPersonalSourceErrors[keyof SetPersonalSourceErrors];
+
+export type SetPersonalSourceResponses = {
+    /**
+     * Successful Response
+     */
+    200: PersonalSourceOut;
+};
+
+export type SetPersonalSourceResponse = SetPersonalSourceResponses[keyof SetPersonalSourceResponses];
 
 export type GetListingMatchData = {
     body?: never;
