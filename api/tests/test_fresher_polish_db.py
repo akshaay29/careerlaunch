@@ -642,3 +642,92 @@ async def test_city_alias_sql_twin_agrees(engine: AsyncEngine, location: str) ->
             )
         ).scalar_one()
     assert key == dedupe.location_key(location)
+
+
+async def test_personal_dates_bounds_and_window(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """The upper bound is today + 5 x 366 days (one more is a 422); Upcoming lists only dates
+    from today to +30 days, never an overdue follow-up nor a Rejected Application's dates."""
+    _, headers = student
+    await ingest(engine, [draft(1), draft(2)])
+    ids = []
+    for key in ("job-1", "job-2"):
+        saved = await client.post(
+            APPLICATIONS, json={"listing_id": str(db.id_of(key))}, headers=headers
+        )
+        assert saved.status_code in (200, 201), saved.text
+        ids.append(saved.json()["id"])
+    first, second = ids
+    today = clock.local_day(None)
+
+    def day(n: int) -> str:
+        return (today + timedelta(days=n)).isoformat()
+
+    url = f"{APPLICATIONS}/{first}"
+    furthest = await client.patch(url, json={"personal_deadline": day(5 * 366)}, headers=headers)
+    assert furthest.status_code == 200, furthest.text
+    beyond = await client.patch(url, json={"personal_deadline": day(5 * 366 + 1)}, headers=headers)
+    assert beyond.status_code == 422
+
+    async def upcoming() -> list[tuple[str, str]]:
+        items = (await client.get(f"{APPLICATIONS}/deadlines", headers=headers)).json()["items"]
+        return [(i["id"], i["kind"]) for i in items]
+
+    # 31 days out and an overdue follow-up: neither listed.
+    await client.patch(
+        url, json={"personal_deadline": day(31), "follow_up_on": day(-1)}, headers=headers
+    )
+    assert await upcoming() == []
+    await client.patch(url, json={"personal_deadline": day(30)}, headers=headers)
+    assert await upcoming() == [(first, "personal")]
+    # A Rejected Application's dates are not listed.
+    await client.patch(
+        f"{APPLICATIONS}/{second}",
+        json={"personal_deadline": day(2), "follow_up_on": day(1)},
+        headers=headers,
+    )
+    assert await upcoming() == [(second, "follow_up"), (second, "personal"), (first, "personal")]
+    db.execute("UPDATE app.applications SET status = 'rejected' WHERE id = %s", (second,))
+    assert await upcoming() == [(first, "personal")]
+
+
+async def test_new_count_keeps_the_session_baseline_within_30_minutes(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """A visit 10 minutes ago is the same session: the baseline stays that session's
+    ``feed_new_since``, not the last visit."""
+    owner, headers = student
+    _setup(db, owner)
+    await ingest(engine, [draft(n) for n in (1, 2)])
+    older, newer = db.id_of("job-1"), db.id_of("job-2")
+    for listing_id in (older, newer):
+        _put_score(db, owner, listing_id, 80)
+    # Both first seen and first scored 3 hours ago: new for the session (since 5 hours ago),
+    # not since the visit 10 minutes ago.
+    db.execute(
+        "UPDATE app.listings SET first_seen_at = now() - interval '3 hours' "
+        "WHERE id = ANY(%s)",
+        ([older, newer],),
+    )
+    db.execute(
+        "UPDATE app.match_scores SET first_scored_at = now() - interval '3 hours' "
+        "WHERE owner_id = %s",
+        (owner,),
+    )
+    db.execute(
+        "INSERT INTO app.match_state (owner_id, feed_last_visit_at, feed_new_since) "
+        "VALUES (%s, now() - interval '10 minutes', now() - interval '5 hours') "
+        "ON CONFLICT (owner_id) DO UPDATE SET feed_last_visit_at = EXCLUDED.feed_last_visit_at, "
+        "feed_new_since = EXCLUDED.feed_new_since",
+        (owner,),
+    )
+    body = (await client.get(NEW_COUNT, headers=headers)).json()
+    assert body["count"] == 2
+    # Over 30 minutes since the visit: the visit is the baseline, and nothing is new.
+    db.execute(
+        "UPDATE app.match_state SET feed_last_visit_at = now() - interval '31 minutes' "
+        "WHERE owner_id = %s",
+        (owner,),
+    )
+    assert (await client.get(NEW_COUNT, headers=headers)).json()["count"] == 0
