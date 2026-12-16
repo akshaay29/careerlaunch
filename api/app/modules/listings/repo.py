@@ -1866,7 +1866,7 @@ async def set_quality(session: AsyncSession, values: Sequence[dict[str, Any]]) -
             "ids": [v["id"] for v in values],
             "job_types": [v["job_type"] for v in values],
             "fingerprints": [v["fingerprint"] for v in values],
-            "senior_titles": [v["senior_title"] for v in values],
+            "senior_titles": [v.get("senior_title") for v in values],
         },
     )
     return set(rows.scalars())

@@ -201,17 +201,19 @@ def senior_marker(title: str, company: str = "") -> str | None:
     """The seniority marker of a title for a Fresher-level Student (spec-fresher-polish), as
     written ("Senior", "Lead", "II", "L5"), or None. The rules of :func:`is_too_senior`
     without the source's metadata ("lead"/"leader" give way to a junior marker, other soft
-    words to "intern"; hard words and level suffixes never), with :data:`FEED_SENIOR_LEVEL`
+    words and level suffixes to "intern"; hard words never), with :data:`FEED_SENIOR_LEVEL`
     for the level suffix, read on the title without the company's name."""
     text = _without_company(title or "", company or "")
     hard = [m for m in _SENIOR.finditer(text) if m.group(0).casefold() in HARD_SENIOR]
     if hard:
         return hard[0].group(0)
+    if _INTERN.search(text):
+        return None  # "Intern 2", "Senior Year Intern": an intern role is never senior
     level = FEED_SENIOR_LEVEL.search(_DECIMAL.sub(" ", text))
     if level:
         return level.group(0)
     soft = list(_SENIOR.finditer(text))
-    if not soft or _INTERN.search(text):
+    if not soft:
         return None
     words = {m.group(0).casefold() for m in soft}
     if words <= JUNIOR_OVERRIDABLE and _JUNIOR.search(text):
