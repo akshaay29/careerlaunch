@@ -13,6 +13,7 @@ from alembic import command
 from httpx import AsyncClient
 
 from app.adapters.apify.indeed_source import INDEED_ACTOR
+from app.core import skills as core_skills
 from app.core.clock import utcnow
 from app.core.db import dispose_engine
 from app.main import create_app
@@ -79,6 +80,7 @@ def indeed_item(n: int, **overrides: Any) -> dict[str, Any]:
             "text": "Build backend services in Python.\nExperience: 0-1 Years\n"
             f"Location: Hyderabad, Telangana\nMail {FAKE_EMAIL} or call {FAKE_PHONE}."
         },
+        "jobTypes": {"JT": "Internship"},  # the default Student asked for internships
         "recruiterName": "Someone Private",
         "contactEmail": FAKE_EMAIL,
     }
@@ -195,17 +197,19 @@ async def test_the_sweep_starts_one_capped_indeed_run(
     await tasks.collect_indeed(owner_id=owner)  # a repeat delivery: still one run
     (call,) = runner.started
     assert call.actor == INDEED_ACTOR
-    assert call.max_charge_usd == 0.05 and call.max_items == 100
+    # The first read of a search is the wide one: 300 jobs, about USD 0.03, under the 0.05 cap.
+    assert call.max_charge_usd == 0.05 and call.max_items == 300
     assert call.run_input == {
         "country": "in",
         "title": 'fresher "Backend Developer" OR "Backend Developer intern"',
         "location": "Bengaluru",
-        "limit": 100,
+        "limit": 300,
         "datePosted": "7",  # no earlier run: a week
     }
     row = _latest_run(runs_db, owner, "indeed")
     assert row["run_key"] == personal.run_key("indeed", owner, now)
     assert row["window_from"] == now.date() - timedelta(days=7)
+    assert float(row["estimated_cost_usd"]) == pytest.approx(0.031)
     # Once a day: nothing more in this slot, a new job tomorrow.
     _clear_outbox(runs_db)
     assert await personal.sweep(now) == {}
@@ -253,7 +257,7 @@ async def test_a_run_brings_private_listings_without_contact_data(
         flat = repr(row)
         assert "example.test" not in flat
         assert FAKE_EMAIL not in flat and FAKE_PHONE not in flat and "Someone Private" not in flat
-    assert plain["salary"] == "₹18,000 - ₹25,000 a month" and plain["flags"] is None
+    assert plain["salary"] == "₹18,000 - ₹25,000 a month" and plain["flags"] == []
     assert plain["location"] == "Hyderabad, Telangana"
     assert (plain["experience_min_years"], plain["experience_max_years"]) == (0, 1)
     assert plain["url"].startswith("https://in.indeed.com/viewjob?jk=")
@@ -314,7 +318,7 @@ async def test_a_repeat_updates_the_row_and_replaces_its_notes(
     _shift(runs_db, run_id, 25)
     await _collect(runs_db, runner, owner, [indeed_item(1, description={"text": "Python.\nLocation: Pune"})])
     (again,) = _rows(runs_db, owner, "indeed", expired=None)
-    assert again["id"] == row["id"] and again["flags"] is None  # one row; the bond note went
+    assert again["id"] == row["id"] and again["flags"] == []  # one row; the bond note went
     assert again["last_seen_at"] > row["last_seen_at"]
 
 
@@ -382,7 +386,7 @@ async def test_a_run_that_returns_its_limit_is_flagged(
     runner: FakeProviderRunner,
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    items = [indeed_item(n) for n in range(1, 101)]
+    items = [indeed_item(n) for n in range(1, 301)]
     run_id = await _collect(runs_db, runner, owner, items)
     assert runs_db.run(run_id)["hit_limit"] is True
     listed = (await client.get(URL, headers=_headers(accounts, tokens, owner))).json()["sources"]
@@ -404,6 +408,8 @@ async def test_the_next_run_asks_for_the_time_since_the_last_succeeded_one(
     assert _input(runner)["datePosted"] == "3"
     assert runs_db.run(second)["window_from"] == utcnow().date() - timedelta(days=2)
     # A failed run changes nothing: the window is measured from the last SUCCEEDED run.
+    # (The first run goes further back too: the newest succeeded run is the anchor.)
+    _shift(runs_db, first, 200)
     _shift(runs_db, second, 100)
     failed = _insert_run(runs_db, owner, "indeed", "failed", error_kind="unavailable", hours_ago=25)
     assert failed is not None
@@ -569,6 +575,239 @@ async def test_turning_indeed_off_expires_its_unpinned_rows_and_saved_ones_stay(
     assert [r["id"] for r in _rows(runs_db, owner, "indeed")] == [kept["id"]]
 
 
+# --------------------------------------------------------------------------- patch round (PR 46)
+
+
+def _open_feed(db: RunsDb, owner: uuid.UUID) -> None:
+    """Preferences that list every job (no place or type filter, threshold 0)."""
+    db.set_preferences(owner, ["Backend Developer"], [], [])
+    db.execute("UPDATE app.preferences SET threshold = 0 WHERE owner_id = %s", (owner,))
+    db.execute(
+        "INSERT INTO app.skill_profiles (owner_id, status, extracted_skills, added_skills, "
+        "removed_skills, vocab_version) VALUES (%s, 'ready', %s, '{}', '{}', %s) "
+        "ON CONFLICT (owner_id) DO NOTHING",
+        (owner, ["python"], core_skills.VOCAB_VERSION),
+    )
+
+
+async def test_anonymous_postings_stay_separate_cards_and_hiding_one_keeps_the_other(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    _open_feed(runs_db, owner)
+    anonymous = {"employer": {"name": None}, "title": "Backend Developer Fresher"}
+    await _collect(runs_db, runner, owner, [indeed_item(1, **anonymous), indeed_item(2, **anonymous)])
+    first, second = _rows(runs_db, owner, "indeed")
+    assert first["company"] == second["company"] == "Company not shown"
+    assert first["title"] == second["title"] and first["location"] == second["location"]
+    assert first["fingerprint"] is None and second["fingerprint"] is None  # never merged
+    headers = _headers(accounts, tokens, owner)
+    params = {"show_below_threshold": "true"}
+    both = {str(first["id"]), str(second["id"])}
+    shown = (await client.get("/api/v1/feed", params=params, headers=headers)).json()["items"]
+    assert {i["id"] for i in shown} == both
+    res = await client.put(f"/api/v1/feed/hidden/{first['id']}", headers=headers)
+    assert res.status_code == 204, res.text
+    shown = (await client.get("/api/v1/feed", params=params, headers=headers)).json()["items"]
+    assert {i["id"] for i in shown} == {str(second["id"])}
+
+
+async def test_a_named_company_posting_still_has_a_fingerprint(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, owner, [indeed_item(1)])
+    (row,) = _rows(runs_db, owner, "indeed")
+    assert row["fingerprint"] is not None
+
+
+async def test_a_run_that_hit_its_limit_is_followed_by_a_wide_run_from_an_older_anchor(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    # A: the first read, 300 jobs wide, comes back short of its limit: a complete run.
+    first = await _collect(runs_db, runner, owner, [indeed_item(1)])
+    assert runs_db.run(first)["max_items"] == 300 and _input(runner)["limit"] == 300
+    assert runs_db.run(first)["hit_limit"] is False
+    _shift(runs_db, first, 100)
+    # B: after a complete run, the usual 100 jobs; it returns all of them: cut off.
+    second = await _collect(runs_db, runner, owner, [indeed_item(n) for n in range(10, 110)])
+    assert runs_db.run(second)["max_items"] == 100 and _input(runner)["limit"] == 100
+    assert _input(runner)["datePosted"] == "7"  # 101 hours back
+    assert runs_db.run(second)["hit_limit"] is True
+    _shift(runs_db, second, 24)
+    # C: B may have left jobs behind, so C is wide again and starts at A, not at B (a window
+    # from B, 25 hours back, would be the 3-day one: what B did not return would never be
+    # asked for).
+    third = await _collect(runs_db, runner, owner, [indeed_item(200)])
+    assert _input(runner)["limit"] == 300 and _input(runner)["datePosted"] == "7"
+    run = runs_db.run(third)
+    assert run["max_items"] == 300 and float(run["estimated_cost_usd"]) == pytest.approx(0.031)
+    assert run["window_from"] == utcnow().date() - timedelta(days=5)  # 101 h from A: 5 days
+    assert run["hit_limit"] is False
+    _shift(runs_db, third, 24)
+    # D: after a complete run, back to 100 and the window from C alone.
+    await _collect(runs_db, runner, owner, [indeed_item(201)])
+    assert _input(runner)["limit"] == 100 and _input(runner)["datePosted"] == "3"
+
+
+async def test_a_gap_longer_than_the_widest_window_reads_fourteen_days(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    first = await _collect(runs_db, runner, owner, [indeed_item(1)])
+    _shift(runs_db, first, 24 * 20)  # the last good run is 20 days old
+    second = await _collect(runs_db, runner, owner, [indeed_item(2)])
+    # The actor's widest window is 14 days: older postings cannot be asked for (documented).
+    assert _input(runner)["datePosted"] == "14"
+    assert runs_db.run(second)["window_from"] == utcnow().date() - timedelta(days=14)
+    assert _input(runner)["limit"] == 100
+
+
+async def test_a_thin_scrape_keeps_the_notes_and_a_full_one_replaces_them(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    low_pay = {"min": 5000, "max": 8000, "unitOfWork": "MONTH", "currencyCode": "INR"}
+    bond = {"text": "Python.\nBond period: 2 years\nLocation: Pune"}
+    run_id = await _collect(
+        runs_db, runner, owner, [indeed_item(1, description=bond, baseSalary=low_pay)]
+    )
+    (row,) = _rows(runs_db, owner, "indeed")
+    assert sorted(row["flags"]) == ["bond", "low_pay"] and row["salary"]
+    # No description and no pay this time: neither the pay text nor its notes are lost.
+    _shift(runs_db, run_id, 25)
+    run_id = await _collect(
+        runs_db, runner, owner, [indeed_item(1, description={"text": ""}, baseSalary=None)]
+    )
+    (thin,) = _rows(runs_db, owner, "indeed")
+    assert thin["id"] == row["id"] and thin["salary"] == row["salary"]
+    assert sorted(thin["flags"]) == ["bond", "low_pay"]
+    # A full scrape that states neither clears the notes (an empty array, not NULL).
+    _shift(runs_db, run_id, 25)
+    clean = {"text": "Python.\nLocation: Pune"}
+    await _collect(
+        runs_db,
+        runner,
+        owner,
+        [indeed_item(1, description=clean, baseSalary={**low_pay, "min": 20000, "max": 30000})],
+    )
+    (full,) = _rows(runs_db, owner, "indeed")
+    assert full["flags"] == [] and full["salary"] == "\u20b920,000 - \u20b930,000 a month"
+
+
+async def test_a_students_indeed_rows_are_never_evicted(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    from app.core.db import get_sessionmaker
+    from app.modules.listings import repo
+
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    await _collect(runs_db, runner, owner, [indeed_item(1)])
+    (row,) = _rows(runs_db, owner, "indeed")
+    runs_db.execute("UPDATE app.listings SET relevance = 0 WHERE id = %s", (row["id"],))
+    async with get_sessionmaker()() as session:
+        assert await repo.evict_batch(session, batch=100) == 0
+        await session.commit()
+    assert [r["id"] for r in _rows(runs_db, owner, "indeed")] == [row["id"]]
+
+
+async def test_indeed_serves_only_the_job_types_the_student_asked_for(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    runs_db.set_preferences(owner, ["Backend Developer"], ["Bengaluru, Karnataka, India"], ["full_time"])
+    items = [
+        indeed_item(1, jobTypes={"A": "Internship"}),  # an internship: not asked for
+        indeed_item(2, jobTypes={"A": "Full-time"}),
+        indeed_item(3, jobTypes={}, title="Backend Developer"),  # untyped: kept
+        indeed_item(4, jobTypes={"A": "Full-time"}, title="Backend Developer Intern"),  # the title says intern
+    ]
+    await _collect(runs_db, runner, owner, items)
+    assert _input(runner)["limit"] == 300
+    kept = {r["source_job_id"].split(":")[1] for r in _rows(runs_db, owner, "indeed")}
+    assert kept == {"f00dfeed00000002", "f00dfeed00000003"}
+    ((_, _, counts),) = runs_db.ops(service.RUN_SUCCEEDED_EVENT)
+    assert counts["job_type"] == 2 and counts["rejected"] == 2
+
+
+async def test_a_pool_copy_of_an_indeed_job_is_dropped_and_never_superseded(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    from app.adapters.apify.indeed_source import indeed_item as mapped_item
+    from app.core.db import get_sessionmaker
+    from tests.listing_fixtures import draft
+
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    item = indeed_item(1)
+    mapped = mapped_item(item)
+    assert mapped is not None
+    pool = draft(
+        77, title=mapped.title, company_raw=mapped.company_raw, location_raw=mapped.location_raw
+    )
+    async with get_sessionmaker()() as session:
+        await service.ingest_drafts(session, [pool], collected_by=None)
+        await session.commit()
+    ((pool_id, pool_expired),) = runs_db.execute(
+        "SELECT id, expired_at FROM app.listings WHERE source = 'linkedin'"
+    )
+    await _collect(runs_db, runner, owner, [item])
+    assert _rows(runs_db, owner, "indeed", expired=None) == []  # the pool already has it
+    assert runs_db.execute(
+        "SELECT expired_at FROM app.listings WHERE id = %s", (pool_id,)
+    ) == [(pool_expired,)]
+
+
+async def test_another_students_feed_and_matches_never_show_indeed_rows(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    other = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    for student in (owner, other):
+        _open_feed(runs_db, student)
+    await _collect(runs_db, runner, owner, [indeed_item(1), indeed_item(2)])
+    rows = _rows(runs_db, owner, "indeed")
+    ids = {str(r["id"]) for r in rows}
+    assert len(ids) == 2
+    mine, theirs = _headers(accounts, tokens, owner), _headers(accounts, tokens, other)
+    params = {"show_below_threshold": "true"}
+    # Positive control: the owner's own feed lists them.
+    feed = (await client.get("/api/v1/feed", params=params, headers=mine)).json()["items"]
+    assert {i["id"] for i in feed} == ids
+    for path, query in (("/api/v1/feed", params), ("/api/v1/matches", {})):
+        res = await client.get(path, params=query, headers=theirs)
+        assert res.status_code == 200, (path, res.text)
+        assert not any(i in res.text for i in ids), path
+        assert "Company 1" not in res.text and "Company 2" not in res.text, path
+        assert "f00dfeed" not in res.text, path
+
+
+def test_production_wiring_installs_the_indeed_mapping(runner: FakeProviderRunner) -> None:
+    from app.adapters.apify import ApifyIndeedSource
+    from app.ports import source_adapter as port
+
+    saved_sources = dict(port._personal_sources)
+    saved_runner = provider_runner_port._installed
+    port._personal_sources.clear()
+    try:
+        create_app(provider_runner=runner)
+        assert set(port._personal_sources) == set(port.APIFY_PERSONAL_SOURCES)
+        mapping = port.get_personal_source("indeed")
+        assert isinstance(mapping, ApifyIndeedSource) and mapping.actor == INDEED_ACTOR
+    finally:
+        port._personal_sources.clear()
+        port._personal_sources.update(saved_sources)
+        provider_runner_port._installed = saved_runner
+
+
 # --------------------------------------------------------------------------- migration 0030
 
 
@@ -586,6 +825,14 @@ async def test_migration_0030_round_trip_with_data(
     )
     pinned, _ = _rows(runs_db, owner, "indeed")
     _pin(runs_db, pinned["id"])
+    # A pool Listing of another source, with a note of its own, rides through the round trip.
+    from app.core.db import get_sessionmaker
+    from tests.listing_fixtures import draft
+
+    async with get_sessionmaker()() as session:
+        await service.ingest_drafts(session, [draft(9)], collected_by=None)
+        await session.commit()
+    runs_db.execute("UPDATE app.listings SET flags = ARRAY['bond'] WHERE source = 'linkedin'")
     await dispose_engine()
     cfg = alembic_config()
     try:
@@ -618,8 +865,16 @@ async def test_migration_0030_round_trip_with_data(
                 "VALUES (%s, 'indeed', true)",
                 (owner,),
             )
+        # Listings of other sources are untouched by the downgrade.
+        assert runs_db.execute(
+            "SELECT count(*) FROM app.listings WHERE source = 'linkedin'"
+        ) == [(1,)]
     finally:
         await asyncio.to_thread(command.upgrade, cfg, "head")
+    # The column is back, empty (nothing is backfilled), and the pool Listing is still there.
+    assert runs_db.execute(
+        "SELECT count(*), count(flags) FROM app.listings WHERE source = 'linkedin'"
+    ) == [(1, 0)]
     assert runs_db.execute("SELECT id, label, enabled FROM app.sources WHERE id = 'indeed'") == [
         ("indeed", "Indeed", True)
     ]

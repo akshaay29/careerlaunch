@@ -37,21 +37,23 @@ export function costNote(source: SourceCost & { label: string; source?: string }
   if (!source.paid) {
     return `Free: reads ${source.label}'s public listings ${cadenceText(source.cadence_hours)}. No Apify key needed.`;
   }
+  const indeed = source.source === "indeed";
   return (
     `Runs on your own Apify key and costs money: at most about ${usd(source.estimated_run_usd)} a run ` +
-    "(usually much less: only new jobs are paid for), " +
+    // Indeed's date filter has no memory of what was returned: it is not "only new jobs".
+    (indeed ? "" : "(usually much less: only new jobs are paid for), ") +
     `${cadenceText(source.cadence_hours)}, at most about ${usd(source.estimated_monthly_usd)} a month. ` +
     "It counts toward your monthly spend cap." +
-    (source.source === "indeed" ? ` ${INDEED_NOTE}` : "")
+    (indeed ? ` ${INDEED_NOTE}` : "")
   );
 }
 
 export const HIT_LIMIT_NOTE =
   "The last run reached its limit; the next run continues with the rest.";
 export const INDEED_HIT_LIMIT_NOTE =
-  "The last run reached its limit of 100 jobs; some may be missing. Refresh now, or narrow your role titles.";
+  "The last run reached its limit; some jobs may be missing. The next run reads up to 300 jobs, and if even that is reached, narrow your role titles.";
 export const INDEED_NOTE =
-  "Indeed's date filter has no memory, so each run re-reads the last day or three (repeats are not stored twice) and is capped at 100 jobs.";
+  "Indeed's date filter has no memory, so each run re-reads the last day or three (repeats are not stored twice). A run reads up to 100 jobs; the first read, and the run after one that reached its limit, read up to 300 (about $0.03).";
 export const PARTIAL_READ_NOTE =
   "The last read was partial; some jobs may be missing until the next read.";
 
@@ -66,6 +68,12 @@ export function hitLimitNote(source: {
   if (!source.enabled || !source.hit_limit) return null;
   if (source.source === "unstop") return PARTIAL_READ_NOTE;
   return source.source === "indeed" ? INDEED_HIT_LIMIT_NOTE : HIT_LIMIT_NOTE;
+}
+
+/** Whether the "only new jobs are paid for" wording holds for every source turned on (Indeed's
+ * date filter re-reads the last days, so it does not). */
+export function onlyNewJobsPaid(sources: readonly { enabled: boolean; paid: boolean; source?: string }[]): boolean {
+  return sources.filter((s) => s.enabled && s.paid).every((s) => s.source !== "indeed");
 }
 
 /** The line under the estimate: how it sits against the Student's monthly spend cap

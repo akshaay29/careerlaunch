@@ -59,6 +59,11 @@ JobType = Literal["internship", "full_time"]
 # spec-indeed-source: neutral facts about a posting's terms that a card shows beside the pay:
 # the stated pay is under INR 10,000 a month, or the text mentions a service bond.
 ListingFlag = Literal["low_pay", "bond"]
+# The Sources whose drafts carry flags (a full scrape of one replaces the stored flags).
+FLAG_SOURCES: tuple[str, ...] = (INDEED_SOURCE,)
+# The company of a posting that names none (Indeed): it has no cross-source fingerprint, so
+# two anonymous employers' postings are never read as one.
+NO_COMPANY_LABEL = "Company not shown"
 LISTING_FLAGS: tuple[str, ...] = ("low_pay", "bond")
 # What a stored Listing may be (spec-fresher-polish adds ``contract``; a Student's own job and
 # the Preferences still choose between the first two).

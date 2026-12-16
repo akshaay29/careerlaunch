@@ -8,6 +8,7 @@ import {
   HIT_LIMIT_NOTE,
   INDEED_HIT_LIMIT_NOTE,
   INDEED_NOTE,
+  onlyNewJobsPaid,
   PARTIAL_READ_NOTE,
   costNote,
   hitLimitNote,
@@ -118,12 +119,20 @@ test("personal sources: a partial Unstop read says jobs may be missing", () => {
   assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: false }), null);
 });
 
+test("personal sources: the estimate line says only new jobs are paid for unless Indeed is on", () => {
+  const on = { enabled: true, paid: true };
+  assert.equal(onlyNewJobsPaid([{ ...on, source: "naukri" }]), true);
+  assert.equal(onlyNewJobsPaid([{ ...on, source: "naukri" }, { ...on, source: "indeed" }]), false);
+  assert.equal(onlyNewJobsPaid([{ ...on, source: "naukri" }, { enabled: false, paid: true, source: "indeed" }]), true);
+});
+
 test("personal sources: Indeed has its own limit and cost wording", () => {
   assert.equal(
     hitLimitNote({ source: "indeed", enabled: true, hit_limit: true }),
     INDEED_HIT_LIMIT_NOTE,
   );
-  assert.match(INDEED_HIT_LIMIT_NOTE, /some may be missing/);
+  assert.match(INDEED_HIT_LIMIT_NOTE, /some jobs may be missing/);
+  assert.match(INDEED_HIT_LIMIT_NOTE, /300/);
   const indeed = {
     source: "indeed",
     label: "Indeed",
@@ -136,5 +145,10 @@ test("personal sources: Indeed has its own limit and cost wording", () => {
   assert.match(note, /Runs on your own Apify key and costs money/);
   assert.match(note, /about \$0\.33 a month/);
   assert.ok(note.endsWith(INDEED_NOTE));
+  // The note must not say both "only new jobs are paid for" and "re-reads the last days".
+  assert.doesNotMatch(note, /only new jobs are paid for/);
+  assert.match(note, /re-reads the last day or three/);
+  assert.match(costNote({ ...indeed, source: "naukri" }), /only new jobs are paid for/);
+  assert.match(note, /up to 300/);
   assert.ok(!costNote({ ...indeed, source: "naukri" }).includes(INDEED_NOTE));
 });
