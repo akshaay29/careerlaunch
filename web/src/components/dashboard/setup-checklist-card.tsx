@@ -23,7 +23,6 @@ import {
   hasUnknown,
   setupChecklist,
 } from "@/lib/dashboard";
-import { hasUsableKey } from "@/lib/provider-keys";
 
 import { CardSkeleton, DashboardCard, type Load, loadFrom, useCardLoad } from "./dashboard-card";
 
@@ -54,7 +53,14 @@ async function fetchSources(known: Pick<PreferencesOut, "saved"> | null): Promis
       preferences: okOrNull(prefs),
       consents: consents.kind === "ok" ? consents.data.purposes : null,
       // Connected means a key a run can use (spec-apify-key-pool), not just the first key.
-      providerKey: key.kind === "ok" ? { has_key: hasUsableKey(key.data), needs_reentry: false } : null,
+      providerKey:
+        key.kind === "ok"
+          ? {
+              has_key: key.data.keys.length > 0,
+              needs_reentry: false,
+              usable: key.data.usable_keys > 0,
+            }
+          : null,
     },
   };
 }
