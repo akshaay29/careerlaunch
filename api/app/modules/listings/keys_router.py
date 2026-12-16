@@ -236,9 +236,10 @@ async def replace_provider_key_token(
     runner: Runner,
 ) -> ProviderKeyOut:
     """Validate a new token, then replace the secret of this key in place."""
+    # A key that is not yours is a 404 before anything else (consent, Apify) is looked at.
+    await accounts_service.get_key(session, actor.id, key_id, utcnow())
     await accounts_service.require_consent(session, actor.id, ConsentPurpose.PROVIDER_RUNS)
     accounts_service.ensure_credentials_available()
-    await accounts_service.get_key(session, actor.id, key_id, utcnow())  # 404 before Apify
     await session.rollback()
     account = await accounts_service.validate_provider_key(runner, body.token)
     view = await accounts_service.replace_key_token(

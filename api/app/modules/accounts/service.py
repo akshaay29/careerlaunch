@@ -386,6 +386,8 @@ class KeyView:
     validated_at: datetime
     created_at: datetime
     provider_user_id: str | None = None
+    # When the secret last changed: a check or a failure of an older token must not touch it.
+    token_updated_at: datetime | None = None
 
     @property
     def usable(self) -> bool:
