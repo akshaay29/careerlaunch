@@ -954,15 +954,16 @@ async def test_a_forced_switch_rotates_the_state_key_and_resets_the_wellfound_wi
     _free_slot(runs_db, owner)
     await _personal(runs_db, runner, owner, "wellfound")
     held = runner.started[-1].run_input
-    assert held["stateKey"] == state_one
     assert date.fromisoformat(held["fromDate"]) == today - timedelta(days=10)  # held still
+    assert held["stateKey"] != state_one  # (the date is part of the key: the window moved)
+    state_two = held["stateKey"]
     # Key 2 stops working: the switch to key 1 is a new account, a new state and a new window.
     _set_key(runs_db, second.id, status="invalid")
     _free_slot(runs_db, owner)
     switched = await _personal(runs_db, runner, owner, "wellfound")
     assert switched["key_id"] == first and runner.started[-1].token == TOKEN
     moved = runner.started[-1].run_input
-    assert moved["stateKey"] != state_one
+    assert moved["stateKey"] not in (state_one, state_two)
     assert date.fromisoformat(moved["fromDate"]) == today - timedelta(days=14)
     assert switched["window_from"] == today - timedelta(days=14)
     # Key 2 comes back: the source stays where it last succeeded (no flapping back).

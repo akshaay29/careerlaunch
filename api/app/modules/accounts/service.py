@@ -568,6 +568,7 @@ async def update_key(
     row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
     if row is None:
         raise NotFoundError("No such key.")
+    was_enabled = row.enabled  # read before the update: the row object is updated in place
     values: dict[str, Any] = {}
     if label is not None:
         values["label"] = label
@@ -589,7 +590,7 @@ async def update_key(
         result = await repo.update_credential(session, owner_id, key_id, **values)
         assert result is not None
         updated = result
-    if enabled and not row.enabled:
+    if enabled and not was_enabled:
         await _resume_if_usable(session, owner_id, now)
         if await has_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS):
             await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
