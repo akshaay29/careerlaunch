@@ -142,3 +142,18 @@ test("adjustment lines explain the penalty", () => {
     "Open to the 2025 batch only; you graduate in 2026 (no points taken: your batch filter is off)",
   );
 });
+
+test("algo 4 penalties explain themselves (spec-fresher-polish)", () => {
+  assert.equal(
+    adjustmentLine({ name: "seniority", points: -15, title_marker: "Senior", student_max_years: 0 }),
+    "“Senior” in the title marks a senior role; your level is fresher: -15 points",
+  );
+  assert.equal(
+    adjustmentLine({ name: "unstated_experience", points: -5, student_max_years: 1 }),
+    "The job doesn't say how much experience it wants; you chose up to 1 yr: -5 points",
+  );
+  assert.equal(
+    adjustmentLine({ name: "old_posting", points: -10, age_days: 2630 }),
+    "Posted 7 years ago, it may be closed: -10 points",
+  );
+});

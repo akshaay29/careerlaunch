@@ -213,6 +213,7 @@ test("controls are read from the URL, ignoring unknown values", () => {
       unstated: null,
       batch: null,
       newOnly: false,
+      query: "",
     },
   );
   assert.equal(controlsFromParams({ new: "1" }).newOnly, true);
@@ -252,6 +253,7 @@ test("the URL round-trips and leaves defaults out", () => {
     unstated: null,
     batch: null,
     newOnly: false,
+    query: "",
   };
   assert.equal(feedHref({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), "/feed?new=1");
   const href = feedHref(controls);
@@ -289,6 +291,7 @@ test("feedQuery sends only the filters that are set", () => {
       unstated: null,
       batch: null,
       newOnly: true,
+      query: "",
     }, "cur"),
     {
       limit: 20,
@@ -349,6 +352,7 @@ test("filters: chips, clear and active", () => {
     unstated: "hide" as const,
     batch: "on" as const,
     newOnly: true,
+    query: "",
   };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
   assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), true);

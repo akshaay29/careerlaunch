@@ -84,6 +84,7 @@ test("listing path encodes the id", () => {
 test("job type labels", () => {
   assert.equal(formatJobType("internship"), "Internship");
   assert.equal(formatJobType("full_time"), "Full-time");
+  assert.equal(formatJobType("contract"), "Contract");
   assert.equal(formatJobType(null), null);
 });
 

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import {
   BriefcaseBusiness,
   ChevronRight,
+  EyeOff,
   FileText,
   Files,
   KanbanSquare,
@@ -21,6 +22,7 @@ import { SETTINGS_ACCOUNT_PATH } from "@/lib/account-deletion";
 import { FEED_PATH, LISTINGS_PATH, ONBOARDING_PATH, TRACKER_PATH } from "@/lib/auth-paths";
 import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
 import { SETTINGS_DOCUMENTS_PATH } from "@/lib/documents";
+import { SETTINGS_HIDDEN_JOBS_PATH } from "@/lib/hidden-jobs";
 import { SETTINGS_ADDED_JOBS_PATH } from "@/lib/manual-listing";
 import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
 import { SETTINGS_PROVIDER_KEY_PATH } from "@/lib/provider-key";
@@ -53,6 +55,12 @@ const PAGES = [
     icon: BriefcaseBusiness,
     title: "Jobs you added",
     description: "Delete jobs you added from another site that are not in your Tracker.",
+  },
+  {
+    href: SETTINGS_HIDDEN_JOBS_PATH,
+    icon: EyeOff,
+    title: "Hidden jobs",
+    description: "Jobs you marked “Not interested”. Unhide one to see it in your feed again.",
   },
   {
     href: SETTINGS_CONSENT_PATH,

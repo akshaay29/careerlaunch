@@ -7,11 +7,21 @@ import { Toast as ToastPrimitive } from "radix-ui"
 
 type ToastVariant = "success" | "error"
 
-type ToastItem = { id: number; message: string; variant: ToastVariant; open: boolean }
+/** An optional button in the toast ("Undo"); clicking it closes the toast. */
+type ToastAction = { label: string; onClick: () => void; testId?: string }
+
+type ToastItem = {
+  id: number
+  message: string
+  variant: ToastVariant
+  open: boolean
+  action?: ToastAction
+}
 
 type ToastApi = {
-  /** Shows a short message. Success toasts are announced politely; errors assertively. */
-  toast: (message: string, variant?: ToastVariant) => void
+  /** Shows a short message. Success toasts are announced politely; errors assertively. An
+   * `action` adds a button (e.g. "Undo"); the toast then stays a little longer. */
+  toast: (message: string, variant?: ToastVariant, action?: ToastAction) => void
 }
 
 const ToastContext = React.createContext<ToastApi | null>(null)
@@ -35,11 +45,11 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
 
   const api = React.useMemo<ToastApi>(
     () => ({
-      toast: (message, variant = "success") => {
+      toast: (message, variant = "success", action) => {
         nextId.current += 1
         const id = nextId.current
         // Keep at most three on screen.
-        setItems((prev) => [...prev.slice(-2), { id, message, variant, open: true }])
+        setItems((prev) => [...prev.slice(-2), { id, message, variant, open: true, action }])
       },
     }),
     []
@@ -55,7 +65,7 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
     <ToastContext.Provider value={api}>
       <ToastPrimitive.Provider swipeDirection="right" duration={5000} label="Notification">
         {children}
-        {items.map(({ id, message, variant, open }) => {
+        {items.map(({ id, message, variant, open, action }) => {
           const Icon = ICONS[variant]
           return (
             <ToastPrimitive.Root
@@ -65,6 +75,7 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
                 if (!next) close(id)
               }}
               type={variant === "error" ? "foreground" : "background"}
+              duration={action ? 8000 : undefined}
               data-testid={`toast-${variant}`}
               className={cn(
                 "flex w-full items-start gap-3 rounded-lg border bg-card px-4 py-3 text-sm text-card-foreground shadow-lg",
@@ -88,6 +99,16 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
               <ToastPrimitive.Title className="min-w-0 flex-1 break-words">
                 {message}
               </ToastPrimitive.Title>
+              {action ? (
+                <ToastPrimitive.Action
+                  altText={action.label}
+                  onClick={() => action.onClick()}
+                  className="-my-0.5 shrink-0 rounded-md px-2 py-0.5 text-sm font-medium text-primary outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/40"
+                  data-testid={action.testId ?? "toast-action"}
+                >
+                  {action.label}
+                </ToastPrimitive.Action>
+              ) : null}
               <ToastPrimitive.Close
                 aria-label="Dismiss"
                 className="-m-1 rounded-sm p-1 text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/40"
@@ -103,4 +124,4 @@ function ToastProvider({ children }: { children: React.ReactNode }) {
   )
 }
 
-export { ToastProvider, useToast, type ToastVariant }
+export { ToastProvider, useToast, type ToastAction, type ToastVariant }

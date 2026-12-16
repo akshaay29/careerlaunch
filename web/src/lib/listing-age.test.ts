@@ -22,6 +22,10 @@ test("relative days", () => {
   assert.equal(relativeDays(3), "3 days ago");
   assert.equal(relativeDays(20), "2 weeks ago");
   assert.equal(relativeDays(95), "3 months ago");
+  // spec-fresher-polish: from 12 months an age is in years ("Posted 87 months ago" was wrong).
+  assert.equal(relativeDays(362), "11 months ago");
+  assert.equal(relativeDays(365), "1 year ago");
+  assert.equal(relativeDays(2630), "7 years ago");
 });
 
 test("age from posted_at, else first_seen_at", () => {

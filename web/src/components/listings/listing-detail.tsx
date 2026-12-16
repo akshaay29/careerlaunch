@@ -29,9 +29,10 @@ import { SkeletonList } from "@/components/ui/skeleton";
 import { MANUAL_SOURCE, formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
 
 import { DeleteManualListing } from "./delete-manual-listing";
+import { NotInterestedButton } from "./not-interested-button";
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
 import { ListingDescription } from "./listing-description";
-import { LevelBadges, SkillChips } from "./listing-card";
+import { LevelBadges, ListingAgeFlags, SkillChips } from "./listing-card";
 
 type Load =
   | { kind: "loading" }
@@ -137,6 +138,8 @@ export function ListingDetail({ id }: { id: string }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [match, setMatch] = useState<ListingMatch | null>(null);
   const [saved, setSaved] = useState<Saved>({ kind: "loading" });
+  // The page's clock for the age flags (read once, so rendering stays pure).
+  const [now] = useState(() => Date.now());
   // Bumped by each load (mount, id change, Try again) and on unmount: only the latest load
   // may set state.
   const request = useRef(0);
@@ -215,6 +218,8 @@ export function ListingDetail({ id }: { id: string }) {
             </p>
           ) : null}
           <LevelBadges listing={listing} />
+          {/* spec-fresher-polish: the age and "may be closed" flag, as on the feed's cards. */}
+          <ListingAgeFlags listing={listing} now={now} />
         </div>
         {match && match.listing_id === listing.id ? (
           <MatchScoreBadge listingId={listing.id} score={match.score} initial={match} />
@@ -252,6 +257,7 @@ export function ListingDetail({ id }: { id: string }) {
           />
         ) : null}
         <ApplyLink listing={listing} />
+        {listing.source !== MANUAL_SOURCE ? <NotInterestedButton listingId={listing.id} /> : null}
         {listing.source === MANUAL_SOURCE && saved.kind !== "loading" ? (
           // A job the Student added (only they can open it): it can be deleted. Tracked or
           // not decides the wording; unknown (null) gets the cautious one.
