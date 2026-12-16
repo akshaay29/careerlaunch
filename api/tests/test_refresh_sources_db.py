@@ -977,7 +977,7 @@ async def test_a_crash_after_the_unstop_row_is_running_fails_it_and_frees_the_ne
 async def test_the_reaper_fails_a_stuck_unstop_row_after_fifteen_minutes(
     accounts: AccountFactory, runs_db: RunsDb
 ) -> None:
-    owner = await _student(accounts, runs_db, "unstop")
+    owner = await make_student(accounts, runs_db, key=False, provider_runs=False)
 
     def row(minutes: int) -> uuid.UUID:
         run_id = uuid.uuid7()
@@ -1153,7 +1153,7 @@ async def test_migration_0028_constraints_backfill_and_downgrade_with_data(
         ) == [(0,)]
         # The old constraints are back.
         with pytest.raises(Exception, match="provider_runs_purpose_check"):
-            _raw_run(runs_db, owner, "unstop", "succeeded", charge="0")
+            _raw_run(runs_db, owner, "unstop", "succeeded", apify="fakerun-0027")
         with pytest.raises(Exception, match="provider_runs_running_has_run_id_check"):
             _raw_run(runs_db, owner, "naukri", "succeeded", apify=None)
         # Rows for the backfill of the upgrade: one on, one off.

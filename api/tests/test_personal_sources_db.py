@@ -1256,25 +1256,37 @@ async def test_an_old_wellfound_window_and_other_changes_start_a_new_state(
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
     today = utcnow().date()
+
+    def move(run_id: uuid.UUID, window_days_ago: int) -> None:
+        runs_db.execute(
+            "UPDATE app.provider_runs SET window_from = %s WHERE id = %s",
+            (today - timedelta(days=window_days_ago), run_id),
+        )
+        _set_started(runs_db, run_id, 2)
+        _free_slot(runs_db, owner)
+
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
-    key = _wf_state(runner)
-    # The window is older than the age rule allows (a job in it could already have expired).
-    runs_db.execute(
-        "UPDATE app.provider_runs SET window_from = %s WHERE id = %s",
-        (today - timedelta(days=50), run_id),
-    )
-    _set_started(runs_db, run_id, 2)
-    _free_slot(runs_db, owner)
+    first = _wf_state(runner)
+    # An older window that is still young enough is kept as it is: the same date, and a key
+    # of its own (the date is part of it).
+    move(run_id, 30)
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
+    assert _from_date(runner) == today - timedelta(days=30)
+    kept = _wf_state(runner)
+    assert kept != first
+    # A window older than the age rule allows (a job in it could already have expired) is
+    # replaced by a fresh one, with a new key.
+    move(run_id, 50)
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(3)])
     assert _from_date(runner) == today - timedelta(days=14)
     fresh = _wf_state(runner)
-    assert fresh != key  # the date is part of the key
+    assert fresh != kept
     # A run lost on our side (it failed after reaching Apify) rotates the key, not the date.
     _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
     await _collect(runs_db, runner, owner, "wellfound", [], states=("FAILED",))
     _free_slot(runs_db, owner)
-    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(3)])
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(4)])
     assert _from_date(runner) == today - timedelta(days=14)
     lost = _wf_state(runner)
     assert lost != fresh
@@ -1282,7 +1294,7 @@ async def test_an_old_wellfound_window_and_other_changes_start_a_new_state(
     runs_db.set_preferences(owner, ["Data Analyst"], ["Bengaluru, Karnataka, India"], ["internship"])
     _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
-    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(4)])
+    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(5)])
     assert _wf_state(runner) != lost
 
 

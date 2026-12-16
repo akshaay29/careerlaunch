@@ -59,7 +59,7 @@ async def test_evict_never_removes_a_students_own_naukri_or_wellfound_rows(
 ) -> None:
     """Their incremental state counts those jobs as seen: an evicted one would never come
     back. Age expiry bounds them instead. (spec-refresh-incremental)"""
-    setting(listing_pool_cap=0)
+    setting(listing_pool_cap=1)
     owner = accounts.create()
     naukri = mdb.add("n1", source="naukri", visibility_owner_id=owner, relevance=0, seen_days_ago=9)
     wellfound = mdb.add("w1", source="wellfound", visibility_owner_id=owner, relevance=0, seen_days_ago=9)
