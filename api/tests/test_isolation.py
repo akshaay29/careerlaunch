@@ -670,6 +670,7 @@ async def test_as_values_are_in_as_own_responses(client: AsyncClient, world: Wor
             (await client.get(f"{API_V1}/documents", headers=headers)).text,
             (await client.get(f"{API_V1}/matches", headers=headers)).text,
             (await client.get(f"{API_V1}/listings/{world.ids['listing']}/match", headers=headers)).text,
+            (await client.get(f"{API_V1}/provider-keys", headers=headers)).text,
         ]
     )
     missing = [name for name, value in A_TEXTS.items() if value not in seen]

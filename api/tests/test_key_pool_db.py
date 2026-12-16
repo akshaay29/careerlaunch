@@ -512,6 +512,28 @@ async def test_an_exhausted_key_is_skipped_until_its_cycle_ends(
     assert runs_db.run(again.run_id)["key_id"] == first_id
 
 
+async def test_a_rollup_pause_stands_unless_a_key_exhaustion_has_ended(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    owner = await make_student(accounts, runs_db)
+    first_id = _key_id(runs_db, owner, 1)
+    _set_key(runs_db, first_id, status="exhausted", exhausted_until=utcnow() + timedelta(days=2))
+    runs_db.execute(
+        "INSERT INTO app.provider_status (owner_id, status, reason, exhausted_until) "
+        "VALUES (%s, 'paused', 'credit_exhausted', now() + interval '2 days')",
+        (owner,),
+    )
+    assert (await _start(owner)).error_kind == "exhausted"
+    # Both end: the key reads healthy and the roll-up no longer holds.
+    _set_key(runs_db, first_id, exhausted_until=utcnow() - timedelta(minutes=1))
+    runs_db.execute(
+        "UPDATE app.provider_status SET status = 'paused', reason = 'key_invalid', "
+        "exhausted_until = NULL WHERE owner_id = %s",
+        (owner,),
+    )
+    assert (await _start(owner, "d2")).status == "running"
+
+
 async def test_the_selection_order_is_the_slot_order_not_the_age(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
