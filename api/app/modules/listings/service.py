@@ -37,7 +37,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from pydantic import SecretStr, ValidationError
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import events as core_events
@@ -46,6 +46,7 @@ from app.core.clock import local_day, next_local_time, utcnow
 from app.core.config import get_settings
 from app.core.db import get_sessionmaker
 from app.core.errors import (
+    ConflictError,
     CredentialsUnavailableError,
     InvalidInputError,
     NotFoundError,
@@ -53,7 +54,7 @@ from app.core.errors import (
     RefreshCooldownError,
     RefreshRefusedError,
 )
-from app.core.events import ListingsIngested, ProviderKeyChanged
+from app.core.events import ListingsIngested, ProviderKeyChanged, ProviderKeyRemoving
 from app.core.jobs import drain_time_left, enqueue, job_active, upsert_owner_schedule
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
@@ -1146,8 +1147,8 @@ async def _check_start(
     may, the key it would run on. A personal run (``purpose`` a personal Source,
     spec-personal-sources) checks that Source and is refused ``source_off`` while the
     Student has it turned off. Checked in order: role titles to search for,
-    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted: the roll-up written when no key was
-    usable; it stands unless a key's exhaustion has since ended), the platform kill
+    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted: the roll-up written
+    when no key was usable; it counts only while no key is usable now), the platform kill
     switch, the Source, the keys (``no_key``, ``no_usable_key``), the actor allowlist, then the
     caps (Story 2.4, spec-apify-key-pool): ``run_cap`` (the ``estimate`` is above the per-run
     cap), ``monthly_cap`` (no usable key has the budget left to cover this run's ``charge``:
@@ -1171,7 +1172,9 @@ async def _check_start(
         )
         status = await accounts_service.get_provider_status(session, owner_id)
         blocked = status.blocks_runs(now)
-        if blocked is not None and not pool.rollup_is_stale():
+        # The roll-up is written only when no key is usable; a usable key settles it, whatever
+        # a race left behind.
+        if blocked is not None and not pool.has_usable():
             return blocked, None
     if not get_settings().provider_runs_enabled:
         return "disabled", None
@@ -1195,7 +1198,10 @@ async def _check_start(
     if estimate > caps.per_run_usd:
         return "run_cap", None
     reserved = reserved or {}
-    key = pool.pick(charge, reserved=reserved)
+    prefer = None
+    if purpose != PURPOSE_JOBS:
+        prefer = await _sticky_key(session, owner_id, purpose, pool)
+    key = pool.pick(charge, reserved=reserved, prefer=prefer)
     if key is None:
         return pool.refusal(), None
     platform_cap = get_settings().platform_monthly_cap_usd
@@ -1210,6 +1216,24 @@ async def _check_start(
         ):
             return "platform_cap", None
     return None, key
+
+
+async def _sticky_key(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str, pool: keypool.Pool
+) -> uuid.UUID | None:
+    """The key a personal source goes back to (spec-apify-key-pool): the one its last succeeded
+    run used (since the Student turned it on), while that key is still theirs. A Naukri or
+    Wellfound run's incremental state lives in the Apify ACCOUNT, so a source that keeps its
+    key keeps its state; :meth:`keypool.Pool.pick` falls through to slot order when the key is
+    not usable or its budget does not fit."""
+    enabled_since = await repo.personal_enabled_since(session, owner_id, purpose)
+    last = await repo.last_succeeded_key(session, owner_id, purpose, enabled_since)
+    if last is None:
+        return None
+    key_id, ref = last
+    if ref is not None:
+        return next((k.id for k in pool.keys if k.key.provider_user_id == ref), None)
+    return key_id if pool.get(key_id) is not None else None
 
 
 def refresh_cooldown(purpose: str, *, manual: bool = False) -> timedelta:
@@ -1363,8 +1387,8 @@ async def _pause_for(
         return None
     if isinstance(error, ProviderKeyInvalid):
         return Pause("key_invalid")
-    if not isinstance(error, ProviderRejected):
-        return None
+    if not isinstance(error, ProviderRejected) or error.kind == "limit":
+        return None  # a busy account (memory, concurrent runs) is not a broken key
     reason = _REJECTION_REASONS.get(error.kind, "account_blocked")
     if reason != "credit_exhausted":
         return Pause(reason)
@@ -1398,9 +1422,11 @@ async def _fail_run(
     ``listings.provider_run_failed``. A known ``cost_usd`` is stored; otherwise the last one
     recorded is kept. Never starts a replacement run. A ``pause`` (Student runs only) is
     written in the same transaction, even when the row had already moved on (Apify's answer
-    holds either way), unless the owner's key was saved after the run was created."""
+    holds either way), unless the owner's key was saved after the run was created. Lock order
+    (spend, account, credential, run): the key failure is recorded before the run row is
+    locked, so it can never meet a key removal the other way round."""
     async with get_sessionmaker()() as session:
-        run = await repo.get_run(session, run_id, for_update=True)
+        run = await repo.get_run(session, run_id)
         paused = False
         if (
             run is not None
@@ -1410,7 +1436,7 @@ async def _fail_run(
         ):
             # The failure is the KEY's (spec-apify-key-pool). A rejection of an old key must
             # not mark one the Student has since replaced; the owner is paused only when it
-            # leaves no usable key.
+            # leaves no usable key. A run with no key (an old instance's) marks nothing.
             paused = await accounts_service.record_key_failure(
                 session,
                 run.owner_id,
@@ -1420,6 +1446,7 @@ async def _fail_run(
                 since=run.created_at,
                 now=utcnow(),
             )
+        run = await repo.get_run(session, run_id, for_update=True)
         if run is None or run.status not in only:
             if paused:
                 await session.commit()
@@ -1445,6 +1472,14 @@ async def _fail_run(
     return RunOutcome(run_id, "failed", error_kind)
 
 
+@dataclass(frozen=True)
+class Fallback:
+    """The key a start moved to after one failed, and (a personal source) its window there."""
+
+    key: keypool.PoolKey
+    window: personal.SearchWindow | None = None
+
+
 async def _next_key(
     run_id: uuid.UUID,
     owner_id: uuid.UUID,
@@ -1452,44 +1487,82 @@ async def _next_key(
     pause: Pause | None,
     charge: Decimal,
     tried: list[uuid.UUID],
-) -> uuid.UUID | None:
+    *,
+    purpose: str = PURPOSE_JOBS,
+    scope: dict[str, list[str]] | None = None,
+) -> Fallback | None:
     """The fallback of one start (spec-apify-key-pool): Apify refused ``failed`` (``pause``: why;
-    None for a key that could not be read). In one transaction under the owner's spend lock,
-    record that on the key, then pick the next usable key, in slot order, whose budget covers
-    ``charge`` and that this start has not tried, and move the run's ``key_id`` to it. None when
-    no key is left, or the row is no longer ``starting`` (nothing is started on). Each start
-    tries each key at most once, so a fallback chain has at most five calls and no retry loop."""
-    async with get_sessionmaker()() as session:
-        await repo.lock_spend(session, f"owner:{owner_id}")
-        run = await repo.get_run(session, run_id, for_update=True)
-        if run is None:
-            return None
-        now = utcnow()
-        if pause is not None:
-            # Apify's answer holds whatever the row did meanwhile (as _fail_run's pause does).
-            await accounts_service.record_key_failure(
-                session,
-                owner_id,
-                failed,
-                pause.reason,
-                pause.exhausted_until,
-                since=run.created_at,
-                now=now,
+    None for a key that could not be read, was removed, or only said "busy"). In one
+    transaction under the owner's spend lock, record that on the key, then pick the next usable
+    key, in slot order, whose budget covers ``charge`` and that this start has not tried, and
+    move the run's ``key_id`` and ``account_ref`` to it. A personal source's search window is
+    worked out again for that key's account (another account has its own incremental state).
+    None when no key is left, or the row is no longer ``starting`` (nothing is started on).
+    Each start tries each key at most once, so a fallback chain has at most five calls and no
+    retry loop. A key deleted meanwhile (the move hits the foreign key) is skipped like a
+    failed one."""
+    while True:
+        async with get_sessionmaker()() as session:
+            await repo.lock_spend(session, f"owner:{owner_id}")
+            run = await repo.get_run(session, run_id)
+            if run is None:
+                return None
+            now = utcnow()
+            if pause is not None:
+                # Apify's answer holds whatever the row did meanwhile (as _fail_run does).
+                await accounts_service.record_key_failure(
+                    session,
+                    owner_id,
+                    failed,
+                    pause.reason,
+                    pause.exhausted_until,
+                    since=run.created_at,
+                    now=now,
+                )
+            run = await repo.get_run(session, run_id, for_update=True)
+            if run is None or run.status != "starting":
+                await session.commit()
+                return None
+            if failed not in tried:
+                tried.append(failed)
+            pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now))
+            prefer = (
+                await _sticky_key(session, owner_id, purpose, pool)
+                if purpose != PURPOSE_JOBS
+                else None
             )
-        if run.status != "starting":
+            following = pool.pick(charge, exclude=tried, prefer=prefer)
+            window: personal.SearchWindow | None = None
+            if following is not None:
+                values: dict[str, Any] = {
+                    "key_id": following.id,
+                    "account_ref": following.key.provider_user_id,
+                }
+                if purpose != PURPOSE_JOBS and personal.spec(purpose).incremental:
+                    window = await personal.search_window(
+                        session,
+                        owner_id,
+                        purpose,
+                        (scope or {}).get("role_titles", []),
+                        now,
+                        scope,
+                        following.account,
+                    )
+                    values["window_from"] = window.since
+                try:
+                    await repo.update_run(session, run_id, **values)
+                except IntegrityError:
+                    # The key was removed after the pool was read: not a choice any more.
+                    await session.rollback()
+                    tried.append(following.id)
+                    continue
             await session.commit()
-            return None
-        tried.append(failed)
-        pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now))
-        following = pool.pick(charge, exclude=tried)
-        if following is not None:
-            await repo.update_run(session, run_id, key_id=following.id)
-        await session.commit()
+        break
     logger.info(
         "provider_key_fallback",
         extra={"run_id": str(run_id), "moved": following is not None},
     )
-    return following.id if following is not None else None
+    return Fallback(following, window) if following is not None else None
 
 
 async def start_provider_run(
@@ -1624,7 +1697,13 @@ async def start_provider_run(
         if personal_spec is not None and personal_spec.incremental and not refusal:
             # spec-refresh-incremental: only what is new since the last successful run.
             window = await personal.search_window(
-                session, owner_id, purpose, scope["role_titles"], utcnow(), scope
+                session,
+                owner_id,
+                purpose,
+                scope["role_titles"],
+                utcnow(),
+                scope,
+                pick.account if pick is not None else None,
             )
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
@@ -1637,6 +1716,7 @@ async def start_provider_run(
             "window_from": window.since,
             # The key the run goes on (spec-apify-key-pool); a fallback may move it.
             "key_id": pick.id if pick is not None else None,
+            "account_ref": pick.key.provider_user_id if pick is not None else None,
             "finished_at": utcnow() if refusal else None,
         }
         if existing is None:
@@ -1682,14 +1762,27 @@ async def start_provider_run(
                     async with get_sessionmaker()() as session:
                         token = await accounts_service.decrypt_key(session, owner_id, key_id)
                 except ProviderKeyUnreadableError:
-                    following = await _next_key(run_id, owner_id, key_id, None, charge_usd, tried)
-                    if following is not None:
-                        key_id = following
+                    moved = await _next_key(
+                        run_id, owner_id, key_id, None, charge_usd, tried,
+                        purpose=purpose, scope=scope,
+                    )
+                    if moved is not None:
+                        key_id, window = moved.key.id, moved.window or window
                         continue
                     return await _fail_run(run_id, owner_id, "key_unreadable")
                 except CredentialsUnavailableError:
                     return await _fail_run(run_id, owner_id, "credentials_unavailable")
+                if token is None and key_id is None:
+                    return await _fail_run(run_id, owner_id, "no_key")
                 if token is None:
+                    # The key is gone (removed between the gate and now): the next one takes it.
+                    moved = await _next_key(
+                        run_id, owner_id, key_id, None, charge_usd, tried,
+                        purpose=purpose, scope=scope,
+                    )
+                    if moved is not None:
+                        key_id, window = moved.key.id, moved.window or window
+                        continue
                     return await _fail_run(run_id, owner_id, "no_key")
             source = _mapping(purpose)
             try:
@@ -1704,12 +1797,23 @@ async def start_provider_run(
             )
         except (ProviderKeyInvalid, ProviderRejected) as exc:
             pause = await _pause_for(owner_id, exc, token)
-            kind = "key_invalid" if isinstance(exc, ProviderKeyInvalid) else "rejected"
+            busy = isinstance(exc, ProviderRejected) and exc.kind == "limit"
+            kind = (
+                "unavailable"
+                if busy
+                else "key_invalid"
+                if isinstance(exc, ProviderKeyInvalid)
+                else "rejected"
+            )
             if owner_id is None or key_id is None:
                 return await _fail_run(run_id, owner_id, kind, pause=pause)
-            following = await _next_key(run_id, owner_id, key_id, pause, charge_usd, tried)
-            if following is not None:
-                key_id = following
+            # A busy account (memory or concurrent-run limit) marks nothing; its own memory
+            # is no reason another key cannot take the run.
+            moved = await _next_key(
+                run_id, owner_id, key_id, pause, charge_usd, tried, purpose=purpose, scope=scope
+            )
+            if moved is not None:
+                key_id, window = moved.key.id, moved.window or window
                 continue
             # The key's failure is already recorded by _next_key.
             return await _fail_run(run_id, owner_id, kind)
@@ -1823,11 +1927,27 @@ async def poll_provider_run(
                 raise ValueError("the System seed run is polled by its script with its token")
             failure: str | None = None
             try:
+                if key_id is None:
+                    # A run an older instance started during a deploy overlap has no key: it
+                    # ran on what was then the Student's only key, the primary. Stamp it so
+                    # its spend counts against that key.
+                    keys = await accounts_service.list_keys(session, owner_id, utcnow())
+                    if keys:
+                        key_id = keys[0].id
+                        await repo.update_run(
+                            session,
+                            run_id,
+                            key_id=key_id,
+                            account_ref=keys[0].provider_user_id,
+                        )
+                        await session.commit()
                 token = await accounts_service.decrypt_key(session, owner_id, key_id)
             except ProviderKeyUnreadableError:
                 failure = "key_unreadable"
             except CredentialsUnavailableError:
                 failure = "credentials_unavailable"
+            except IntegrityError:  # the primary key was removed while we stamped the run
+                failure = "no_key"
             else:
                 failure = "no_key" if token is None else None
             if failure is not None:
@@ -1843,6 +1963,8 @@ async def poll_provider_run(
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "key_invalid", pause=pause)
     except ProviderRejected as exc:
+        if exc.kind == "limit":
+            raise ProviderUnavailable("Apify is busy (a memory or concurrency limit)") from None
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
     except ProviderResponseTooLarge:
@@ -1898,6 +2020,8 @@ async def poll_provider_run(
             run_id, owner_id, "key_invalid", cost_usd=state.usage_usd, pause=pause
         )
     except ProviderRejected as exc:
+        if exc.kind == "limit":
+            raise ProviderUnavailable("Apify is busy (a memory or concurrency limit)") from None
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(
             run_id, owner_id, "rejected", cost_usd=state.usage_usd, pause=pause
@@ -2059,7 +2183,7 @@ async def provider_usage(session: AsyncSession, owner_id: uuid.UUID) -> Provider
     pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now), caps=caps)
     # The status the Student sees: the roll-up counts only while no key is usable.
     shown = status.effective(now)
-    if pool.rollup_is_stale():
+    if pool.has_usable():
         shown = accounts_service.ACTIVE_PROVIDER_STATUS
     return ProviderUsage(
         status=shown,
@@ -3356,6 +3480,21 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
         lines=lines,
         usable_keys=len(pool.usable),
     )
+
+
+KEY_IN_USE_MESSAGE = (
+    "A collection is running on this key. Remove it once the run has finished."
+)
+
+
+async def on_provider_key_removing(session: AsyncSession, event: ProviderKeyRemoving) -> None:
+    """``ProviderKeyRemoving`` subscriber (spec-apify-key-pool): a key may not be removed while
+    a run is starting or running on it (the run would lose its token and its cost would be
+    counted against no key). Taken under the owner's spend lock, which every start and fallback
+    holds too, so a run cannot begin on the key between this check and the removal."""
+    await repo.lock_spend(session, f"owner:{event.owner_id}")
+    if await repo.key_run_in_flight(session, event.key_id, utcnow() - STARTING_CRASHED_AFTER):
+        raise ConflictError(KEY_IN_USE_MESSAGE, extra={"reason": "key_in_use"})
 
 
 async def on_provider_key_changed(session: AsyncSession, event: ProviderKeyChanged) -> None:

@@ -106,7 +106,11 @@ def _set_key(db: RunsDb, key_id: uuid.UUID, **values: Any) -> None:
 def _spend(db: RunsDb, owner: uuid.UUID, key_id: uuid.UUID, cost: str) -> uuid.UUID:
     """A succeeded run of the Student that the given key paid for."""
     run_id = insert_run(db, owner, "succeeded", cost=cost)
-    db.execute("UPDATE app.provider_runs SET key_id = %s WHERE id = %s", (key_id, run_id))
+    db.execute(
+        "UPDATE app.provider_runs SET key_id = %s, account_ref = "
+        "(SELECT provider_user_id FROM app.provider_credentials WHERE id = %s) WHERE id = %s",
+        (key_id, key_id, run_id),
+    )
     return run_id
 
 
@@ -512,7 +516,7 @@ async def test_an_exhausted_key_is_skipped_until_its_cycle_ends(
     assert runs_db.run(again.run_id)["key_id"] == first_id
 
 
-async def test_a_rollup_pause_stands_unless_a_key_exhaustion_has_ended(
+async def test_a_rollup_pause_counts_only_while_no_key_is_usable(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
     owner = await make_student(accounts, runs_db)
@@ -523,15 +527,17 @@ async def test_a_rollup_pause_stands_unless_a_key_exhaustion_has_ended(
         "VALUES (%s, 'paused', 'credit_exhausted', now() + interval '2 days')",
         (owner,),
     )
-    assert (await _start(owner)).error_kind == "exhausted"
-    # Both end: the key reads healthy and the roll-up no longer holds.
-    _set_key(runs_db, first_id, exhausted_until=utcnow() - timedelta(minutes=1))
+    assert (await _start(owner)).error_kind == "exhausted"  # no key is usable: the roll-up holds
+    # A race left a stale roll-up behind a key that is healthy: the key settles it.
+    _set_key(runs_db, first_id, status="ok", exhausted_until=None)
     runs_db.execute(
         "UPDATE app.provider_status SET status = 'paused', reason = 'key_invalid', "
         "exhausted_until = NULL WHERE owner_id = %s",
         (owner,),
     )
     assert (await _start(owner, "d2")).status == "running"
+    async with get_sessionmaker()() as session:
+        assert (await service.provider_usage(session, owner)).status.status == "active"
 
 
 async def test_the_selection_order_is_the_slot_order_not_the_age(

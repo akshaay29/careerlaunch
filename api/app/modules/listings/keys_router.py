@@ -159,12 +159,17 @@ async def update_provider_key(
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
     operation_id="removeProviderKey",
-    responses=_NOT_FOUND,
+    responses={
+        **_NOT_FOUND,
+        409: {"description": "key_in_use: a run is starting or running on this key", **_PROBLEM},
+    },
 )
 async def remove_provider_key(
     key_id: uuid.UUID, actor: CurrentActor, session: Session
 ) -> Response:
-    """Remove a key. Its past runs keep their cost, with no key."""
+    """Remove a key. Its past runs keep their cost (counted against the Apify account they ran
+    on, so adding the same account again does not reset its budget). Refused with a 409
+    ``key_in_use`` while a run is starting or running on it: remove it once the run ends."""
     await accounts_service.remove_key(session, actor.id, key_id)
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -184,6 +189,7 @@ async def validate_provider_key(
     key_id: uuid.UUID, actor: CurrentActor, session: Session, runner: Runner
 ) -> ProviderKeyOut:
     """Re-check the stored token with Apify (a rejection is `status: invalid`, not an error)."""
+    stamp = (await accounts_service.get_key(session, actor.id, key_id, utcnow())).token_updated_at
     token = await accounts_service.decrypt_key(session, actor.id, key_id)
     if token is None:
         raise NotFoundError("No such key.")
@@ -197,7 +203,13 @@ async def validate_provider_key(
     except ProviderUnavailable:
         raise ProviderUnavailableError() from None
     await accounts_service.mark_key_checked(
-        session, actor.id, key_id, utcnow(), accepted=accepted, provider_user_id=user_id
+        session,
+        actor.id,
+        key_id,
+        utcnow(),
+        accepted=accepted,
+        provider_user_id=user_id,
+        token_stamp=stamp,
     )
     out = await _one(session, actor.id, key_id)
     await session.commit()

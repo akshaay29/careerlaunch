@@ -135,6 +135,9 @@ class ProviderRun(Base):
     oldest_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # spec-apify-key-pool (0029): the key the run was started on (NULL: removed, or none).
     key_id: Mapped[uuid.UUID | None] = mapped_column()
+    # The Apify account (``provider_user_id``) that key held when the run started: credit is per
+    # account, so a re-added key inherits the spend (NULL: a scoped token, or no key).
+    account_ref: Mapped[str | None] = mapped_column(Text)
     error_kind: Mapped[str | None] = mapped_column(Text)
     poll_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

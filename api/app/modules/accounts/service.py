@@ -29,7 +29,13 @@ from app.core.errors import (
     ProviderUnavailableError,
     UnauthorizedError,
 )
-from app.core.events import AccountDeleting, ConsentRevoked, ProviderKeyChanged, publish
+from app.core.events import (
+    AccountDeleting,
+    ConsentRevoked,
+    ProviderKeyChanged,
+    ProviderKeyRemoving,
+    publish,
+)
 from app.core.jobs import PRIORITY_QUEUE, enqueue, pause_owner_schedules
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import COLLECTION_SCHEDULE_KINDS, consent_text, repo, tasks
@@ -354,7 +360,6 @@ _STATUS_OF_REASON: dict[str, str] = {
     "not_permitted": "not_permitted",
     "account_blocked": "blocked",
 }
-_REASON_OF_STATUS = {v: k for k, v in _STATUS_OF_REASON.items()}
 KEY_CAP_MIN = Decimal("0.25")
 KEY_CAP_MAX = Decimal(100)
 KEY_LIMIT_MESSAGE = "You can connect up to 5 Apify keys. Remove one to add another."
@@ -381,8 +386,6 @@ class KeyView:
     validated_at: datetime
     created_at: datetime
     provider_user_id: str | None = None
-    # An ``exhausted`` mark whose end time has passed: the key reads ``ok`` again.
-    lapsed: bool = False
 
     @property
     def usable(self) -> bool:
@@ -413,7 +416,7 @@ def key_view(row: ProviderCredential, now: datetime) -> KeyView:
         validated_at=row.validated_at,
         created_at=row.created_at,
         provider_user_id=row.provider_user_id,
-        lapsed=row.status == "exhausted" and status == "ok",
+        token_updated_at=row.token_updated_at,
     )
 
 
@@ -556,7 +559,9 @@ async def update_key(
     monthly_cap_usd: Decimal | None | Any = UNSET,
 ) -> KeyView:
     """Rename a key, enable or disable it, or set its monthly cap (``None`` resets it to the
-    default). A cap is USD 0.25 to 100 and at least the per-run cap. Never commits."""
+    default). A cap is USD 0.25 to 100 and at least the per-run cap. Turning a key on that was
+    off clears the owner-level pause and publishes ``ProviderKeyChanged`` (the schedule resumes)
+    only while ``provider_runs`` consent stands. Never commits."""
     await _lock_owner(session, owner_id)
     row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
     if row is None:
@@ -582,16 +587,21 @@ async def update_key(
         result = await repo.update_credential(session, owner_id, key_id, **values)
         assert result is not None
         updated = result
-    if enabled:
+    if enabled and not row.enabled:
         await _resume_if_usable(session, owner_id, now)
-        await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
+        if await has_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS):
+            await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
     return key_view(updated, now)
 
 
 async def remove_key(session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID) -> bool:
     """Remove one key (its runs keep their cost, with no key). Removing the LAST key pauses the
     owner's collection schedules, like ``delete_credential``. 404 for an id that is not the
-    owner's; returns True when a key was removed. Never commits."""
+    owner's; returns True when a key was removed. ``ProviderKeyRemoving`` is published first,
+    before any lock here: ``listings`` refuses (409 ``key_in_use``) while a run is in flight on
+    the key, under the owner's spend lock (lock order: spend, account, credential, run). Never
+    commits."""
+    await publish(session, ProviderKeyRemoving(owner_id=owner_id, key_id=key_id))
     await _lock_owner(session, owner_id)
     if not await repo.delete_credential_by_id(session, owner_id, key_id):
         raise NotFoundError("No such key.")
@@ -609,13 +619,19 @@ async def mark_key_checked(
     *,
     accepted: bool,
     provider_user_id: str | None = None,
+    token_stamp: datetime | None = None,
 ) -> KeyView:
     """Record the result of a re-check against Apify: accepted, the key is ``ok`` and its
-    ``validated_at`` moves; rejected, it is ``invalid``. Never commits."""
+    ``validated_at`` moves; rejected, it is ``invalid``. ``token_stamp`` is the key's
+    ``token_updated_at`` when the token was read for the check: a token replaced since was not
+    what Apify answered about, so nothing is recorded (the key is returned as it stands).
+    Never commits."""
     await _lock_owner(session, owner_id)
     row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
     if row is None:
         raise NotFoundError("No such key.")
+    if token_stamp is not None and row.token_updated_at != token_stamp:
+        return key_view(row, now)
     if accepted:
         values: dict[str, Any] = {
             "status": "ok",
@@ -651,7 +667,11 @@ async def record_key_failure(
     carries ``exhausted_until``) and, when that leaves no usable key, write the owner-level
     pause (the roll-up the previous web release reads). A key removed meanwhile, or whose token
     was replaced after ``since`` (an old run's failure), is left alone. Returns whether the
-    failure was recorded. Never commits."""
+    failure was recorded. Takes the account row lock first (the lock order is spend, account,
+    credential, run), so the roll-up it writes or leaves can never race a key being added,
+    enabled or checked. Never commits."""
+    if not await repo.lock_for_consent_change(session, owner_id):
+        return False
     row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
     if row is None or (since is not None and row.token_updated_at > since):
         return False
@@ -689,11 +709,15 @@ async def store_credential(
     the owner-level pause (a fixed key resumes collection) and publish
     ``ProviderKeyChanged(removed=False)``. The token must already be validated (outside any
     transaction). ``provider_runs`` consent is checked again under the account lock. Never
-    commits."""
+    commits. It never adds a key beyond the first, so the limit cannot be hit; like adding a key
+    it is refused with a 409 ``duplicate_key`` when the Apify account is already another key of
+    the owner's."""
     await _lock_owner(session, owner_id)
     await require_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS)
     plaintext = token.get_secret_value()
-    existing = await repo.get_credential(session, owner_id, provider)
+    rows = await repo.list_credentials(session, owner_id, provider, for_update=True)
+    existing = rows[0] if rows else None
+    _check_duplicate(rows, provider_user_id, except_id=existing.id if existing else None)
     credential_id = existing.id if existing is not None else uuid.uuid7()
     blob, version = _seal(plaintext, credential_id, owner_id)
     row = await repo.upsert_credential(
@@ -726,11 +750,15 @@ async def store_credential(
 async def delete_credential(
     session: AsyncSession, owner_id: uuid.UUID, provider: str = APIFY
 ) -> bool:
-    """The previous web release's delete: remove the owner's PRIMARY key and, when no key is
-    left (even when there was none, so a leftover schedule never runs keyless), pause the
-    owner's collection schedules, in the caller's unit of work. Publishes
-    ``ProviderKeyChanged(removed=True)`` only when a key was deleted, and returns whether one
-    was. Never commits."""
+    """The previous web release's delete, kept for it: removes ONLY the owner's primary key (the
+    lowest slot; the other keys stay), and when no key is left (even when there was none, so a
+    leftover schedule never runs keyless) pauses the owner's collection schedules, in the
+    caller's unit of work. Publishes ``ProviderKeyChanged(removed=True)`` only when a key was
+    deleted, and returns whether one was. Refused with a 409 ``key_in_use`` while a run is in
+    flight on that key (``ProviderKeyRemoving``). Never commits."""
+    primary = await repo.get_credential(session, owner_id, provider)
+    if primary is not None:
+        await publish(session, ProviderKeyRemoving(owner_id=owner_id, key_id=primary.id))
     if not await repo.lock_for_consent_change(session, owner_id):
         return False
     deleted = await repo.delete_credential(session, owner_id, provider) is not None
@@ -840,15 +868,6 @@ async def get_provider_status(session: AsyncSession, owner_id: uuid.UUID) -> Pro
     return ProviderStatusView(status, row.reason, row.exhausted_until)
 
 
-async def credential_replaced_since(
-    session: AsyncSession, owner_id: uuid.UUID, since: datetime, provider: str = APIFY
-) -> bool:
-    """True when the owner's key for ``provider`` was saved after ``since``. A failure of an
-    older key must not pause a Student who has just saved a new one."""
-    row = await repo.get_credential(session, owner_id, provider)
-    return row is not None and row.updated_at > since
-
-
 async def pause_provider(
     session: AsyncSession,
     owner_id: uuid.UUID,
@@ -875,6 +894,10 @@ PER_RUN_MAX = Decimal("2.00")
 MONTHLY_MIN = Decimal("0.25")
 MONTHLY_MAX = Decimal(100)
 CAP_ORDER_MESSAGE = "The monthly cap must be at least the per-run cap."
+PER_RUN_KEY_CAP_MESSAGE = (
+    "The per-run cap must not be above the monthly cap of any of your Apify keys. "
+    "Raise that key's cap first."
+)
 
 
 @dataclass(frozen=True)
@@ -922,5 +945,15 @@ async def set_spend_caps(
         raise InvalidInputError(["body", "monthly_usd"], CAP_ORDER_MESSAGE)
     if not await repo.lock_for_consent_change(session, owner_id):
         raise NotFoundError("No account has this id.")
+    # A run's per-run cap must fit under the monthly cap of every enabled key that has one of
+    # its own, or that key could never run anything (spec-apify-key-pool). A key on the default
+    # cap follows ``monthly``, which is already checked above.
+    own = [
+        r.monthly_cap_usd
+        for r in await repo.list_credentials(session, owner_id, APIFY)
+        if r.enabled and r.monthly_cap_usd is not None
+    ]
+    if own and per_run > min(own):
+        raise InvalidInputError(["body", "per_run_usd"], PER_RUN_KEY_CAP_MESSAGE)
     await repo.upsert_spend_caps(session, owner_id, per_run_usd=per_run, monthly_usd=monthly)
     return SpendCapsView(per_run, monthly, False)

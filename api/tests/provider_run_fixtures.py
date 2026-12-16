@@ -111,9 +111,12 @@ class RunsDb:
                 # apify-key-pool: the monthly cap is per key, so spend needs its key).
                 try:
                     conn.execute(
-                        "UPDATE app.provider_runs r SET key_id = (SELECT c.id FROM "
-                        "app.provider_credentials c WHERE c.owner_id = r.owner_id "
-                        "ORDER BY c.slot LIMIT 1) WHERE r.key_id IS NULL AND r.owner_id IS NOT NULL"
+                        "UPDATE app.provider_runs r SET key_id = k.id, "
+                        "account_ref = k.provider_user_id FROM ("
+                        "SELECT DISTINCT ON (owner_id) owner_id, id, provider_user_id "
+                        "FROM app.provider_credentials ORDER BY owner_id, slot) k "
+                        "WHERE k.owner_id = r.owner_id AND r.key_id IS NULL "
+                        "AND r.owner_id IS NOT NULL"
                     )
                 except psycopg.errors.UndefinedColumn:  # a test that downgraded below 0029
                     pass
@@ -219,6 +222,17 @@ def no_run_gate(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(listings_service, "REFRESH_COOLDOWN", timedelta(0))
     monkeypatch.setattr(listings_repo, "active_run", no_active_run)
+
+
+def pause_keys(db: RunsDb, owner: uuid.UUID, status: str, until: str | None = None) -> None:
+    """Make every key of the owner unusable (``status``: ``invalid``, ``exhausted``...; ``until``
+    an SQL interval for an exhaustion's end): the state in which the roll-up pause stands."""
+    db.execute(
+        "UPDATE app.provider_credentials SET status = %s, exhausted_until = "
+        + (f"now() + interval '{until}'" if until else "NULL")
+        + " WHERE owner_id = %s",
+        (status, owner),
+    )
 
 
 async def store_key(owner_id: uuid.UUID, token: str = TOKEN) -> None:

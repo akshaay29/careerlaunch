@@ -33,6 +33,7 @@ from tests.provider_run_fixtures import (  # noqa: F401 (fixtures)
     curious_item,
     make_student,
     master_key,
+    pause_keys,
     runner,
     runs_db,
 )
@@ -129,12 +130,14 @@ async def test_refused(
         key=case != "no_key",
     )
     if case == "paused":
+        pause_keys(runs_db, owner, "invalid")
         runs_db.execute(
             "INSERT INTO app.provider_status (owner_id, status, reason) "
             "VALUES (%s, 'paused', 'key_invalid')",
             (owner,),
         )
     if case == "exhausted":
+        pause_keys(runs_db, owner, "exhausted", "3 days")
         runs_db.execute(
             "INSERT INTO app.provider_status (owner_id, status, exhausted_until) "
             "VALUES (%s, 'active', now() + interval '3 days')",

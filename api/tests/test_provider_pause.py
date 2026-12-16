@@ -20,6 +20,7 @@ from tests.provider_run_fixtures import (  # noqa: F401 (fixtures)
     RunsDb,
     make_student,
     master_key,
+    pause_keys,
     runner,
     runs_db,
     store_key,
@@ -188,6 +189,7 @@ async def test_fixed_key_clears_the_pause(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
     owner = await make_student(accounts, runs_db)
+    pause_keys(runs_db, owner, "invalid")
     runs_db.execute(
         "INSERT INTO app.provider_status (owner_id, status, reason) "
         "VALUES (%s, 'paused', 'key_invalid')",
