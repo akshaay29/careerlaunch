@@ -97,11 +97,25 @@ REGISTRY: dict[tuple[str, str], Entry] = {
     ("DELETE", "/api/v1/applications/{application_id}"): Entry("application"),
     # A's private manual Listing: deleting it as B is a 404 and changes nothing.
     ("DELETE", "/api/v1/listings/{listing_id}"): Entry("listing"),
+    # spec-apify-key-pool: A's Apify key; B gets 404 for it and A's key is untouched.
+    ("PATCH", "/api/v1/provider-keys/{key_id}"): Entry("provider_key", json={"enabled": False}),
+    ("DELETE", "/api/v1/provider-keys/{key_id}"): Entry("provider_key"),
     ("GET", "/api/v1/applications/{application_id}/history"): Entry("application"),
 }
 
 # Routes with a path parameter that is not a resource id. Every entry carries a reason.
+_KEY_POOL_TESTS = (
+    "needs a working fake Apify and a master key to give A's key a real token, which this "
+    "file's world does not have; B's 404 on it (and on every other key route) is asserted in "
+    "test_key_pool_db.test_nobody_can_list_touch_or_use_another_students_keys"
+)
 EXEMPT: dict[tuple[str, str], str] = {
+    ("POST", "/api/v1/provider-keys/{key_id}/validate"): (
+        "{key_id} is A's key, but the positive control " + _KEY_POOL_TESTS
+    ),
+    ("PUT", "/api/v1/provider-keys/{key_id}/token"): (
+        "{key_id} is A's key, but the positive control " + _KEY_POOL_TESTS
+    ),
     ("PUT", "/api/v1/consents/{purpose}"): (
         "{purpose} is a fixed consent purpose (an enum), not a resource id: the caller always "
         "grants their own consent"
@@ -124,6 +138,7 @@ _OWN = "acts only on the caller's own rows; no other Student's id is accepted"
 WRITE_ROUTES: dict[tuple[str, str], str] = {
     ("DELETE", "/api/v1/me"): _OWN,
     ("PUT", "/api/v1/provider-key"): _OWN,
+    ("POST", "/api/v1/provider-keys"): _OWN,
     ("DELETE", "/api/v1/provider-key"): _OWN,
     ("PUT", "/api/v1/spend-caps"): _OWN,
     ("POST", "/api/v1/listings/refresh"): (
@@ -171,6 +186,7 @@ LIST_OWN: dict[str, str] = {
     "/api/v1/feed/hidden": "listing",
     # A's run is A's latest, so B not seeing it on the same route is meaningful.
     "/api/v1/listings/refresh": "provider run",
+    "/api/v1/provider-keys": "provider_key",
 }
 
 
@@ -286,7 +302,7 @@ def test_every_exemption_and_special_case_has_a_reason() -> None:
     assert all(reason.strip() for reason in EXEMPT.values())
     for key, entry in REGISTRY.items():
         assert key[1].count("{") == 1, f"one path parameter expected: {key}"
-        assert entry.resource in {"resume", "document", "listing", "application"}, key
+        assert entry.resource in {"resume", "document", "listing", "application", "provider_key"}, key
         assert not (entry.shared and entry.scoped), key
         if entry.shared is not None:
             assert entry.shared.strip() and entry.resource == "listing", key
@@ -364,6 +380,7 @@ A_DOCUMENT_FILE = "isolation-a-letter.pdf"
 A_NOTES = "isolation-a-notes"
 A_DESCRIPTION = "isolation-a-description with Python and SQL."
 A_SCORE = 73
+A_KEY_LABEL = "isolation-a-key"
 # A valid stored breakdown whose points sum to A_SCORE, so A_SCORE is served as stored.
 A_BREAKDOWN = {
     "algo_version": 1,
@@ -382,6 +399,7 @@ A_TEXTS = {
     "document filename": A_DOCUMENT_FILE,
     "notes": A_NOTES,
     "description": "isolation-a-description",
+    "key label": A_KEY_LABEL,
     # Compact JSON, as the API sends it: A's stored score of A's private Listing.
     "score": f'"score":{A_SCORE}',
 }
@@ -413,6 +431,12 @@ async def world(
         "INSERT INTO app.documents (id, owner_id, filename, content_type, size_bytes, sha256) "
         "VALUES (%s, %s, %s, 'application/pdf', 10, repeat('0', 64))",
         (document_id, owner, A_DOCUMENT_FILE),
+    )
+    key_id = uuid.uuid7()
+    db.execute(
+        "INSERT INTO app.provider_credentials (id, owner_id, provider, ciphertext, key_version, "
+        "last4, validated_at, label) VALUES (%s, %s, 'apify', %s, 1, 'wXyZ', now(), %s)",
+        (key_id, owner, b"v1:not-a-real-blob", A_KEY_LABEL),
     )
     await store.put(resume_path(owner, resume_id), b"%PDF-1.7 A", "application/pdf")
     await store.put(document_path(owner, document_id), b"%PDF-1.7 A", "application/pdf")
@@ -471,6 +495,7 @@ async def world(
             "application": application_id,
             "listing": listing_id,
             "provider run": str(provider_run_id),
+            "provider_key": str(key_id),
         },
     )
 
