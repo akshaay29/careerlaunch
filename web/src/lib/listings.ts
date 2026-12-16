@@ -142,6 +142,7 @@ export function listingMeta(listing: Pick<ListingOut, "company" | "location" | "
 export function formatJobType(jobType: ListingOut["job_type"]): string | null {
   if (jobType === "internship") return "Internship";
   if (jobType === "full_time") return "Full-time";
+  if (jobType === "contract") return "Contract";
   return null;
 }
 

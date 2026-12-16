@@ -2,6 +2,7 @@
 // they can be unit tested with node --test). Relative imports: node --test erases type-only
 // imports and cannot resolve the "@/" alias.
 import type { FeedLevelFilter, ListingOut, ScoreAdjustment } from "../api/types.gen.ts";
+import { relativeDays } from "./listing-age.ts";
 
 /** The feed's experience bucket: `any` (no filter) or the most years a Listing may ask for. */
 export type ExperienceChoice = "any" | "0" | "1" | "2" | "3";
@@ -138,6 +139,20 @@ export function adjustmentLine(adjustment: ScoreAdjustment): string {
     const asks = experienceBadge(adjustment.listing_min_years, null);
     if (asks === null) return `An internship fits your level; ${you}: ${bonus}`;
     return `${asks === "Freshers welcome" ? asks : `Asks for ${asks}`}; ${you}: ${bonus}`;
+  }
+  // spec-fresher-polish (algo 4).
+  if (adjustment.name === "seniority") {
+    const marker = adjustment.title_marker ? `“${adjustment.title_marker}” in the title` : "The title";
+    const level = experienceChoiceLabel(adjustment.student_max_years).toLowerCase();
+    return `${marker} marks a senior role; your level is ${level}: ${points}`;
+  }
+  if (adjustment.name === "unstated_experience") {
+    const chose = experienceChoiceLabel(adjustment.student_max_years).toLowerCase();
+    return `The job doesn't say how much experience it wants; you chose ${chose}: ${points}`;
+  }
+  if (adjustment.name === "old_posting") {
+    const age = adjustment.age_days != null ? relativeDays(adjustment.age_days) : "long ago";
+    return `Posted ${age}, it may be closed: ${points}`;
   }
   if (adjustment.name === "experience") {
     const asks = experienceBadge(adjustment.listing_min_years, null) ?? "more experience";

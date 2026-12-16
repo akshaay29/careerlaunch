@@ -22,7 +22,12 @@ import {
   oldPostingLabel,
 } from "@/lib/listing-age";
 import { EXPERIENCE_NOT_STATED, levelTags } from "@/lib/levels";
-import { formatJobType, listingDates, listingPath } from "@/lib/listings";
+import {
+  formatJobType,
+  formatTimestampDate,
+  listingDates,
+  listingPath,
+} from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
 
@@ -147,7 +152,11 @@ export function ListingAgeFlags({
         </Badge>
       ) : null}
       {age ? (
-        <span className="text-muted-foreground" data-testid="listing-age-label">
+        <span
+          className="text-muted-foreground"
+          title={formatTimestampDate(listing.posted_at) ?? undefined}
+          data-testid="listing-age-label"
+        >
           {age}
         </span>
       ) : null}
@@ -173,7 +182,9 @@ export function ListingAgeFlags({
  * `badge` (the Match Score with "Why this score", in the feed and search results) is shown
  * beside the title. "Save" (idempotent) turns into "Saved · Open" once the Listing is saved;
  * `applicationId` (from the page's batch saved-state lookup) shows it as saved from the start.
- * With `now` (the feed) the card also shows its age flags ({@link ListingAgeFlags}).
+ * With `now` (the feed) the card also shows its age flags ({@link ListingAgeFlags}) and, as
+ * its one date line, the age (the posting date in its tooltip) plus "Apply by" when there is a
+ * deadline. `actions` (the feed's "Not interested") sit beside Save.
  */
 export function ListingCard({
   listing,
@@ -181,14 +192,17 @@ export function ListingCard({
   applicationId = null,
   now,
   newSince = null,
+  actions,
 }: {
   listing: CardListing;
   badge?: ReactNode;
   applicationId?: string | null;
   now?: number;
   newSince?: string | null;
+  actions?: ReactNode;
 }) {
-  const dates = listingDates(listing);
+  // spec-fresher-polish: with the age shown, the posting date is not repeated.
+  const dates = listingDates(now !== undefined ? { ...listing, posted_at: null } : listing);
   return (
     <article
       className="card-lift flex h-full flex-col gap-4 rounded-xl border bg-card p-5 text-card-foreground shadow-xs hover:border-primary/25 hover:shadow-md has-focus-visible:border-primary/25 has-focus-visible:shadow-md"
@@ -215,6 +229,7 @@ export function ListingCard({
       <div className="mt-auto flex flex-wrap items-end justify-between gap-3 border-t pt-4">
         <ListingAttribution listing={listing} />
         <div className="flex flex-wrap items-start gap-2">
+          {actions}
           <SaveListingButton
             key={applicationId ?? "unsaved"}
             listingId={listing.id}
