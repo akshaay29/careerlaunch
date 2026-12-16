@@ -258,13 +258,27 @@ def _shown(owner_id: uuid.UUID, listing: Any = Listing) -> tuple[Any, ...]:
     )
 
 
-def _not_dismissed(owner_id: uuid.UUID, listing: Any = Listing) -> Any:
-    """spec-fresher-polish: the owner has not marked the Listing "Not interested"."""
-    return ~exists(
-        select(literal(1)).where(
-            ListingDismissal.owner_id == owner_id, ListingDismissal.listing_id == listing.id
+def _dismissed(owner_id: uuid.UUID, listing: Any = Listing) -> Any:
+    """spec-fresher-polish: the owner marked the Listing, or another copy of the same posting
+    (``dedupe.same_posting_sql``), "Not interested": hiding one copy hides the posting."""
+    hidden = aliased(Listing, name="hidden_copy")
+    return exists(
+        select(literal(1))
+        .select_from(ListingDismissal)
+        .join(hidden, hidden.id == ListingDismissal.listing_id)
+        .where(
+            ListingDismissal.owner_id == owner_id,
+            or_(
+                hidden.id == listing.id,
+                and_(listing.fingerprint.is_not(None), dedupe.same_posting_sql(hidden, listing)),
+            ),
         )
     )
+
+
+def _not_dismissed(owner_id: uuid.UUID, listing: Any = Listing) -> Any:
+    """Neither the Listing nor a copy of its posting is hidden by the owner (:func:`_dismissed`)."""
+    return ~_dismissed(owner_id, listing)
 
 
 def _listed(owner_id: uuid.UUID, listing: Any = Listing) -> tuple[Any, ...]:
@@ -715,6 +729,19 @@ async def dismissed_ids(
     stmt = select(ListingDismissal.listing_id).where(
         ListingDismissal.owner_id == owner_id,
         ListingDismissal.listing_id.in_(list(listing_ids)),
+    )
+    return set((await session.execute(stmt)).scalars())
+
+
+async def hidden_postings(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The ids among ``listing_ids`` the owner hid, or whose posting they hid through another
+    copy (the provisional feed's twin of :func:`_not_dismissed`)."""
+    if not listing_ids:
+        return set()
+    stmt = select(Listing.id).where(
+        Listing.id.in_(list(listing_ids)), _dismissed(owner_id, Listing)
     )
     return set((await session.execute(stmt)).scalars())
 
