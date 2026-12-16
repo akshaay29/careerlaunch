@@ -15,11 +15,11 @@ import { SaveListingButton } from "@/components/tracker/save-listing-button";
 import { Badge } from "@/components/ui/badge";
 import {
   OLD_POSTING_HINT,
-  OLD_POSTING_LABEL,
   ageLabel,
   closesSoonLabel,
   isNewSince,
   isOldPosting,
+  oldPostingLabel,
 } from "@/lib/listing-age";
 import { EXPERIENCE_NOT_STATED, levelTags } from "@/lib/levels";
 import { formatJobType, listingDates, listingPath } from "@/lib/listings";
@@ -114,17 +114,22 @@ export function ListingDatesLine({ dates }: { dates: string | null }) {
   );
 }
 
+/** A feed card's Listing: the feed adds when it was first scored for the Student. */
+type CardListing = ListingOut & { first_scored_at?: string | null };
+
 /**
- * spec-feed-ux: "New" (first collected since the Student's last feed visit), the age ("Posted
- * 3 days ago", or "Seen …" without a posting date), "Posted 30+ days ago" (may be closed) and
- * "Closes in N days". `now` is the page's clock (passed in, so rendering stays pure).
+ * spec-feed-ux: "New" (first collected, or first scored for the Student, since their last feed
+ * visit), the age ("Posted 3 days ago", or "Seen …" without a posting date), and next to it
+ * "Posted 30+ days ago, may be closed" ("Seen …" without a posting date) and "Closes in N
+ * days". Days are calendar days in India. `now` is the page's clock (passed in, so rendering
+ * stays pure).
  */
 export function ListingAgeFlags({
   listing,
   now,
   newSince = null,
 }: {
-  listing: Pick<ListingOut, "posted_at" | "first_seen_at" | "deadline">;
+  listing: Pick<CardListing, "posted_at" | "first_seen_at" | "deadline" | "first_scored_at">;
   now: number;
   newSince?: string | null;
 }) {
@@ -141,16 +146,17 @@ export function ListingAgeFlags({
           New
         </Badge>
       ) : null}
-      {old ? (
-        <Badge variant="warning" title={OLD_POSTING_HINT} data-testid="listing-old">
-          <Clock aria-hidden="true" />
-          {OLD_POSTING_LABEL}
-          <span className="sr-only">. {OLD_POSTING_HINT}</span>
-        </Badge>
-      ) : age ? (
+      {age ? (
         <span className="text-muted-foreground" data-testid="listing-age-label">
           {age}
         </span>
+      ) : null}
+      {old ? (
+        <Badge variant="warning" title={OLD_POSTING_HINT} data-testid="listing-old">
+          <Clock aria-hidden="true" />
+          {oldPostingLabel(listing)}
+          <span className="sr-only">. {OLD_POSTING_HINT}</span>
+        </Badge>
       ) : null}
       {closes ? (
         <Badge variant="warning" data-testid="listing-closes-soon">
@@ -176,7 +182,7 @@ export function ListingCard({
   now,
   newSince = null,
 }: {
-  listing: ListingOut;
+  listing: CardListing;
   badge?: ReactNode;
   applicationId?: string | null;
   now?: number;

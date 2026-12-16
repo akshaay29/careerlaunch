@@ -71,25 +71,75 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** ``text`` split into segments, the whole-word, case-insensitive occurrences of any of
- * ``terms`` marked. Terms like "C++" or "Node.js" match too (a word boundary is "not a
- * letter or digit" on either side). Longer terms win over their prefixes. */
+/** Skill labels that are also everyday words or letters: matched only as written ("Go", not
+ * "go"; "Express", not "express"). Every label of 1-2 characters is treated the same way. */
+const CASE_SENSITIVE_TERMS = new Set(["go", "r", "c", "excel", "express"]);
+/** The only 1-character skills worth highlighting (as written, whole tokens). */
+const ONE_CHAR_TERMS = new Set(["C", "R"]);
+/** URL-like tokens (links, domains, emails): never highlighted inside. */
+const URL_LIKE = /(?:https?:\/\/|www\.)\S+|\S+@\S+\.\S+|\b[\w-]+(?:\.[\w-]+)+\/\S*/giu;
+
+function termPattern(terms: string[], flags: string): RegExp | null {
+  if (terms.length === 0) return null;
+  // A term ending in a symbol ("C++", "C#") may be followed by a version digit ("C++17"); one
+  // ending in a letter is not the start of "C++" / "C#".
+  const alternatives = terms.map((t) =>
+    /[\p{L}\p{N}]$/u.test(t)
+      ? `${escapeRegExp(t)}(?![\\p{L}\\p{N}+#])`
+      : `${escapeRegExp(t)}(?![\\p{L}])`,
+  );
+  return new RegExp(`(?<![\\p{L}\\p{N}])(?:${alternatives.join("|")})`, flags);
+}
+
+type Hit = { at: number; end: number };
+
+function hits(text: string, offset: number, patterns: RegExp[]): Hit[] {
+  const found: Hit[] = [];
+  for (const pattern of patterns) {
+    for (const m of text.matchAll(pattern)) {
+      const at = offset + (m.index ?? 0);
+      found.push({ at, end: at + m[0].length });
+    }
+  }
+  return found;
+}
+
+/** ``text`` split into segments, the whole-word occurrences of any of ``terms`` marked:
+ * case-insensitive, except short or ambiguous labels (1-2 characters, "Go", "Excel",
+ * "Express"), which match only as written. "C" and "R" are the only 1-character terms. Terms
+ * like "C++" or "Node.js" match too (a word boundary is "not a letter or digit" on either
+ * side; "C++17" counts). Nothing inside a URL-like token is marked. Longer terms win over
+ * their prefixes. */
 export function highlightSegments(text: string, terms: readonly string[]): Segment[] {
-  const unique = [...new Set(terms.map((t) => t.trim()).filter((t) => t.length >= 2))].sort(
-    (a, b) => b.length - a.length,
-  );
+  const unique = [...new Set(terms.map((t) => t.trim()))]
+    .filter((t) => t.length >= 2 || ONE_CHAR_TERMS.has(t))
+    .sort((a, b) => b.length - a.length);
   if (!text || unique.length === 0) return text ? [{ text, match: false }] : [];
-  const pattern = new RegExp(
-    `(?<![\\p{L}\\p{N}])(${unique.map(escapeRegExp).join("|")})(?![\\p{L}\\p{N}])`,
-    "giu",
-  );
+  const exact = (t: string) => t.length <= 2 || CASE_SENSITIVE_TERMS.has(t.toLowerCase());
+  const patterns = [
+    termPattern(unique.filter((t) => !exact(t)), "giu"),
+    termPattern(unique.filter(exact), "gu"),
+  ].filter((p): p is RegExp => p !== null);
+
+  // Search only between URL-like tokens.
+  const found: Hit[] = [];
+  let from = 0;
+  for (const url of text.matchAll(URL_LIKE)) {
+    const at = url.index ?? 0;
+    found.push(...hits(text.slice(from, at), from, patterns));
+    from = at + url[0].length;
+  }
+  found.push(...hits(text.slice(from), from, patterns));
+
+  // Earliest first, the longer one at the same place; overlaps dropped.
+  found.sort((a, b) => a.at - b.at || b.end - a.end);
   const segments: Segment[] = [];
   let last = 0;
-  for (const found of text.matchAll(pattern)) {
-    const at = found.index ?? 0;
-    if (at > last) segments.push({ text: text.slice(last, at), match: false });
-    segments.push({ text: found[0], match: true });
-    last = at + found[0].length;
+  for (const hit of found) {
+    if (hit.at < last) continue;
+    if (hit.at > last) segments.push({ text: text.slice(last, hit.at), match: false });
+    segments.push({ text: text.slice(hit.at, hit.end), match: true });
+    last = hit.end;
   }
   if (last < text.length) segments.push({ text: text.slice(last), match: false });
   return segments;

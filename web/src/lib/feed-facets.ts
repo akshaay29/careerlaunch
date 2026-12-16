@@ -1,7 +1,11 @@
 // Counts on the feed's filter controls, and the controls that can match nothing (spec-feed-ux).
-// The API's `facets` give, per control value, the cards the feed would show with that value and
-// every other filter unchanged. A control whose count is 0 and that is not on is disabled with a
-// reason; an active control is never disabled, so it can always be turned off.
+// The API's `facets` give, per control value, what that control would give with every other
+// filter unchanged. Job type and Source chips are multi-select: an off chip counts the current
+// selection plus that value (what clicking it gives), an on chip its own cards. In the desktop
+// bar, a control whose count is 0 and that is not on is disabled with a reason; an active control
+// is never disabled, so it can always be turned off. The phone sheet stages several changes
+// before Apply, so there (and while the counts are approximate, in the provisional state) the
+// counts are hints only and nothing is disabled.
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
 import type { FeedFacets, FeedLevelFilter } from "../api/types.gen.ts";
 import type { FeedControls, FeedJobType, FeedSourceGroup } from "./feed.ts";
@@ -39,9 +43,15 @@ export function experienceCount(facets: Facets, choice: ExperienceChoice): numbe
   }
 }
 
-/** "Internship (12)", or the label alone without a count. */
-export function withCount(label: string, count: number | null | undefined): string {
-  return count === null || count === undefined ? label : `${label} (${count})`;
+/** "Internship (12)", "Internship (~12)" for an approximate count, or the label alone without
+ * a count. */
+export function withCount(
+  label: string,
+  count: number | null | undefined,
+  approximate = false,
+): string {
+  if (count === null || count === undefined) return label;
+  return `${label} (${approximate ? "~" : ""}${count})`;
 }
 
 /** Disabled: nothing would match, and the control is not on (an active one can be turned off). */
