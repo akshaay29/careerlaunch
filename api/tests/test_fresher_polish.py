@@ -158,16 +158,32 @@ def test_old_posting_costs_10_after_90_days_in_india() -> None:
     assert all(n != "old_posting" for n, _ in _names(old, _profile()))
 
 
-def test_penalties_never_take_the_score_below_zero() -> None:
-    bare = _listing(
-        "Senior Manager",
-        skills=frozenset({"java"}),
+@pytest.mark.parametrize(
+    ("skills", "base", "expected"),
+    [
+        # Room for all three in full.
+        ({"python"}, 53, [("seniority", -15), ("unstated_experience", -5), ("old_posting", -10)]),
+        # The last one is cut to what is left.
+        ({"python", "java", "go", "rust"}, 29,
+         [("seniority", -15), ("unstated_experience", -5), ("old_posting", -9)]),
+        # Nothing left after the first: no zero-point lines.
+        ({"java"}, 11, [("seniority", -11)]),
+    ],
+)  # fmt: skip
+def test_penalties_are_cut_to_what_is_left(
+    skills: set[str], base: int, expected: list[tuple[str, int]]
+) -> None:
+    listing = _listing(
+        "Senior Software Engineer",
+        skills=frozenset(skills),
         experience_min_years=None,
         age_basis=datetime(2019, 1, 1, tzinfo=UTC),
     )
-    profile = _profile(experience_max_years=0, today=date(2026, 12, 16), role_titles=())
-    value, breakdown = score(profile, bare, W)
-    assert value >= 0 and breakdown.total == value
+    profile = _profile(experience_max_years=0, today=date(2026, 12, 16))
+    value, breakdown = score(profile, listing, W)
+    assert sum(c.points for c in breakdown.components) == base
+    assert [(a.name, a.points) for a in breakdown.adjustments] == expected
+    assert value == breakdown.total == max(0, base + sum(p for _, p in expected))
 
 
 @pytest.mark.parametrize(
