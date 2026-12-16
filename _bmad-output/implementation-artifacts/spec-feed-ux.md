@@ -147,11 +147,11 @@ All nullable without defaults: metadata-only. No schedule row, no job, nothing e
 
 ## Tasks & Acceptance
 
-- [ ] Spec (this file).
-- [ ] Description: bounding helper, adapters, migration, upsert, detail API, with tests.
-- [ ] Facets and new-since: matching changes, with tests.
-- [ ] Web: description section, phone sheet, chip counts and disabled reasons, New / age flags, helper tests, e2e.
-- [ ] Prod measurements; CI green.
+- [x] Spec (this file).
+- [x] Description: bounding helper, adapters, migration, upsert, detail API, with tests.
+- [x] Facets and new-since: matching changes, with tests.
+- [x] Web: description section, phone sheet, chip counts and disabled reasons, New / age flags, helper tests, e2e.
+- [x] Prod measurements; CI green (run 49684998032 on `81ff958`: api, web, OpenAPI client).
 
 **Acceptance Criteria:**
 - Given a collected ATS or aggregator posting, then its listing page shows its cleaned text (≤ 2,500 chars) with paragraphs and bullets, Show more, and a "Full description on <source>" link; a LinkedIn posting shows at most a 500-character excerpt.
