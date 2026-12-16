@@ -20,6 +20,7 @@ import {
   monthLine,
   pausedBanner,
   precheckCaps,
+  runKeyText,
   runOutcome,
 } from "@/lib/provider-usage";
 
@@ -119,6 +120,8 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
 
   const { usage } = load;
   const banner = pausedBanner(usage.status);
+  const keyCount = usage.keys?.length ?? 0;
+  const showKeyColumn = keyCount > 1;
 
   async function onSaveCaps(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -166,7 +169,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
           Usage and spend caps
         </CardTitle>
         <CardDescription data-testid="provider-usage-month" className="text-foreground">
-          {monthLine(usage.month)}
+          {monthLine(usage.month, keyCount)}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-6">
@@ -184,6 +187,9 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
           <p className="text-sm text-muted-foreground">
             A run is skipped before it starts when its estimate is above your per-run cap, or
             when it could take this month&apos;s spend above your monthly cap.
+            {keyCount > 1
+              ? " The monthly cap is a default for each key (change one key's own cap in the list above)."
+              : null}
             {usage.caps.is_default ? " You're using the default caps." : null}
           </p>
           <div className="flex flex-wrap gap-4">
@@ -202,7 +208,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
               />
             </label>
             <label htmlFor={monthlyId} className="flex flex-col gap-1.5 text-sm font-medium">
-              Monthly cap (USD)
+              {keyCount > 1 ? "Default monthly cap per key (USD)" : "Monthly cap (USD)"}
               <Input
                 id={monthlyId}
                 inputMode="decimal"
@@ -245,6 +251,7 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
                   <tr>
                     <th className="px-3 py-2 font-medium">When</th>
                     <th className="px-3 py-2 font-medium">Outcome</th>
+                    {showKeyColumn ? <th className="px-3 py-2 font-medium">Key</th> : null}
                     <th className="px-3 py-2 text-right font-medium">Estimate</th>
                     <th className="px-3 py-2 text-right font-medium">Actual</th>
                     <th className="px-3 py-2 text-right font-medium">Items</th>
@@ -255,6 +262,11 @@ export function ProviderUsageSection({ refreshKey = 0 }: { refreshKey?: number }
                     <tr key={`${run.created_at}-${i}`} className="border-t hover:bg-muted/30">
                       <td className="px-3 py-2 whitespace-nowrap">{formatDateTime(run.created_at)}</td>
                       <td className="px-3 py-2">{runOutcome(run)}</td>
+                      {showKeyColumn ? (
+                        <td className="px-3 py-2" data-testid="provider-usage-run-key">
+                          {runKeyText(run)}
+                        </td>
+                      ) : null}
                       <td className="px-3 py-2 text-right whitespace-nowrap tabular-nums">
                         {formatUsd(run.estimated_cost_usd)}
                       </td>

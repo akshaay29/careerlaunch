@@ -105,6 +105,7 @@ const OUTCOMES: Record<string, string> = {
   disabled: "Skipped: collection is switched off for everyone",
   source_disabled: "Skipped: LinkedIn collection is switched off",
   no_key: "Skipped: no token saved",
+  no_usable_key: "Skipped: none of your keys can run right now",
   no_actor: "Skipped: no collection actor configured",
   run_cap: "Skipped: estimate above your per-run cap",
   monthly_cap: "Skipped: would pass your monthly cap",
@@ -149,20 +150,32 @@ export function runOutcome(run: Pick<ProviderUsageRun, "status" | "error_kind" |
   }
 }
 
-/** The month spend line. */
-export function monthLine(month: ProviderUsageMonth): string {
-  const base = `${formatUsd(month.spent_usd)} spent this month (UTC) of your ${formatUsd(month.monthly_cap_usd)} cap`;
+/** The month spend line. With more than one key (`keyCount`) the cap is the keys' caps added
+ * together and the pooled budget left is named. */
+export function monthLine(month: ProviderUsageMonth, keyCount = 1): string {
+  const pooled = keyCount > 1;
+  let base = pooled
+    ? `${formatUsd(month.spent_usd)} spent this month (UTC) across your keys, of ${formatUsd(month.monthly_cap_usd)} in caps`
+    : `${formatUsd(month.spent_usd)} spent this month (UTC) of your ${formatUsd(month.monthly_cap_usd)} cap`;
   if (month.committed_usd > month.spent_usd + 0.00005) {
-    return `${base} (up to ${formatUsd(month.committed_usd)} with runs in progress)`;
+    base += ` (up to ${formatUsd(month.committed_usd)} with runs in progress)`;
+  }
+  if (pooled && month.budget_left_usd !== undefined) {
+    base += ` · ${formatUsd(month.budget_left_usd)} left in total`;
   }
   return base;
+}
+
+/** Which key a run used: its label, or a dash when unknown (a removed key, or an Unstop read). */
+export function runKeyText(run: Pick<ProviderUsageRun, "key_label">): string {
+  return run.key_label ?? UNKNOWN;
 }
 
 export type CapsCheck =
   | { ok: true; perRun: number; monthly: number }
   | { ok: false; field: "per_run_usd" | "monthly_usd"; message: string };
 
-function parseUsd(raw: string): number | null {
+export function parseUsd(raw: string): number | null {
   const trimmed = raw.trim();
   if (!/^\d+(\.\d{1,4})?$|^\.\d{1,4}$/.test(trimmed)) return null;
   return Number(trimmed);

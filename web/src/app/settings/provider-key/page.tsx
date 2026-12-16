@@ -17,7 +17,7 @@ export default function ProviderKeySettingsPage() {
       <PageHeader
         eyebrow={<BackLink href={SETTINGS_PATH}>Back</BackLink>}
         title={CONNECT_APIFY_TITLE}
-        description="CareerLaunch collects fresh LinkedIn Listings for you through your own Apify account, so the runs are billed to that account. Your token is checked with Apify, stored encrypted, and never shown again. You can browse the shared pool without one."
+        description="CareerLaunch collects fresh LinkedIn Listings for you through your own Apify account, so the runs are billed to that account. You can add up to five keys, each with its own monthly cap; a run uses the first key with enough budget left. Each token is checked with Apify, stored encrypted, and never shown again. You can browse the shared pool without one."
       />
       <ProviderKeySteps headingLevel="h2" />
       <ProviderKeyPanel />
