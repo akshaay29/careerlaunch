@@ -50,3 +50,7 @@ class MatchState(Base):
     scores_stale_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_computed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_candidates: Mapped[int | None] = mapped_column(Integer)
+    # spec-feed-ux (0025): the last feed visit, and the "new since your last visit" baseline
+    # of the current visit (the previous visit's last activity).
+    feed_last_visit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    feed_new_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
