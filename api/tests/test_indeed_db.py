@@ -115,7 +115,7 @@ async def _collect(
 def _shift(db: RunsDb, run_id: uuid.UUID, hours: float) -> None:
     """Move a run ``hours`` back under another key (a new slot, past the gate's cooldown)."""
     db.execute(
-        "UPDATE app.provider_runs SET run_key = run_key || ':old', "
+        "UPDATE app.provider_runs SET run_key = run_key || ':old:' || id::text, "
         "created_at = now() - make_interval(secs => %s), "
         "finished_at = now() - make_interval(secs => %s) WHERE id = %s",
         (hours * 3600, hours * 3600 - 5, run_id),
