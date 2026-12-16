@@ -8,6 +8,7 @@ import pytest
 from app.core import skills as core_skills
 from app.modules.listings import dedupe, jobtype
 from app.modules.listings.description import normalise
+from app.modules.listings import relevance
 from app.modules.listings.relevance import senior_marker
 from app.modules.matching.scoring import (
     OLD_POSTING_DAYS,
@@ -50,10 +51,45 @@ W = current_weights()
         ("Applied AI Engineer", "OpenAI", None),
         ("Graduate Engineer Trainee", "", None),
         ("Senior Software Engineer Intern", "", "Senior"),
+        ("Associate, Senior Living Co.", "Senior Living Co.", None),
+        ("Lead Engineer, LeadSquared", "LeadSquared", "Lead"),
+        ("Staff Engineer", "Staff", "Staff"),
+        ("Software Engineer 2", "", "2"),
+        ("SDE-2", "", "2"),
+        ("SDE - II", "", "II"),
+        ("Backend Engineer II (Bangalore)", "", "II"),
+        ("Backend Developer 5", "", "5"),
     ],
 )
 def test_senior_marker(title: str, company: str, marker: str | None) -> None:
     assert senior_marker(title, company) == marker
+
+
+# A bare number is a level only after a role noun or at the end of the title.
+NOT_A_LEVEL = [
+    "Software Engineer (0-2 years)",
+    "React Developer (2+ years)",
+    "Associate Software Engineer (1-3 Yrs)",
+    "Fresher - 3 openings",
+    "Fresher - 2 positions",
+    "Data Analyst - Shift 2",
+    "Web 3 Developer",
+    "Software Engineer, Tier 2 support",
+    "Software Engineer | Python 3",
+    "Engineer, Unity 5",
+    "Junior Developer (C++ / C# 5)",
+    "Software Engineer, Payments II Team",
+    "Class V teacher",
+    "Associate - Head Office",
+    "Software Engineer Intern - Senior Year",
+    "Data Engineer Intern - Final Year",
+]
+
+
+@pytest.mark.parametrize("title", NOT_A_LEVEL)
+def test_numbers_that_are_not_levels(title: str) -> None:
+    assert senior_marker(title, "") is None
+    assert relevance.is_too_senior(title) is False  # ingest shares the rule
 
 
 def _profile(**overrides: object) -> ScoringProfile:
