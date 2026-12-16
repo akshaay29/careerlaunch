@@ -29,7 +29,8 @@ Runs (Story 2.3), same headers and the same transport mapping:
   other status without Apify's own ``error`` body. Plain :class:`ProviderUnavailable` is kept
   for definite refusals: a connection that never opened (connect error or timeout, pool
   timeout, proxy error, unusable URL) and Apify's own 4xx/429 error answer. 401/402/403 map
-  as below.
+  as below. A 400 ``max-total-charge-usd-below-minimum`` (the actor's minimum is above the
+  run's cap) is :class:`ProviderChargeBelowMinimum` (spec-personal-sources).
 * ``get_run``: ``GET /v2/actor-runs/<id>``: ``data.status``, ``data.usageTotalUsd`` and
   ``data.defaultDatasetId``. The transitional ``TIMING-OUT`` and ``ABORTING`` read as
   ``RUNNING`` (poll again).
@@ -71,6 +72,7 @@ from pydantic import SecretStr
 from app.core.config import ACTOR_RE, DEFAULT_APIFY_MAX_RESPONSE_BYTES, Settings, get_settings
 from app.ports.provider_runner import (
     ProviderAccount,
+    ProviderChargeBelowMinimum,
     ProviderKeyInvalid,
     ProviderRejected,
     ProviderResponseTooLarge,
@@ -90,6 +92,9 @@ FETCH_PAGE_SIZE = 100
 ERROR_PREFIX_BYTES = 64 * 1024
 INTEGRATION_HEADER = "x-apify-integration-platform"
 INSUFFICIENT_PERMISSIONS = "insufficient-permissions"
+# A start refused because ``maxTotalChargeUsd`` is below the actor's own minimum.
+CHARGE_BELOW_MINIMUM = "max-total-charge-usd-below-minimum"
+_MINIMUM_RE = re.compile(r"\$\s?([0-9]+(?:\.[0-9]+)?)")
 # Error types about exhausted usage or credit (Apify uses e.g.
 # ``not-enough-usage-to-run-paid-actor``). Matched on the lower-cased type.
 _CREDIT_TYPE_RE = re.compile(r"usage|credit|payment")
@@ -126,6 +131,21 @@ def _error_type(response: _Reply) -> str | None:
     error = body.get("error") if isinstance(body, dict) else None
     value = error.get("type") if isinstance(error, dict) else None
     return value if isinstance(value, str) else None
+
+
+def _minimum_usd(response: _Reply) -> float | None:
+    """The minimum named in Apify's message ("... allowed minimum of $0.50"), or None."""
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+    error = body.get("error") if isinstance(body, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    match = _MINIMUM_RE.search(message) if isinstance(message, str) else None
+    if match is None:
+        return None
+    value = float(match.group(1))
+    return value if math.isfinite(value) else None
 
 
 def rejection_kind(status: int, error_type: str | None) -> RejectionKind:
@@ -369,6 +389,17 @@ class ApifyProviderRunner:
                 raise _start_unknown("no_run_id", status=status)
             return run_id
         _raise_refusal(response)
+        if status == 400 and _error_type(response) == CHARGE_BELOW_MINIMUM:
+            # spec-personal-sources: the actor's own minimum is above the run's cap. No run
+            # started; the same cap gets the same answer, so it is never retried.
+            minimum = _minimum_usd(response)
+            logger.warning(
+                "apify_charge_below_minimum", extra={"status": status, "minimum_usd": minimum}
+            )
+            raise ProviderChargeBelowMinimum(
+                "Apify refused the run's cost cap as below the actor's minimum",
+                minimum_usd=minimum,
+            )
         if 400 <= status < 500 and _error_type(response) is not None:
             # Apify's own refusal (e.g. 400 invalid input, 404, 429): no run was started.
             logger.warning("apify_error_status", extra={"status": status})

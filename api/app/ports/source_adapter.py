@@ -34,11 +34,25 @@ MAX_SOURCE_JOB_ID_CHARS = 200
 MAX_DESCRIPTION_CHARS = 100_000
 MAX_SENIORITY_CHARS = 100
 MAX_URL_CHARS = 2048
+# spec-personal-sources: a source's own pay text ("3-8 Lacs PA", "₹5,000/month"), and the
+# experience range a source states (the extractor's limits, ``listings.levels``).
+MAX_SALARY_CHARS = 120
+MAX_STATED_MIN_YEARS = 15
+MAX_STATED_MAX_YEARS = 20
 
 SOURCE_ID_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 # The Source of jobs a Student adds from another site (Story 4.3): the only one whose drafts
 # may come without a URL.
 MANUAL_SOURCE = "manual"
+# spec-personal-sources: Sources a Student turns on for their own job search. Their Listings
+# are always private to that Student (``visibility_owner_id``), never in the shared pool.
+NAUKRI_SOURCE = "naukri"
+WELLFOUND_SOURCE = "wellfound"
+UNSTOP_SOURCE = "unstop"
+PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE, UNSTOP_SOURCE)
+# The ones collected through the Student's own Apify account (the provider-run purpose is
+# the Source id).
+APIFY_PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE)
 
 JobType = Literal["internship", "full_time"]
 # What a stored Listing may be (spec-fresher-polish adds ``contract``; a Student's own job and
@@ -83,6 +97,7 @@ Location = _text(MAX_LOCATION_CHARS)
 SourceJobId = _text(MAX_SOURCE_JOB_ID_CHARS, 1)
 Description = _text(MAX_DESCRIPTION_CHARS)
 Seniority = _text(MAX_SENIORITY_CHARS)
+Salary = _text(MAX_SALARY_CHARS)
 SourceId = Annotated[str, StringConstraints(strip_whitespace=True, pattern=SOURCE_ID_PATTERN)]
 HttpUrl = Annotated[
     str,
@@ -116,6 +131,11 @@ class ListingDraft(BaseModel):
     # The source's own level label ("Entry level", "Internship", "Mid-Senior level"): a
     # fallback signal for the experience extractor only, never stored.
     seniority: Seniority = ""
+    # spec-personal-sources: the source's own pay text (shown, never parsed) and the
+    # experience range it states, which wins over the text extractor's reading.
+    salary: Salary = ""
+    experience_min_years: int | None = Field(default=None, ge=0, le=MAX_STATED_MIN_YEARS)
+    experience_max_years: int | None = Field(default=None, ge=0, le=MAX_STATED_MAX_YEARS)
 
     @field_validator("posted_at")
     @classmethod
@@ -129,6 +149,9 @@ class ListingDraft(BaseModel):
     def _url_required(self) -> "ListingDraft":
         if self.url is None and self.source != MANUAL_SOURCE:
             raise ValueError("url is required (only a manual draft may leave it out)")
+        low, high = self.experience_min_years, self.experience_max_years
+        if high is not None and (low is None or high < low):
+            raise ValueError("a stated experience maximum needs a minimum at most as large")
         return self
 
 
@@ -141,6 +164,8 @@ class SourceQuery(BaseModel):
     locations: tuple[str, ...] = ()
     job_types: tuple[JobType, ...] = ()
     limit: int = Field(default=100, ge=1, le=1000)
+    # spec-personal-sources: the Preferences experience bucket (0-3 years; None = Any).
+    max_experience_years: int | None = Field(default=None, ge=0, le=10)
 
 
 @runtime_checkable
@@ -183,7 +208,17 @@ class ProviderSource(Protocol):
         ...
 
 
+@runtime_checkable
+class PersonalProviderSource(ProviderSource, Protocol):
+    """A personal Source collected through the Student's own Apify account
+    (spec-personal-sources): one fixed ``actor``. Its ``drafts_from_items`` drops contact
+    fields before reading an item."""
+
+    actor: str
+
+
 _provider_source: ProviderSource | None = None
+_personal_sources: dict[str, PersonalProviderSource] = {}
 
 
 def install_provider_source(source: ProviderSource) -> None:
@@ -198,3 +233,20 @@ def get_provider_source() -> ProviderSource:
             "No ProviderSource is installed (app wiring calls install_provider_source)"
         )
     return _provider_source
+
+
+def install_personal_source(source: PersonalProviderSource) -> None:
+    """Make ``source`` the process-wide mapping for its personal Source (app wiring)."""
+    if source.source not in APIFY_PERSONAL_SOURCES:
+        raise ValueError(f"{source.source!r} is not an Apify personal source")
+    _personal_sources[source.source] = source
+
+
+def get_personal_source(source_id: str) -> PersonalProviderSource:
+    try:
+        return _personal_sources[source_id]
+    except KeyError:
+        raise RuntimeError(
+            f"No personal source {source_id!r} is installed (app wiring calls "
+            "install_personal_source)"
+        ) from None
