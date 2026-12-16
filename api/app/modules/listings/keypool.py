@@ -59,6 +59,11 @@ class Pool:
     def has_usable(self) -> bool:
         return any(k.usable for k in self.keys)
 
+    def rollup_is_stale(self) -> bool:
+        """The owner-level pause (written when no key was usable) no longer holds: a key whose
+        credit exhaustion has ended is usable again. Otherwise the roll-up stands."""
+        return any(k.usable and k.key.lapsed for k in self.keys)
+
     def pick(
         self,
         charge: Decimal,

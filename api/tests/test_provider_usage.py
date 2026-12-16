@@ -82,6 +82,8 @@ async def test_usage_shows_only_my_runs_without_ids_or_params(
         "items",
         "ingested",
         "source",
+        "key_id",
+        "key_label",
     }
     text = res.text
     for secret in ("fakerun", "Secret Role", "params", "run_key", "apify", TOKEN):
@@ -141,6 +143,12 @@ async def test_credit_exhausted_pauses_until_the_cycle_end_then_resumes(
     # The cycle resets: the next collect starts a run, and usage reads active again.
     runs_db.execute(
         "UPDATE app.provider_status SET exhausted_until = now() - interval '1 minute' "
+        "WHERE owner_id = %s",
+        (owner,),
+    )
+    # The key carries its own end time too (spec-apify-key-pool).
+    runs_db.execute(
+        "UPDATE app.provider_credentials SET exhausted_until = now() - interval '1 minute' "
         "WHERE owner_id = %s",
         (owner,),
     )

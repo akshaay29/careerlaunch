@@ -381,6 +381,8 @@ class KeyView:
     validated_at: datetime
     created_at: datetime
     provider_user_id: str | None = None
+    # An ``exhausted`` mark whose end time has passed: the key reads ``ok`` again.
+    lapsed: bool = False
 
     @property
     def usable(self) -> bool:
@@ -411,6 +413,7 @@ def key_view(row: ProviderCredential, now: datetime) -> KeyView:
         validated_at=row.validated_at,
         created_at=row.created_at,
         provider_user_id=row.provider_user_id,
+        lapsed=row.status == "exhausted" and status == "ok",
     )
 
 

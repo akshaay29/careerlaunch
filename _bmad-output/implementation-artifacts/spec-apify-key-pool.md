@@ -98,10 +98,11 @@ their usable keys have left. Spend, status and "which key" are shown per key.
    `rejected`). A rejection while **polling** a live run marks the run's key but cannot move the
    run to another key (it already exists on that account); it fails as today.
 8. **Owner-level pause becomes a roll-up.** `provider_status` stays (old web and `blocks_runs`),
-   but it is written only when a failure leaves the Student with **no** usable key, and it is
-   ignored while any key is usable. It is cleared by anything that can make a key usable (add,
-   replace the token, a successful re-check, enable). The migration copies an existing pause onto
-   key #1's status.
+   but it is written only when a failure leaves the Student with **no** usable key. It stands
+   (every start is refused `paused` / `exhausted`) unless a key's credit exhaustion has since
+   ended, which makes that key usable again and so voids the roll-up. It is cleared by anything
+   that can make a key usable (add, replace the token, a successful re-check, enable). The
+   migration copies an existing pause onto key #1's status.
 9. **Poll and abort use the run's own key** (`provider_runs.key_id`). A run whose key was removed
    (`key_id` NULL) fails as `no_key`, as a deleted key does today, and is never polled with
    another key. A run the previous release starts during a deploy overlap has no `key_id` either,

@@ -1144,8 +1144,8 @@ async def _check_start(
     may, the key it would run on. A personal run (``purpose`` a personal Source,
     spec-personal-sources) checks that Source and is refused ``source_off`` while the
     Student has it turned off. Checked in order: role titles to search for,
-    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted: the roll-up that
-    is written only when no key is usable, so it is ignored while one is), the platform kill
+    ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted: the roll-up written when no key was
+    usable; it stands unless a key's exhaustion has since ended), the platform kill
     switch, the Source, the keys (``no_key``, ``no_usable_key``), the actor allowlist, then the
     caps (Story 2.4, spec-apify-key-pool): ``run_cap`` (the ``estimate`` is above the per-run
     cap), ``monthly_cap`` (no usable key has the budget left to cover this run's ``charge``:
@@ -1169,7 +1169,7 @@ async def _check_start(
         )
         status = await accounts_service.get_provider_status(session, owner_id)
         blocked = status.blocks_runs(now)
-        if blocked is not None and not pool.has_usable():
+        if blocked is not None and not pool.rollup_is_stale():
             return blocked, None
     if not get_settings().provider_runs_enabled:
         return "disabled", None
@@ -2057,7 +2057,7 @@ async def provider_usage(session: AsyncSession, owner_id: uuid.UUID) -> Provider
     pool = await keypool.load_pool(session, owner_id, now, month_start=month_start(now), caps=caps)
     # The status the Student sees: the roll-up counts only while no key is usable.
     shown = status.effective(now)
-    if pool.has_usable():
+    if pool.rollup_is_stale():
         shown = accounts_service.ACTIVE_PROVIDER_STATUS
     return ProviderUsage(
         status=shown,
