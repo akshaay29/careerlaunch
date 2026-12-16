@@ -4,14 +4,17 @@ search, the new-jobs count, personal deadlines, quality v2 and aged scores; migr
 
 import uuid
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from alembic import command
 from httpx import AsyncClient
+from sqlalchemy import literal, select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core import clock
+from app.modules.listings import dedupe
 from app.modules.listings import repo as listings_repo
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo as matching_repo
@@ -625,3 +628,17 @@ async def test_the_90_day_edge(
             session, algo_version=ALGO_VERSION, days=OLD_POSTING_DAYS
         )
     assert found == ([owner] if aged else [])
+
+
+@pytest.mark.parametrize(
+    "location",
+    ["Bangalore Bangalore", "Bangalore, Bombay", "New Delhi", "Bangaloreans Hub", "Remote"],
+)
+async def test_city_alias_sql_twin_agrees(engine: AsyncEngine, location: str) -> None:
+    async with AsyncSession(engine) as session:
+        key = (
+            await session.execute(
+                select(dedupe._location_sql(SimpleNamespace(location=literal(location))))
+            )
+        ).scalar_one()
+    assert key == dedupe.location_key(location)

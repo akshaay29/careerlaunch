@@ -108,10 +108,17 @@ test("glued resume words split back apart, brands and short words kept (spec-fre
   for (const kept of [
     "JavaScript", "TypeScript", "GitHub", "LinkedIn", "PostgreSQL", "FastAPI", "NumPy", "iOS",
     "macOS", "TensorFlow", "HackerRank", "GeeksforGeeks", "McDonald", "iPhone",
+    "eCommerce", "eLearning", "ExpressJs", "ExpressJS", "BrowserStack", "CloudWatch",
+    "PowerApps", "AppDynamics", "InterviewBit", "OpenStreetMap", "FreeCodeCamp", "Snowflake",
+    "SnowFlake", "Cloudflare", "CloudFlare", "BootStrap", "McDonalds",
   ]) {
     assert.equal(splitGluedWords(kept), kept, kept);
   }
   assert.equal(splitGluedWords("LearnedJavaScript"), "Learned JavaScript");
-  assert.equal(cleanResumeText("Built aDashboard in ReactNative"), "Built a Dashboard in React Native");
+  assert.equal(splitGluedWords("UsedBrowserStack"), "Used BrowserStack");
+  assert.equal(splitGluedWords("BuiltWithReactJs"), "Built With ReactJs");
+  assert.equal(splitGluedWords("SolvedOnInterviewBit"), "Solved On InterviewBit");
+  // A single letter before the boundary is never split off ("aDashboard" stays).
+  assert.equal(cleanResumeText("Built aDashboard in ReactNative"), "Built aDashboard in React Native");
   assert.equal(cleanResumeText("Led a team of 4 in Pune"), "Led a team of 4 in Pune");
 });
