@@ -63,11 +63,65 @@ HARD_SENIOR: frozenset[str] = frozenset(
 )
 # Overridden by a junior marker or the source's entry-level metadata ("Tech Lead Intern").
 JUNIOR_OVERRIDABLE: frozenset[str] = frozenset({"lead", "leader"})
-# Level suffixes that mean beyond entry: "Engineer II", "SDE 3", "L5".
-SENIOR_LEVEL = re.compile(
-    r"\b(ii|iii|iv|v|2|3|4|5|l[3-9]|level\s*[2-9]|grade\s*[2-9])\b(?!\s*(months?|weeks?))",
+# Level markers that mean beyond entry: "Engineer II", "SDE 3", "L5", "Level 2". A bare
+# number or roman numeral is a level only right after a role noun ("SDE 3", "Engineer-II")
+# or at the end of the title ("Software Engineer, Backend II"), and never in a range, a count
+# ("3 openings"), a version ("Python 3") or a name ("Tier 2 support"): see :func:`_level`.
+_EXPLICIT_LEVEL = {
+    3: re.compile(r"\b(l[3-9]|level\s*[2-9]|grade\s*[2-9])\b", re.IGNORECASE),
+    4: re.compile(r"\b(l[4-9]|level\s*[2-9]|grade\s*[2-9])\b", re.IGNORECASE),
+}
+_BARE_LEVEL = re.compile(r"\b(ii|iii|iv|v|[2-5])\b", re.IGNORECASE)
+LEVEL_ROLE_WORDS: frozenset[str] = frozenset(
+    {"engineer", "developer", "sde", "swe", "sdet", "programmer", "analyst", "scientist",
+     "consultant", "specialist", "administrator", "architect", "designer", "tester",
+     "technician"}
+)
+# Words a trailing number counts, versions or names ("Shift 2", "Python 3", "Unity 5").
+NOT_LEVEL_WORDS: frozenset[str] = frozenset(
+    {"shift", "phase", "batch", "round", "tier", "wave", "cohort", "class", "team", "unit",
+     "group", "zone", "sector", "block", "floor", "plant", "line", "day", "week", "month",
+     "year", "version", "ver", "release", "gen", "generation", "part", "pod", "squad",
+     "office", "web", "python", "unity", "java", "angular", "vue", "html", "css", "c", "net",
+     "php", "perl", "ruby", "swift", "ios", "android", "windows", "rails", "django", "spring",
+     "vision", "pro", "max", "plus", "season", "slot", "level", "grade"}
+)
+_RANGE_AFTER = re.compile(r"^\s*(\+|%|[-–]\s*\d|to\s+\d|\.\d)", re.IGNORECASE)
+_RANGE_BEFORE = re.compile(r"\d\s*(?:[-–/]|to)\s*$", re.IGNORECASE)
+_COUNT_AFTER = re.compile(
+    r"^\s*\)?\s*(years?|yrs?|y\b|openings?|positions?|posts?|vacanc|roles?|seats?|"
+    r"heads?\b|members?|teams?|support|months?|weeks?|days?|hours?|shifts?|nos?\b)",
     re.IGNORECASE,
 )
+_WORD_BEFORE = re.compile(r"([\w#+.]+)([\s\-–]*)$")
+_TRAILING_PARENS = re.compile(r"\s*\([^()]*\)\s*$")
+# "Senior Year", "Final Year" (a student's year) and "Head Office" (a place) are not ranks.
+_NOT_A_RANK = re.compile(r"\b(senior|final)\s+year\b|\bhead\s+office\b", re.IGNORECASE)
+
+
+def _level(text: str, *, min_l: int) -> str | None:
+    """The first level marker in ``text`` as written, or None; ``L<min_l>`` and up count."""
+    text = _DECIMAL.sub(" ", text)
+    explicit = _EXPLICIT_LEVEL[min_l].search(text)
+    if explicit:
+        return explicit.group(0)
+    for m in _BARE_LEVEL.finditer(text):
+        before, after = text[: m.start()], text[m.end():]
+        if _RANGE_AFTER.match(after) or _RANGE_BEFORE.search(before) or _COUNT_AFTER.match(after):
+            continue
+        prev = _WORD_BEFORE.search(before)
+        word = prev.group(1).casefold().strip(".") if prev else ""
+        if word in LEVEL_ROLE_WORDS:
+            return m.group(0)  # "SDE 3", "Engineer II", "SDE-2"
+        rest = _TRAILING_PARENS.sub("", after).strip(" .,;:-–|")
+        if rest or not word or word in NOT_LEVEL_WORDS or re.search(r"[#+\d]", word):
+            continue
+        if _TECH.fullmatch(word) or before.rstrip().endswith("("):
+            continue
+        return m.group(0)  # "Software Engineer, Backend II"
+    return None
+
+
 _DECIMAL = re.compile(r"\d+\.\d+")  # "Web 3.0" is not level 3
 JUNIOR_KEYWORDS: tuple[str, ...] = (
     "intern", "internship", "interns", "graduate", "grad", "new grad", "junior", "jr",
@@ -163,35 +217,37 @@ def is_tech(title: str) -> bool:
 
 
 def is_too_senior(title: str, *, entry_level: bool = False) -> bool:
-    """A senior marker or a level beyond entry in the title. "Lead"/"leader" give way to an
-    explicit junior marker or the source's entry-level metadata; any other soft senior word
-    ("manager", "architect") gives way only to "intern"; "senior"/"staff"/"principal" and a
-    level suffix never do."""
-    senior = {m.group(0).casefold() for m in _SENIOR.finditer(title)}
-    if senior & HARD_SENIOR or SENIOR_LEVEL.search(_DECIMAL.sub(" ", title)):
+    """A senior marker or a level beyond entry in the title (:func:`_level`, L3 and up).
+    "Lead"/"leader" give way to an explicit junior marker or the source's entry-level
+    metadata; any other soft senior word ("manager", "architect") and a level give way only to
+    "intern"; "senior"/"staff"/"principal" never do."""
+    text = _NOT_A_RANK.sub(" ", title)
+    senior = {m.group(0).casefold() for m in _SENIOR.finditer(text)}
+    if senior & HARD_SENIOR:
+        return True
+    if _INTERN.search(text):
+        return False
+    if _level(text, min_l=3):
         return True
     if not senior:
         return False
-    if _INTERN.search(title):
-        return False
-    if senior <= JUNIOR_OVERRIDABLE and (entry_level or _JUNIOR.search(title)):
+    if senior <= JUNIOR_OVERRIDABLE and (entry_level or _JUNIOR.search(text)):
         return False
     return True
 
 
 # spec-fresher-polish: the feed's seniority rule for a Fresher-level Student. The same words
-# as ingest, but L3 is a new-grad level at large companies, so only L4 and up count.
-FEED_SENIOR_LEVEL = re.compile(
-    r"\b(ii|iii|iv|v|2|3|4|5|l[4-9]|level\s*[2-9]|grade\s*[2-9])\b(?!\s*(months?|weeks?))",
-    re.IGNORECASE,
-)
+# and level rule as ingest, but L3 is a new-grad level at large companies, so only L4 and up
+# count.
+FEED_MIN_L = 4
 
 
 def _without_company(title: str, company: str) -> str:
     """``title`` with the company's own name removed ("Engineer at LeadSquared", "Associate,
-    Senior Living Co."), so a word of the name never counts as a marker."""
+    Senior Living Co."), so a word of the name never counts as a marker. A name that is
+    itself a single marker word ("Staff", "Lead") is kept: the title's own word wins."""
     name = " ".join(company.split())
-    if len(name) < 2:
+    if len(name) < 2 or _SENIOR.fullmatch(name):
         return title
     words = r"\s+".join(re.escape(w) for w in name.split())
     return re.sub(rf"(?<!\w){words}(?!\w)", " ", title, flags=re.IGNORECASE)
@@ -200,18 +256,17 @@ def _without_company(title: str, company: str) -> str:
 def senior_marker(title: str, company: str = "") -> str | None:
     """The seniority marker of a title for a Fresher-level Student (spec-fresher-polish), as
     written ("Senior", "Lead", "II", "L5"), or None. The rules of :func:`is_too_senior`
-    without the source's metadata ("lead"/"leader" give way to a junior marker, other soft
-    words and level suffixes to "intern"; hard words never), with :data:`FEED_SENIOR_LEVEL`
-    for the level suffix, read on the title without the company's name."""
-    text = _without_company(title or "", company or "")
+    without the source's metadata, with levels from L4, read on the title without the
+    company's name."""
+    text = _NOT_A_RANK.sub(" ", _without_company(title or "", company or ""))
     hard = [m for m in _SENIOR.finditer(text) if m.group(0).casefold() in HARD_SENIOR]
     if hard:
         return hard[0].group(0)
     if _INTERN.search(text):
-        return None  # "Intern 2", "Senior Year Intern": an intern role is never senior
-    level = FEED_SENIOR_LEVEL.search(_DECIMAL.sub(" ", text))
+        return None  # "Data Analyst Intern 4", "Tech Lead Intern": an intern role
+    level = _level(text, min_l=FEED_MIN_L)
     if level:
-        return level.group(0)
+        return level
     soft = list(_SENIOR.finditer(text))
     if not soft:
         return None
