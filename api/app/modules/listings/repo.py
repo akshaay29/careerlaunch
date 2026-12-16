@@ -835,10 +835,15 @@ async def update_run(session: AsyncSession, run_id: uuid.UUID, **values: Any) ->
 
 
 async def stale_runs(
-    session: AsyncSession, status: str, before: datetime, limit: int
+    session: AsyncSession,
+    status: str,
+    before: datetime,
+    limit: int,
+    *,
+    purpose: str | None = None,
 ) -> list[tuple[uuid.UUID, uuid.UUID | None, str | None]]:
-    """``(id, owner_id, apify_run_id)`` of rows in ``status`` created (``starting``) or
-    started (``running``) before ``before``, oldest first."""
+    """``(id, owner_id, apify_run_id)`` of rows in ``status`` (of one ``purpose``, if given)
+    created (``starting``) or started (``running``) before ``before``, oldest first."""
     column = ProviderRun.started_at if status == "running" else ProviderRun.created_at
     stmt = (
         select(ProviderRun.id, ProviderRun.owner_id, ProviderRun.apify_run_id)
@@ -846,6 +851,8 @@ async def stale_runs(
         .order_by(column)
         .limit(limit)
     )
+    if purpose is not None:
+        stmt = stmt.where(ProviderRun.purpose == purpose)
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
 
 
@@ -865,6 +872,12 @@ async def ingesting_runs(
         .limit(limit)
     )
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
+
+
+# spec-refresh-incremental: a source "Refresh now" did not start is stored as a ``refused`` row
+# under the click's keys, so the status can show it. It is not a run: it never counts toward a
+# cooldown or the spend, and Settings and the usage list leave it out.
+_MANUAL_SKIP = (ProviderRun.status == "refused") & ProviderRun.run_key.like("refresh:%")
 
 
 def _of_purpose(purpose: str | None) -> Any:
@@ -1018,10 +1031,10 @@ async def month_spend(
 async def latest_runs(
     session: AsyncSession, owner_id: uuid.UUID, limit: int
 ) -> list[ProviderRun]:
-    """The owner's newest runs first."""
+    """The owner's newest runs first (a source "Refresh now" skipped is not a run)."""
     stmt = (
         select(ProviderRun)
-        .where(ProviderRun.owner_id == owner_id)
+        .where(ProviderRun.owner_id == owner_id, ~_MANUAL_SKIP)
         .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
         .limit(limit)
         .execution_options(populate_existing=True)
@@ -1086,27 +1099,29 @@ _EXPIRE_BATCH = text(
                               WHERE b.ats = l.source
                                 AND b.slug = split_part(l.source_job_id, ':', 1)
                                 AND b.last_ok_at > c.cutoff)))
-               -- spec-personal-sources: a Naukri / Wellfound Listing is private to the
-               -- Student whose runs collect it, so ITS owner's succeeded runs of that Source
-               -- count (a failing run never does).
-               OR (l.source = ANY(CAST(:personal_run_sources AS text[]))
-                   AND l.visibility_owner_id IS NOT NULL
-                   AND l.last_seen_at < now() - make_interval(days => :days)
-                   AND (SELECT count(*) FROM provider_runs r
-                        WHERE r.owner_id = l.visibility_owner_id
-                          AND r.purpose = l.source
-                          AND r.status = 'succeeded'
-                          AND r.finished_at > l.last_seen_at) > :runs_before)
-               -- A personal Source's Listing whose Student no longer has that Source on
-               -- (saved, turned off, then unsaved), or unseen for a long time whatever
-               -- the runs.
+               -- spec-personal-sources: a personal Source's Listing whose Student no longer
+               -- has that Source on (saved, turned off, then unsaved).
                OR (l.source = ANY(CAST(:personal_sources AS text[]))
                    AND l.visibility_owner_id IS NOT NULL
-                   AND (l.last_seen_at < now() - make_interval(days => :personal_max_days)
-                        OR NOT EXISTS (
-                            SELECT 1 FROM personal_sources ps
-                            WHERE ps.owner_id = l.visibility_owner_id
-                              AND ps.source = l.source AND ps.enabled))))
+                   AND NOT EXISTS (
+                       SELECT 1 FROM personal_sources ps
+                       WHERE ps.owner_id = l.visibility_owner_id
+                         AND ps.source = l.source AND ps.enabled))
+               -- A personal Source read in full each time (Unstop): unseen for a long time.
+               OR (l.source = ANY(CAST(:personal_sources AS text[]))
+                   AND NOT (l.source = ANY(CAST(:incremental_sources AS text[])))
+                   AND l.visibility_owner_id IS NOT NULL
+                   AND l.last_seen_at < now() - make_interval(days => :personal_max_days))
+               -- spec-refresh-incremental: Naukri / Wellfound runs return only the jobs that
+               -- are new since the last run, so a Listing they do not return is not gone.
+               -- By age instead: posted long ago, or (no posting date) not seen for a long
+               -- time. Never because a run failed to return it.
+               OR (l.source = ANY(CAST(:incremental_sources AS text[]))
+                   AND l.visibility_owner_id IS NOT NULL
+                   AND (l.posted_at < now() - make_interval(days => :incremental_posted_days)
+                        OR (l.posted_at IS NULL
+                            AND l.last_seen_at
+                                < now() - make_interval(days => :personal_max_days)))))
         ORDER BY l.id
         LIMIT :batch
         FOR UPDATE OF l SKIP LOCKED
@@ -1134,11 +1149,15 @@ _PURGE_BATCH = text(
     """
 )
 
+# A Student's own Naukri / Wellfound rows are never evicted: those sources' incremental state
+# counts the jobs as seen, so an evicted one would never be returned again. Age expiry (45 days)
+# bounds them.
 _EVICT_BATCH = text(
     """
     WITH due AS MATERIALIZED (
         SELECT id FROM listings
         WHERE expired_at IS NULL AND pin_count = 0
+          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound'))
         ORDER BY relevance, last_seen_at, id
         LIMIT :batch
         FOR UPDATE SKIP LOCKED
@@ -1160,17 +1179,20 @@ async def expire_batch(
     board_unseen_passes: int = 2,
     ats_sources: Sequence[str] = (),
     pass_sources: Sequence[str] = (),
-    personal_run_sources: Sequence[str] = (),
+    incremental_sources: Sequence[str] = (),
     personal_sources: Sequence[str] = (),
     personal_max_days: int = 30,
+    incremental_posted_days: int = 45,
 ) -> tuple[int, int]:
     """Mark up to ``batch`` due Listings expired; returns ``(by_deadline, by_unseen)``.
     ``pass_sources`` are the Sources whose unseen rule counts ``source_passes`` (boards and
     aggregators); ``ats_sources`` among them use the board window and pass count.
-    ``personal_run_sources`` (spec-personal-sources) expire after the unseen window and as
-    many succeeded runs of the Listing's own Student. Any ``personal_sources`` Listing
-    also expires when its Student has that Source off, or after ``personal_max_days``
-    unseen."""
+    Any ``personal_sources`` Listing (spec-personal-sources) expires when its Student has that
+    Source off. Otherwise a personal Source read in full on every run (Unstop) expires after
+    ``personal_max_days`` unseen, while the ``incremental_sources`` (Naukri, Wellfound:
+    spec-refresh-incremental, whose runs return only new jobs, so "not returned" says nothing)
+    expire by age instead: posted more than ``incremental_posted_days`` ago, or with no
+    posting date, unseen for ``personal_max_days``."""
     rows = (
         await session.execute(
             _EXPIRE_BATCH,
@@ -1182,9 +1204,10 @@ async def expire_batch(
                 "board_passes_before": board_unseen_passes - 1,
                 "ats_sources": list(ats_sources),
                 "pass_sources": list(pass_sources),
-                "personal_run_sources": list(personal_run_sources),
+                "incremental_sources": list(incremental_sources),
                 "personal_sources": list(personal_sources),
                 "personal_max_days": personal_max_days,
+                "incremental_posted_days": incremental_posted_days,
                 # A deadline is a day in India: it passes at IST midnight, not UTC's.
                 "today": local_day(None),
             },
@@ -1208,7 +1231,8 @@ async def count_active(session: AsyncSession) -> int:
 
 async def evict_batch(session: AsyncSession, *, batch: int) -> int:
     """Delete up to ``batch`` active, unpinned Listings: lowest relevance, then oldest
-    ``last_seen_at``."""
+    ``last_seen_at``. A Student's own Naukri / Wellfound rows are left alone (see
+    ``_EVICT_BATCH``)."""
     result = await session.execute(_EVICT_BATCH, {"batch": batch})
     return len(result.all())
 
@@ -2005,24 +2029,47 @@ async def set_personal_source(
     session: AsyncSession, owner_id: uuid.UUID, source: str, enabled: bool
 ) -> None:
     """Turn ``source`` on or off. Turning it on (from off) clears ``last_served_at``, so
-    Unstop serves the Student at its next extra read."""
-    stmt = insert(PersonalSource).values(owner_id=owner_id, source=source, enabled=enabled)
+    Unstop serves the Student at its next extra read, and sets ``enabled_since`` (a new run
+    reads the whole window again: the Listings were expired while it was off). Turning it on
+    when it is on already changes neither."""
+    stmt = insert(PersonalSource).values(
+        owner_id=owner_id,
+        source=source,
+        enabled=enabled,
+        enabled_since=func.now() if enabled else None,
+    )
+    turned_on = and_(stmt.excluded.enabled, PersonalSource.enabled.is_(False))
     await session.execute(
         stmt.on_conflict_do_update(
             index_elements=[PersonalSource.owner_id, PersonalSource.source],
             set_={
                 "enabled": stmt.excluded.enabled,
                 "updated_at": func.now(),
-                "last_served_at": case(
+                "last_served_at": case((turned_on, None), else_=PersonalSource.last_served_at),
+                "enabled_since": case(
+                    (turned_on, func.now()),
                     (
-                        and_(stmt.excluded.enabled, PersonalSource.enabled.is_(False)),
-                        None,
+                        and_(stmt.excluded.enabled, PersonalSource.enabled_since.is_(None)),
+                        func.now(),
                     ),
-                    else_=PersonalSource.last_served_at,
+                    else_=PersonalSource.enabled_since,
                 ),
             },
         )
     )
+
+
+async def personal_enabled_since(
+    session: AsyncSession, owner_id: uuid.UUID, source: str
+) -> datetime | None:
+    """When the owner last turned ``source`` on (None: never, or no row)."""
+    return (
+        await session.execute(
+            select(PersonalSource.enabled_since).where(
+                PersonalSource.owner_id == owner_id, PersonalSource.source == source
+            )
+        )
+    ).scalar_one_or_none()
 
 
 async def any_personal_source_owner(session: AsyncSession, source: str) -> bool:
@@ -2134,11 +2181,87 @@ async def latest_purpose_run(
 ) -> ProviderRun | None:
     stmt = (
         select(ProviderRun)
-        .where(ProviderRun.owner_id == owner_id, ProviderRun.purpose == purpose)
+        .where(
+            ProviderRun.owner_id == owner_id, ProviderRun.purpose == purpose, ~_MANUAL_SKIP
+        )
         .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
         .limit(1)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def last_succeeded_run(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str, since: datetime | None
+) -> ProviderRun | None:
+    """The owner's newest SUCCEEDED run of ``purpose`` created at or after ``since`` (any
+    time when None): where the next incremental window starts."""
+    stmt = (
+        select(ProviderRun)
+        .where(
+            ProviderRun.owner_id == owner_id,
+            ProviderRun.purpose == purpose,
+            ProviderRun.status == "succeeded",
+        )
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    if since is not None:
+        stmt = stmt.where(ProviderRun.created_at >= since)
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def last_lost_run_id(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str
+) -> uuid.UUID | None:
+    """The newest run of ``purpose`` that may have reached Apify, and so may have marked jobs
+    as seen in an incremental state, yet did not succeed (failed with an Apify run id, or a
+    start that could not be confirmed): its jobs may never have been ingested."""
+    stmt = (
+        select(ProviderRun.id)
+        .where(
+            ProviderRun.owner_id == owner_id,
+            ProviderRun.purpose == purpose,
+            ProviderRun.status == "failed",
+            ProviderRun.apify_run_id.is_not(None) | (ProviderRun.error_kind == "start_unknown"),
+        )
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def latest_manual_run(session: AsyncSession, owner_id: uuid.UUID) -> ProviderRun | None:
+    """The owner's newest "Refresh now" run row of any source (skipped ones included)."""
+    stmt = (
+        select(ProviderRun)
+        .where(ProviderRun.owner_id == owner_id, ProviderRun.run_key.like("refresh:%"))
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def batch_runs(
+    session: AsyncSession, owner_id: uuid.UUID, batch_key: str
+) -> list[ProviderRun]:
+    """The run rows of one "Refresh now" click: ``batch_key`` (``refresh:<owner>:<id>``) and
+    ``batch_key:<source>``, oldest first."""
+    escaped = batch_key.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+    stmt = (
+        select(ProviderRun)
+        .where(
+            ProviderRun.owner_id == owner_id,
+            or_(
+                ProviderRun.run_key == batch_key,
+                ProviderRun.run_key.like(f"{escaped}:%", escape="!"),
+            ),
+        )
+        .order_by(ProviderRun.created_at, ProviderRun.id)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.execute(stmt)).scalars().all())
 
 
 async def expire_private_of_source(

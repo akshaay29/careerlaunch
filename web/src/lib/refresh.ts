@@ -1,6 +1,11 @@
 // Rules for the feed's "Refresh now" button (pure, so they can be unit tested with node --test).
 // Relative imports: node --test erases type-only imports and cannot resolve the "@/" alias.
-import type { RefreshStatus } from "../api/types.gen.ts";
+import type {
+  RefreshPlan,
+  RefreshPlanSource,
+  RefreshSourceStatus,
+  RefreshStatus,
+} from "../api/types.gen.ts";
 import { FEED_PATH } from "./auth-paths.ts";
 import { SETTINGS_PREFERENCES_PATH } from "./preferences.ts";
 import { SETTINGS_PROVIDER_KEY_PATH, providerKeyConsentHref } from "./provider-key.ts";
@@ -122,6 +127,8 @@ const FAILURES: Record<string, string> = {
   oversized: "Apify returned too much data.",
   bad_input: "the search could not be built.",
   start_error: "it could not be started.",
+  read_failed: "the site could not be read.",
+  read_stalled: "the read did not finish.",
 };
 
 /** The error line (and toast) for a failed run. */
@@ -196,6 +203,7 @@ const BLOCKS: Record<string, RefreshBlock> = {
   platform_cap: { message: "The platform's monthly limit is reached.", action: null },
   disabled: { message: "Collection is switched off right now.", action: null },
   source_disabled: { message: "LinkedIn collection is switched off right now.", action: null },
+  source_off: { message: "That source is turned off in Settings.", action: null },
   no_actor: { message: "Collection is not set up yet.", action: null },
 };
 
@@ -235,4 +243,108 @@ export function refusalMessage(body: unknown, now: number): string {
       ? String((body as { next_allowed_at: unknown }).next_allowed_at ?? "")
       : null;
   return blockInfo(reason, next, now)?.message ?? REFRESH_START_FAILED_MESSAGE;
+}
+
+// --------------------------------------------------------------------------- every source (spec-refresh-incremental)
+
+/** "$0.20"; a tiny positive amount is "less than $0.01", and nothing is "free". */
+export function usdText(usd: number): string {
+  if (!(usd > 0)) return "free";
+  return usd < 0.01 ? "less than $0.01" : `$${usd.toFixed(2)}`;
+}
+
+/** "40 min ago" / "3 h ago" for when a skipped source last ran (null when unknown). */
+function agoText(iso: string | null | undefined, now: number): string | null {
+  if (!iso) return null;
+  const at = Date.parse(iso);
+  if (!Number.isFinite(at)) return null;
+  const minutes = Math.max(0, Math.floor((now - at) / 60_000));
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
+}
+
+const SKIP_REASONS: Record<string, string> = {
+  in_progress: "it is already running",
+  monthly_cap: "it would pass your monthly spend cap",
+  run_cap: "its estimate is above your per-run cap",
+  platform_cap: "the platform's monthly limit is reached",
+  no_key: "no Apify token is saved",
+  no_consent: "consent for provider runs is off",
+  no_preferences: "no role titles in your Preferences",
+  source_off: "it is turned off",
+  paused: "collection is paused for your account",
+  exhausted: "your Apify credit is used up",
+  disabled: "collection is switched off right now",
+  source_disabled: "collection is switched off right now",
+  no_actor: "collection is not set up yet",
+};
+
+/** Why a source was left out of a refresh: "Naukri ran 40 min ago; skipped" for a cooldown,
+ * "Wellfound skipped: it would pass your monthly spend cap" otherwise. */
+export function skipText(
+  line: Pick<RefreshSourceStatus | RefreshPlanSource, "label" | "reason" | "ran_at">,
+  now: number,
+): string {
+  if (line.reason === "cooldown") {
+    const ago = agoText(line.ran_at, now);
+    return ago ? `${line.label} ran ${ago}; skipped` : `${line.label} ran recently; skipped`;
+  }
+  const why = (line.reason && SKIP_REASONS[line.reason]) || "it can't run right now";
+  return `${line.label} skipped: ${why}`;
+}
+
+/** One source's line in a refresh's status ("Naukri: 12 Listings collected"). */
+export function sourceLine(line: RefreshSourceStatus, now: number): string {
+  switch (line.state) {
+    case "waiting":
+      return `${line.label}: waiting…`;
+    case "queued":
+      return `${line.label}: starting…`;
+    case "running":
+      return `${line.label}: searching…`;
+    case "ingesting":
+      return `${line.label}: adding Listings…`;
+    case "succeeded": {
+      const n = line.added ?? 0;
+      return n === 0
+        ? `${line.label}: no new Listings`
+        : `${line.label}: ${listings(n)} collected`;
+    }
+    case "failed": {
+      const why = (line.reason && FAILURES[line.reason]) || null;
+      return why ? `${line.label} failed: ${why}` : `${line.label} failed.`;
+    }
+    default:
+      return `${skipText(line, now)}.`;
+  }
+}
+
+/** Whether the status describes a refresh of more than one source (so it gets a line each). */
+export function hasSourceLines(status: Pick<RefreshStatus, "sources"> | null | undefined): boolean {
+  return (status?.sources?.length ?? 0) > 1;
+}
+
+/** What a click would do, before it: "Starts LinkedIn (about $0.20), Naukri (up to $0.05).
+ * About $0.25 in total; $1.50 left this month. Wellfound skipped: ...". Null when no source
+ * would start. */
+export function planText(plan: RefreshPlan | null | undefined, now: number): string | null {
+  if (!plan) return null;
+  const starting = plan.sources.filter((s) => s.will_run);
+  if (starting.length === 0) return null;
+  const parts = starting.map((s) => {
+    if (!(s.usd > 0)) return `${s.label} (free)`;
+    return `${s.label} (${s.up_to ? "up to" : "about"} ${usdText(s.usd)})`;
+  });
+  let text = `Starts ${parts.join(", ")}.`;
+  const left = `${usdText(plan.budget_left_usd).replace(/^free$/, "$0.00")} left this month.`;
+  if (plan.total_usd > 0 && starting.length > 1) {
+    text += ` About ${usdText(plan.total_usd)} in total; ${left}`;
+  } else if (plan.total_usd > 0) {
+    text += ` ${left}`;
+  }
+  const skipped = plan.sources.filter((s) => !s.will_run && s.reason !== "source_off");
+  for (const s of skipped) text += ` ${skipText(s, now)}.`;
+  return text;
 }

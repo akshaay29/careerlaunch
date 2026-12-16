@@ -44,6 +44,10 @@
   (``owner_id``; key ``<task>:student:<owner>:<slot>``), and the shared
   ``listings.collect_unstop`` (``pass_id``; one per 12-hour slot).
 
+* spec-refresh-incremental: ``listings.refresh_unstop`` (``owner_id``, ``provider_run_id``),
+  enqueued by "Refresh now" for a Student with Unstop on: one read of Unstop's public search
+  for that Student, tracked by a ``provider_runs`` row of purpose ``unstop``.
+
 All are idempotent: the run's ``run_key`` and status make a repeat a no-op.
 """
 
@@ -68,6 +72,7 @@ PERSONAL_SOURCES_SWEEP = "listings.personal_sources_sweep"
 COLLECT_NAUKRI = "listings.collect_naukri"
 COLLECT_WELLFOUND = "listings.collect_wellfound"
 COLLECT_UNSTOP = "listings.collect_unstop"
+REFRESH_UNSTOP = "listings.refresh_unstop"
 
 # A poll that keeps hitting a transient Apify error must outlast the run's 3-hour window,
 # or the run would stay ``running`` with nobody polling it: 8 runs with waits of 4**n
@@ -231,3 +236,10 @@ async def collect_unstop(*, pass_id: uuid.UUID | None = None) -> None:
     from app.modules.listings import collection
 
     await collection.collect_unstop(pass_id=pass_id)
+
+
+@task(REFRESH_UNSTOP)
+async def refresh_unstop(*, owner_id: uuid.UUID, provider_run_id: uuid.UUID) -> None:
+    from app.modules.listings import collection
+
+    await collection.refresh_unstop_for_owner(owner_id, provider_run_id)

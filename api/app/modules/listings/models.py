@@ -125,6 +125,12 @@ class ProviderRun(Base):
     rejected: Mapped[int | None] = mapped_column(Integer)
     duplicates: Mapped[int | None] = mapped_column(Integer)
     not_visible: Mapped[int | None] = mapped_column(Integer)
+    # spec-refresh-incremental (0028): the run returned exactly ``max_items`` items (it may
+    # have been cut off); the first posting date a Wellfound run asked for and the oldest one
+    # it returned (where the next window starts after a limited run).
+    hit_limit: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    window_from: Mapped[date | None] = mapped_column(Date)
+    oldest_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_kind: Mapped[str | None] = mapped_column(Text)
     poll_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -207,3 +213,5 @@ class PersonalSource(Base):
     )
     # Unstop: when a shared read last served this Student (NULL: not since turned on).
     last_served_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # spec-refresh-incremental (0028): when the Student last turned the Source on.
+    enabled_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

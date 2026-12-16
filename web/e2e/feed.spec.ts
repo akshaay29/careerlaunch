@@ -36,6 +36,19 @@ async function feedReady(page: import("@playwright/test").Page) {
 }
 
 test.describe("feed", () => {
+  // Guard: these specs run on the owner's real account and never press "Refresh now" (it
+  // starts paid Apify runs). Any write to the refresh endpoint fails the test before it
+  // reaches the server, so a regression is loud.
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/listings/refresh", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.abort();
+        throw new Error(`e2e must not start a refresh: ${route.request().method()}`);
+      }
+      await route.continue();
+    });
+  });
+
   test("below-threshold notice, Show them, score badges and Why this score", async ({ page }) => {
     await page.goto("/feed");
     await feedReady(page);
@@ -268,6 +281,41 @@ test.describe("feed", () => {
       if (href) expect(href).toMatch(/^\/(settings|feed)/);
     } else {
       test.info().annotations.push({ type: "note", description: "Refresh now is ENABLED: not clicked (would start an Apify run)." });
+    }
+  });
+
+  // spec-refresh-incremental: before the click, the button says what it would start and the most
+  // it could cost. Read-only: the status is only read, and the button is never clicked.
+  test("Refresh now says what it would start and what it could cost (never clicked)", async ({
+    page,
+    context,
+  }) => {
+    const api = await apiFor(context);
+    const res = await api.get("/api/v1/listings/refresh");
+    expect(res.status()).toBe(200);
+    const body = (await res.json()) as {
+      can_refresh: boolean;
+      sources: { source: string }[];
+      plan: { sources: { source: string; label: string; will_run: boolean; usd: number }[]; total_usd: number };
+    };
+    expect(body.plan.sources.length).toBeGreaterThan(0);
+    expect(body.plan.sources[0].source).toBe("linkedin"); // the order: LinkedIn first
+
+    await page.goto("/feed");
+    await feedReady(page);
+    const button = page.getByTestId("feed-refresh-now");
+    await expect(button).toBeVisible();
+    const starts = body.plan.sources.filter((s) => s.will_run);
+    const plan = page.getByTestId("feed-refresh-plan");
+    if (body.can_refresh && starts.length > 0) {
+      await expect(plan).toBeVisible({ timeout: 30_000 });
+      await expect(plan).toContainText(/^Starts /);
+      for (const source of starts) await expect(plan).toContainText(source.label);
+    } else {
+      // Nothing would start: the button says why (disabled, with a reason) and shows no plan.
+      await expect.poll(async () => await button.isDisabled(), { timeout: 30_000 }).toBeTruthy();
+      await expect(page.getByTestId("feed-refresh-status")).not.toBeEmpty();
+      await expect(plan).toHaveCount(0);
     }
   });
 });

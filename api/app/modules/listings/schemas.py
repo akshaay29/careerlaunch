@@ -234,14 +234,64 @@ class ProviderUsage(BaseModel):
 RefreshState = Literal["none", "queued", "running", "ingesting", "succeeded", "failed", "refused"]
 
 
+RefreshSourceState = Literal[
+    "waiting", "queued", "running", "ingesting", "succeeded", "failed", "skipped"
+]
+RefreshSourceId = Literal["linkedin", "naukri", "wellfound", "unstop"]
+
+
+class RefreshSourceStatus(BaseModel):
+    """One source of the latest refresh. ``state``: ``waiting`` (not started yet), ``queued``,
+    ``running``, ``ingesting``, ``succeeded`` (``found`` items, ``added`` Listings), ``failed``
+    or ``skipped`` (``reason`` says why: ``cooldown``, ``in_progress``, ``monthly_cap``,
+    ``no_key``...; ``ran_at`` / ``next_allowed_at`` say when it last ran and may again)."""
+
+    source: RefreshSourceId
+    label: str
+    state: RefreshSourceState
+    found: int | None
+    added: int | None
+    reason: str | None
+    ran_at: datetime | None
+    next_allowed_at: datetime | None
+
+
+class RefreshPlanSource(BaseModel):
+    """What a refresh would do with one source now. ``usd`` is what it adds to the cost:
+    LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+    run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
+    says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."""
+
+    source: RefreshSourceId
+    label: str
+    usd: float
+    up_to: bool
+    will_run: bool
+    reason: str | None
+    ran_at: datetime | None
+    next_allowed_at: datetime | None
+
+
+class RefreshPlan(BaseModel):
+    """What one click would do now: each source in the order it starts, the cost of the ones
+    that would run (``total_usd``) and what is left of the month's spend cap. Sources I have
+    turned off are not in it."""
+
+    sources: list[RefreshPlanSource]
+    total_usd: float
+    budget_left_usd: float
+
+
 class RefreshStatus(BaseModel):
-    """My latest collection run and whether "Refresh now" may start.
+    """My latest refresh (all its sources as one) and whether "Refresh now" may start. The
+    fields below describe it as a whole: ``state``, the first ``run_id``, when it ``started_at``
+    and ``finished_at``, the sums ``found`` and ``added``; ``sources`` has one line per source.
 
     ``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is
     searching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or
     ``refused``. ``trigger`` is ``manual`` ("Refresh now") or ``scheduled`` (the daily run).
-    ``found`` is the number of items Apify returned, ``added`` the Listings ingested (added
-    or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
+    ``found`` is the number of items the sources returned, ``added`` the Listings ingested
+    (added or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
     ``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,
     ``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,
     ``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;
@@ -258,6 +308,8 @@ class RefreshStatus(BaseModel):
     can_refresh: bool
     blocking_reason: str | None
     next_allowed_at: datetime | None
+    sources: list[RefreshSourceStatus]
+    plan: RefreshPlan
 
 
 PersonalSourceId = Literal["naukri", "wellfound", "unstop"]
@@ -269,7 +321,11 @@ class PersonalSourceOut(BaseModel):
     ``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are
     private to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or
     ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
-    ``last_run_at`` is the last shared read."""
+    ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
+    since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
+    ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
+    continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+    failed): there may be more jobs."""
 
     source: PersonalSourceId
     label: str
@@ -282,6 +338,8 @@ class PersonalSourceOut(BaseModel):
     last_run_at: datetime | None
     last_status: str | None
     last_error: str | None
+    incremental: bool
+    hit_limit: bool
 
 
 class PersonalSourceList(BaseModel):
