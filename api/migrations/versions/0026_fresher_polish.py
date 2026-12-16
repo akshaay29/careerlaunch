@@ -5,9 +5,10 @@
   writes it; the existing hourly ``listings.quality_sweep`` (run by the new code) refines
   every row of an older ``quality_version`` (QUALITY_VERSION 2: contract titles and this
   marker), so nothing is scheduled or enqueued here.
-* ``listings_job_type_check`` adds ``contract`` (a contract title is never an internship).
-  Dropped and re-added ``NOT VALID``, then validated (``VALIDATE`` takes only a SHARE UPDATE
-  EXCLUSIVE lock; every existing value is still allowed).
+* ``listings_job_type_check`` adds ``contract``. Dropped and re-added ``NOT VALID``, then
+  validated. The ALTER holds an ACCESS EXCLUSIVE lock on ``app.listings`` for the catalog
+  change and ``VALIDATE`` scans the table; accepted, as the table is small (about 1,100 rows)
+  and ``lock_timeout`` bounds the wait.
 * ``listings_quality_pending_idx`` is rebuilt for "never refined or refined by older rules".
 * ``applications.personal_deadline`` and ``applications.follow_up_on`` (date): the Student's
   own deadline and follow-up date for a saved job.
@@ -91,7 +92,11 @@ def downgrade() -> None:
         "CREATE INDEX listings_quality_pending_idx ON app.listings (id) "
         "WHERE quality_version IS NULL"
     )
-    op.execute("UPDATE app.listings SET job_type = NULL WHERE job_type = 'contract'")
+    # Retyped rows lose their refinement too, so the older rules type them again.
+    op.execute(
+        "UPDATE app.listings SET job_type = NULL, quality_version = NULL "
+        "WHERE job_type = 'contract'"
+    )
     op.execute(
         "ALTER TABLE app.listings "
         "DROP CONSTRAINT listings_job_type_check, "
