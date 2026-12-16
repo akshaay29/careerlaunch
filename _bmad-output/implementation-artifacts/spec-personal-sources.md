@@ -251,6 +251,39 @@ The downgrade refuses while a personal-source Listing is pinned, then removes th
 - A consultant's Naukri post is labelled "<company> (consultant)"; it will not fingerprint-
   match the real employer's posting.
 
+### Review round (PR #44)
+
+- **Contact data**: every text field (title, company, location, pay) is scrubbed, not just
+  the description; an item whose title is empty after scrubbing is dropped; `email`,
+  `phone`, `mobile`, `contact` (and any value holding an address or number) leave the apply
+  URL's query. The scrubber now covers landlines with STD codes, any mobile grouping, runs of
+  9-13 digits with separators, `+`/`00`/`0091` prefixes, `(415) 555-0132`, toll-free
+  numbers, and `[at]`/`(at)`/`[dot]`/spaced/fullwidth e-mail obfuscations. Text is cut to
+  5,000 characters before any pattern or Markdown work and the e-mail local part is bounded
+  (a 20k hostile run stays well under 0.5 s). Tests check literal digits and addresses, and
+  stored Naukri and Wellfound rows.
+- **Sweep**: owners already run in the slot (and owners resting after
+  `charge_below_minimum`) are excluded in SQL before the 500 limit, so nobody starves. A gate
+  refusal (`in_progress`, `cooldown`) does not use up the slot. No role titles is a
+  `refused` / `no_preferences` run under the slot key, shown in Settings.
+- **Expiry**: a personal row also expires when its Student no longer has that Source on, or
+  after 30 days unseen whatever the runs ("save, turn off, unsave" no longer leaves it
+  forever). The poll and the Unstop ingest read the toggle `FOR SHARE` in the ingest
+  transaction, so a toggle-off cannot be undone by a late commit.
+- **Unstop**: a Student who turns it on is served by an extra read within about an hour
+  (`personal_sources.last_served_at`; extra reads keep no pass row). "Last checked" is that
+  Student's own last service. Students are served least recently served first. A read is not
+  started with under 60 s of drain left; a failed or partial read is a failed pass (pages
+  read are still served) and is retried after an hour, never counted as the slot.
+  Registration closing at exactly 00:00 IST ends the previous day; naive times are IST.
+  Pay in an unknown unit is not shown; no place and not remote leaves the location empty.
+- **Hints**: the new entry-level phrases never let "Lead" give way; bare "LDP" is not a hint.
+- **Boards**: 11 boards named by their slug got display names.
+- **Migration 0027 downgrade** keeps the seeded boards (an admin may own the same rows) and
+  clears deferred Procrastinate jobs of the personal tasks.
+- **Settings**: every refusal reason has a plain text; the estimate is compared with the
+  Student's monthly cap. The e2e aborts any non-GET to the personal-sources API.
+
 ## Verification
 
 - CI run 49779331690 green (api pytest incl. `test_personal_sources_db.py`,

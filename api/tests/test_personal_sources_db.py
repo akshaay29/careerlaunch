@@ -389,7 +389,10 @@ async def test_the_sweep_skips_a_slot_already_run_and_rolls_over(
 
 
 async def test_students_already_done_never_crowd_out_the_rest(
-    accounts: AccountFactory, runs_db: RunsDb, monkeypatch: pytest.MonkeyPatch
+    accounts: AccountFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(personal, "SWEEP_BATCH", 2)
     owners = [await make_student(accounts, runs_db) for _ in range(3)]
@@ -450,7 +453,11 @@ async def test_no_role_titles_is_a_refused_run_shown_in_settings(
 
 @pytest.mark.parametrize(("days_ago", "rests"), [(6, True), (8, False)])
 async def test_the_below_minimum_rest_lasts_seven_days_per_student_and_source(
-    days_ago: int, rests: bool, accounts: AccountFactory, runs_db: RunsDb
+    days_ago: int,
+    rests: bool,
+    accounts: AccountFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
 ) -> None:
     resting = await make_student(accounts, runs_db)
     other = await make_student(accounts, runs_db)
