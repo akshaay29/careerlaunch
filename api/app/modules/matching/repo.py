@@ -5,7 +5,7 @@
 import uuid
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
@@ -274,6 +274,8 @@ class FeedFilters:
     max_experience_years: int | None = None
     hide_unstated_experience: bool = False
     batch_year: int | None = None
+    # spec-feed-ux: only Listings first seen after this ("New only").
+    new_since: datetime | None = None
 
 
 NO_FILTERS = FeedFilters()
@@ -330,6 +332,8 @@ def _filtered(filters: FeedFilters, listing: Any = Listing) -> list[Any]:
                 listing.eligible_batches.any(filters.batch_year),
             )
         )
+    if filters.new_since is not None:
+        clauses.append(listing.first_seen_at > filters.new_since)
     return clauses
 
 
@@ -483,6 +487,62 @@ async def count_below(
         )
     )
     return int((await session.execute(stmt)).scalar_one())
+
+
+async def scored_listings(
+    session: AsyncSession, owner_id: uuid.UUID
+) -> list[tuple[Listing, str, int]]:
+    """Every stored score of the owner that the feed could show (visible, unexpired: the
+    same guard as :func:`feed_page`), with its Listing and Source label, in one query: the
+    facet counts' set (spec-feed-ux). Bounded by the candidate cap (500) plus the owner's
+    manual Listings; the deferred columns (``search_doc``, descriptions) are not loaded."""
+    stmt = (
+        select(Listing, Source.label, MatchScore.score)
+        .select_from(MatchScore)
+        .join(Listing, Listing.id == MatchScore.listing_id)
+        .join(Source, Source.id == Listing.source)
+        .where(MatchScore.owner_id == owner_id, *_shown(owner_id))
+        .execution_options(populate_existing=True)
+    )
+    rows = (await session.execute(stmt)).all()
+    return [(listing, label, int(value)) for listing, label, value in rows]
+
+
+# --------------------------------------------------------------------------- feed visits
+# spec-feed-ux: "new since your last visit". A visit more than ``gap`` after the last one
+# starts a new session: its baseline becomes the previous visit's last activity. Within a
+# session the baseline stays, so "New" badges survive reloads. The first visit ever sets the
+# baseline to now (nothing is new). ``now()``: one reading per statement.
+_RECORD_VISIT = text(
+    """
+    INSERT INTO match_state (owner_id, feed_last_visit_at, feed_new_since)
+    VALUES (:owner_id, now(), now())
+    ON CONFLICT (owner_id) DO UPDATE SET
+        feed_new_since = CASE
+            WHEN match_state.feed_last_visit_at IS NULL THEN EXCLUDED.feed_new_since
+            WHEN EXCLUDED.feed_last_visit_at - match_state.feed_last_visit_at
+                 > CAST(:gap AS interval)
+            THEN match_state.feed_last_visit_at
+            ELSE COALESCE(match_state.feed_new_since, match_state.feed_last_visit_at)
+        END,
+        feed_last_visit_at = EXCLUDED.feed_last_visit_at
+    RETURNING feed_new_since
+    """
+)
+
+
+async def record_feed_visit(
+    session: AsyncSession, owner_id: uuid.UUID, *, gap: timedelta
+) -> datetime:
+    """Record a feed visit now; returns the "new since" baseline of this visit."""
+    row = await session.execute(_RECORD_VISIT, {"owner_id": owner_id, "gap": gap})
+    return row.scalar_one()
+
+
+async def feed_new_since(session: AsyncSession, owner_id: uuid.UUID) -> datetime | None:
+    """The owner's current "new since" baseline; None before the first recorded visit."""
+    stmt = select(MatchState.feed_new_since).where(MatchState.owner_id == owner_id)
+    return (await session.execute(stmt)).scalar_one_or_none()
 
 
 # --------------------------------------------------------------------------- breakdowns (3.4)

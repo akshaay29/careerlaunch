@@ -578,6 +578,11 @@ class FeedPage:
     queued: bool = False
     # The level filters applied (Preferences with the request's overrides).
     level_filter: "LevelFilter | None" = None
+    # spec-feed-ux: the "new since your last visit" baseline (None before any visit), the
+    # facet counts (first page, when asked), and whether a visit was written (commit it).
+    new_since: datetime | None = None
+    facets: "FeedFacets | None" = None
+    visited: bool = False
 
     @property
     def hidden_below_threshold(self) -> bool:
@@ -773,6 +778,8 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
         return False
     if not _level_matches(item, filters):
         return False
+    if filters.new_since is not None and not listing.first_seen_at > filters.new_since:
+        return False
     return not filters.remote or any(
         _contains(text, word)
         for word in repo.REMOTE_WORDS
@@ -835,6 +842,114 @@ def collapse_duplicates(
     return kept
 
 
+# --------------------------------------------------------------------------- facets (feed UX)
+# spec-feed-ux: how many cards each filter control would give, counted with the Python twins
+# of the feed's SQL (``matches_filters``, ``collapse_duplicates``) over the Student's whole
+# visible scored set, so a count always equals what the feed would show for that choice.
+
+# A visit this long after the previous one starts a new "new since" session.
+FEED_VISIT_GAP = timedelta(minutes=30)
+FACET_SOURCE_KINDS = ("ats", "aggregator", "linkedin")
+FACET_JOB_TYPES = ("internship", "full_time")
+FACET_EXPERIENCE: tuple[ExperienceChoice, ...] = ("any", "0", "1", "2", "3")
+
+
+@dataclass(frozen=True)
+class FeedFacets:
+    """Card counts per control value, each with every OTHER active filter, the threshold
+    rule and the duplicate collapse unchanged. ``total``: the cards of the current filters.
+    ``batch`` / ``new``: with that toggle on (None without a graduation year / visit).
+    ``batch_named``: current cards (batch toggle off) that name a graduation batch: the only
+    ones the batch toggle can act on. ``stated``: with "hide unstated" on."""
+
+    total: int
+    source_kinds: dict[str, int]
+    job_types: dict[str, int]
+    experience: dict[str, int]
+    remote: int
+    stated: int
+    batch: int | None
+    batch_named: int
+    new: int | None
+
+
+def count_cards(
+    items: list[listings_service.BrowseItem],
+    scored: dict[uuid.UUID, int],
+    filters: FeedFilters,
+    *,
+    min_score: int | None,
+    pinned: frozenset[uuid.UUID] | set[uuid.UUID] = frozenset(),
+) -> int:
+    """How many cards the feed shows for ``filters`` over ``items`` (the twin of
+    ``repo.feed_page`` without paging)."""
+    matching = [
+        item
+        for item in items
+        if matches_filters(item, filters)
+        and (min_score is None or scored[item.listing.id] >= min_score)
+    ]
+    return len(collapse_duplicates(matching, scored, min_score=min_score, pinned=pinned))
+
+
+def feed_facets(
+    items: list[listings_service.BrowseItem],
+    scored: dict[uuid.UUID, int],
+    filters: FeedFilters,
+    *,
+    min_score: int | None,
+    pinned: frozenset[uuid.UUID] | set[uuid.UUID] = frozenset(),
+    sources_by_kind: dict[str, tuple[str, ...]],
+    batch_year: int | None,
+    new_since: datetime | None,
+) -> FeedFacets:
+    """The facet counts of ``filters`` (the applied ones, level filters included) over
+    ``items``, every item scored in ``scored``. ``batch_year`` is the Student's graduation
+    year (the batch toggle's value) and ``new_since`` the visit baseline."""
+
+    def count(**changes: object) -> int:
+        return count_cards(
+            items,
+            scored,
+            dataclasses.replace(filters, **changes),  # type: ignore[arg-type]
+            min_score=min_score,
+            pinned=pinned,
+        )
+
+    named = sum(
+        1
+        for item in items
+        if item.listing.eligible_batches
+        and matches_filters(item, dataclasses.replace(filters, batch_year=None))
+        and (min_score is None or scored[item.listing.id] >= min_score)
+    )
+    return FeedFacets(
+        total=count(),
+        # A kind with no Source id (not seeded) can match nothing.
+        source_kinds={
+            kind: count(sources=sources_by_kind[kind]) if sources_by_kind.get(kind) else 0
+            for kind in FACET_SOURCE_KINDS
+        },
+        job_types={value: count(job_types=(value,)) for value in FACET_JOB_TYPES},
+        experience={
+            value: count(max_experience_years=None if value == "any" else int(value))
+            for value in FACET_EXPERIENCE
+        },
+        remote=count(remote=True),
+        stated=count(hide_unstated_experience=True),
+        batch=count(batch_year=batch_year) if batch_year is not None else None,
+        batch_named=named,
+        new=count(new_since=new_since) if new_since is not None else None,
+    )
+
+
+async def _sources_by_kind(session: AsyncSession) -> dict[str, tuple[str, ...]]:
+    kinds: dict[str, list[str]] = {}
+    for source in await listings_service.list_sources(session):
+        kinds.setdefault(source.kind, []).append(source.id)
+    return {kind: tuple(ids) for kind, ids in kinds.items()}
+
+
 async def _needs_priority_mark(session: AsyncSession, owner_id: uuid.UUID) -> bool:
     """Whether the provisional feed should mark the Student stale on the ``priority`` queue.
 
@@ -865,8 +980,16 @@ async def feed(
     filters: FeedFilters = NO_FILTERS,
     sort: FeedSort = "score",
     levels: LevelOverrides = NO_OVERRIDES,
+    new_only: bool = False,
+    include_facets: bool = False,
+    record_visit: bool = False,
 ) -> FeedPage:
     """The Student's ranked feed (Story 3.3). Never commits.
+
+    spec-feed-ux: ``record_visit`` (first page only, Students with a scoring setup) records
+    a feed visit (``visited``; the caller commits) and returns its "new since" baseline;
+    otherwise the stored baseline is read. ``new_only`` keeps Listings first seen after it
+    (none before any visit). ``include_facets`` (first page only) adds ``facets``.
 
     The experience and batch filters (spec-experience-and-batch-filter) come from the
     Student's Preferences with ``levels`` on top (:func:`level_filter`), are added to
@@ -908,6 +1031,19 @@ async def feed(
     if not has_scoring_setup(skill_profile, preferences):
         return FeedPage("setup_needed", threshold, [], None, level_filter=level)
 
+    visited = record_visit and after is None
+    if visited:
+        new_since: datetime | None = await repo.record_feed_visit(
+            session, owner_id, gap=FEED_VISIT_GAP
+        )
+    else:
+        new_since = await repo.feed_new_since(session, owner_id)
+    if new_only:
+        # Before any visit nothing is new.
+        filters = dataclasses.replace(filters, new_since=new_since or utcnow())
+    want_facets = include_facets and after is None
+    batch_year = preferences.batch_year if preferences is not None else None
+
     min_score = None if show_below_threshold else threshold
     rows = await repo.feed_page(
         session,
@@ -940,6 +1076,22 @@ async def feed(
             if show_below_threshold or after is not None
             else await repo.count_below(session, owner_id, below=threshold, filters=filters)
         )
+        facets = None
+        if want_facets:
+            stored = await repo.scored_listings(session, owner_id)
+            items = [listings_service.BrowseItem(listing, label) for listing, label, _ in stored]
+            facets = feed_facets(
+                items,
+                {listing.id: value for listing, _, value in stored},
+                filters,
+                min_score=min_score,
+                pinned=await repo.viewer_pinned_ids(
+                    session, owner_id, [listing.id for listing, _, _ in stored]
+                ),
+                sources_by_kind=await _sources_by_kind(session),
+                batch_year=batch_year,
+                new_since=new_since,
+            )
         return FeedPage(
             "ready",
             threshold,
@@ -947,6 +1099,9 @@ async def feed(
             next_cursor,
             hidden_below_threshold_count=hidden,
             level_filter=level,
+            new_since=new_since,
+            facets=facets,
+            visited=visited,
         )
 
     # Provisional: no stored score yet. Score the newest candidates now; store nothing.
@@ -964,14 +1119,13 @@ async def feed(
     scored = {
         c.listing_id: score(profile, _scoring_listing(c.scoring), weights)[0] for c in candidates
     }
-    matching = [
-        item
-        for item in await listings_service.visible_items(session, owner_id, scored)
-        if matches_filters(item, filters)
-    ]
+    visible = await listings_service.visible_items(session, owner_id, scored)
+    matching = [item for item in visible if matches_filters(item, filters)]
     # One card per duplicate posting (spec-feed-quality), as the stored feed does.
     pinned = await repo.viewer_pinned_ids(
-        session, owner_id, [item.listing.id for item in matching]
+        session,
+        owner_id,
+        [item.listing.id for item in (visible if want_facets else matching)],
     )
     min_score = None if show_below_threshold else threshold
     shown = collapse_duplicates(
@@ -1013,4 +1167,20 @@ async def feed(
         hidden_below_threshold_capped=over_cap and hidden > 0,
         queued=queued,
         level_filter=level,
+        new_since=new_since,
+        facets=(
+            feed_facets(
+                visible,
+                scored,
+                filters,
+                min_score=min_score,
+                pinned=pinned,
+                sources_by_kind=await _sources_by_kind(session),
+                batch_year=batch_year,
+                new_since=new_since,
+            )
+            if want_facets
+            else None
+        ),
+        visited=visited,
     )

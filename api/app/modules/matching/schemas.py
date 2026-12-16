@@ -1,6 +1,7 @@
 """matching.schemas: the Match Score breakdown (AD-9) and API DTOs."""
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -135,6 +136,53 @@ class FeedLevelFilter(BaseModel):
     batch_year: int | None
 
 
+class FeedSourceKindCounts(BaseModel):
+    ats: int = Field(ge=0)
+    aggregator: int = Field(ge=0)
+    linkedin: int = Field(ge=0)
+
+
+class FeedJobTypeCounts(BaseModel):
+    internship: int = Field(ge=0)
+    full_time: int = Field(ge=0)
+
+
+class FeedExperienceCounts(BaseModel):
+    any: int = Field(ge=0)
+    fresher: int = Field(ge=0, description="experience=0")
+    up_to_1: int = Field(ge=0, description="experience=1")
+    up_to_2: int = Field(ge=0, description="experience=2")
+    up_to_3: int = Field(ge=0, description="experience=3")
+
+
+class FeedFacets(BaseModel):
+    """How many cards each filter control would give (spec-feed-ux). Every count keeps all
+    the OTHER active filters, the threshold rule (or ``show_below_threshold``) and the
+    duplicate collapse exactly as the cards do, and changes only that one control:
+
+    * ``source_kinds``: only that kind of Source (``ats`` = company career sites,
+      ``aggregator`` = remote job boards, ``linkedin``);
+    * ``job_types``: only that job type; ``experience``: that experience bucket;
+    * ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my
+      batch; null without a graduation year), ``new`` (only Listings new since my last
+      visit; null before my first visit): with that toggle on;
+    * ``batch_named``: current cards (batch toggle off) that name a graduation batch (the
+      batch toggle can only hide those; 0 = it changes nothing);
+    * ``total``: the cards of the current filters.
+
+    A control with a count of 0 can match nothing for me right now."""
+
+    total: int = Field(ge=0)
+    source_kinds: FeedSourceKindCounts
+    job_types: FeedJobTypeCounts
+    experience: FeedExperienceCounts
+    remote: int = Field(ge=0)
+    stated: int = Field(ge=0)
+    batch: int | None = Field(ge=0)
+    batch_named: int = Field(ge=0)
+    new: int | None = Field(ge=0)
+
+
 class Feed(BaseModel):
     """My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest
     ``first_seen_at``).
@@ -169,3 +217,8 @@ class Feed(BaseModel):
     items: list[FeedItem]
     next_cursor: str | None
     level_filter: FeedLevelFilter
+    # spec-feed-ux. ``new_since``: a card is new when its ``first_seen_at`` is after this
+    # (null before my first recorded visit: nothing is new). ``facets``: with
+    # ``include_facets`` on the first page only, else null.
+    new_since: datetime | None = None
+    facets: FeedFacets | None = None

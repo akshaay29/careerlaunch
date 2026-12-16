@@ -20,8 +20,12 @@ from app.core.jobs import drain_priority_after_response
 from app.modules.matching import service
 from app.modules.matching.schemas import (
     Feed,
+    FeedExperienceCounts,
+    FeedFacets,
     FeedItem,
+    FeedJobTypeCounts,
     FeedLevelFilter,
+    FeedSourceKindCounts,
     ListingMatch,
     MatchScoreItem,
     MatchScores,
@@ -145,6 +149,9 @@ async def get_feed(
     experience: service.ExperienceChoice | None = None,
     hide_unstated_experience: bool | None = None,
     batch_filter: bool | None = None,
+    new_only: bool = False,
+    include_facets: bool = False,
+    record_visit: bool = False,
 ) -> Feed:
     """My Listings ranked by Match Score, best first. Only Listings I can see that have not
     expired; those under my threshold only with ``show_below_threshold``. Before my scores are
@@ -165,7 +172,14 @@ async def get_feed(
     for at most that many years plus those that state none, ``any`` turns it off;
     ``hide_unstated_experience`` hides Listings that state no experience;
     ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
-    (Preferences ``batch_year``; Listings that name no batch stay)."""
+    (Preferences ``batch_year``; Listings that name no batch stay).
+
+    "New since your last visit": ``record_visit`` (the feed page's first page; ignored with
+    a cursor) records this visit. A visit more than 30 minutes after the previous one
+    starts a new session whose baseline ``new_since`` is the previous visit; within a
+    session it stays, and the first visit ever sees nothing as new. ``new_only`` keeps
+    Listings first seen after ``new_since``. ``include_facets`` (first page only) adds the
+    filter counts (``facets``)."""
     page = await service.feed(
         session,
         actor.id,
@@ -184,9 +198,13 @@ async def get_feed(
             hide_unstated_experience=hide_unstated_experience,
             batch_filter=batch_filter,
         ),
+        new_only=new_only,
+        include_facets=include_facets,
+        record_visit=record_visit,
     )
-    if page.queued:
+    if page.queued or page.visited:
         await session.commit()
+    if page.queued:
         background.add_task(drain_priority)
     return Feed(
         state=page.state,
@@ -205,6 +223,28 @@ async def get_feed(
         ],
         next_cursor=page.next_cursor,
         level_filter=_level_filter(page.level_filter),
+        new_since=page.new_since,
+        facets=_facets(page.facets),
+    )
+
+
+def _facets(facets: service.FeedFacets | None) -> FeedFacets | None:
+    if facets is None:
+        return None
+    exp = facets.experience
+    return FeedFacets(
+        total=facets.total,
+        source_kinds=FeedSourceKindCounts(**facets.source_kinds),
+        job_types=FeedJobTypeCounts(**facets.job_types),
+        experience=FeedExperienceCounts(
+            any=exp["any"], fresher=exp["0"], up_to_1=exp["1"], up_to_2=exp["2"],
+            up_to_3=exp["3"],
+        ),
+        remote=facets.remote,
+        stated=facets.stated,
+        batch=facets.batch,
+        batch_named=facets.batch_named,
+        new=facets.new,
     )
 
 
