@@ -24,11 +24,14 @@ import {
   blockInfo,
   doneMessage,
   failureMessage,
+  hasSourceLines,
   inFlightPollDelay,
   isInFlight,
   msUntil,
+  planText,
   progressLabel,
   refusalMessage,
+  sourceLine,
   statusFailure,
   trackState,
 } from "@/lib/refresh";
@@ -291,7 +294,19 @@ export function RefreshButton({
       ? blockInfo(status.blocking_reason, status.next_allowed_at, now)
       : null;
   // A run in flight shows its progress; once it ends here, how it ended.
-  const progress = inFlight ? progressLabel(status) : (finished?.text ?? null);
+  const several = hasSourceLines(status);
+  const progress = inFlight
+    ? several
+      ? "Collecting from your sources…"
+      : progressLabel(status)
+    : (finished?.text ?? null);
+  // One line per source while the click runs and once it ends here; before a click, what it
+  // would start and the most it could cost.
+  const lines = status !== null && several && (inFlight || finished !== null) ? status.sources : [];
+  const plan =
+    status !== null && !inFlight && status.can_refresh && !starting
+      ? planText(status.plan, now)
+      : null;
   const succeeded = !inFlight && finished?.ok === true;
   const running = starting || inFlight;
   const disabled =
@@ -381,6 +396,26 @@ export function RefreshButton({
           </>
         ) : null}
       </p>
+      {lines.length > 0 ? (
+        <ul
+          className="space-y-0.5 text-xs text-muted-foreground sm:text-right"
+          data-testid="feed-refresh-sources"
+        >
+          {lines.map((line) => (
+            <li key={line.source} data-testid={`feed-refresh-source-${line.source}`}>
+              {sourceLine(line, now)}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {plan ? (
+        <p
+          className="max-w-xs text-xs text-muted-foreground sm:text-right"
+          data-testid="feed-refresh-plan"
+        >
+          {plan}
+        </p>
+      ) : null}
     </div>
   );
 }

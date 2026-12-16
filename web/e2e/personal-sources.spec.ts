@@ -4,7 +4,14 @@
 import { apiFor } from "./support/auth";
 import { expect, test } from "./support/fixtures";
 
-type Source = { source: string; label: string; enabled: boolean; paid: boolean };
+type Source = {
+  source: string;
+  label: string;
+  enabled: boolean;
+  paid: boolean;
+  incremental: boolean;
+  hit_limit: boolean;
+};
 
 test.describe("personal sources", () => {
   // Guard: this spec must never change a toggle. Any write to the personal-sources API from
@@ -47,6 +54,12 @@ test.describe("personal sources", () => {
       const toggle = page.getByTestId(`personal-source-${source.source}-switch`);
       await expect(toggle).toHaveAttribute("aria-checked", String(source.enabled));
       await expect(row.getByText(source.paid ? /costs money/ : /^Free:/)).toBeVisible();
+    }
+    // Only new jobs are paid for: Naukri and Wellfound are incremental, Unstop is not.
+    for (const source of sources) {
+      expect(source.incremental).toBe(source.source !== "unstop");
+      const note = page.getByTestId(`personal-source-${source.source}-hit-limit`);
+      await expect(note).toHaveCount(source.enabled && source.hit_limit ? 1 : 0);
     }
     await expect(page.getByTestId("personal-sources-estimate")).toContainText(/about \$\d+\.\d{2} a month/);
 

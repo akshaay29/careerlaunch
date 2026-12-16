@@ -89,7 +89,7 @@ export function RefreshCard() {
   return (
     <DashboardCard title="Fresh jobs" icon={RefreshCw} testId="dashboard-refresh">
       <p className="text-sm text-muted-foreground">
-        Collect new LinkedIn Listings for your Preferences on your own Apify account.
+        Collect new Listings from LinkedIn and every other source you have turned on, for your Preferences, on your own Apify account.
       </p>
       {status === undefined ? (
         <div role="status" className="flex flex-col gap-2" data-card-loading="">

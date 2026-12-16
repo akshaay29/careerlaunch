@@ -5,7 +5,9 @@ import { test } from "node:test";
 import {
   SETTINGS_JOB_SOURCES_PATH,
   cadenceText,
+  HIT_LIMIT_NOTE,
   costNote,
+  hitLimitNote,
   lastRunLine,
   capNote,
   monthlyEstimate,
@@ -40,6 +42,8 @@ test("personal sources: a paid source says it costs money on your key; Unstop is
   const paid = costNote(naukri);
   assert.match(paid, /your own Apify key/);
   assert.match(paid, /costs money/);
+  assert.match(paid, /at most about \$0\.02 a run/);
+  assert.match(paid, /only new jobs are paid for/);
   assert.match(paid, /\$0\.02 a run/);
   assert.match(paid, /\$1\.26 a month/);
   assert.match(costNote(unstop), /^Free/);
@@ -94,4 +98,12 @@ test("personal sources: refusals and the last run explain themselves", () => {
     lastRunLine({ last_status: "succeeded", last_error: null, last_run_at: "2026-12-16T06:30:00Z" }),
     "Last checked 16 Dec, 12:00.",
   );
+});
+
+test("personal sources: a run that reached its limit says there may be more jobs", () => {
+  assert.equal(hitLimitNote({ enabled: true, hit_limit: true }), HIT_LIMIT_NOTE);
+  assert.match(HIT_LIMIT_NOTE, /reached its limit; there may be more jobs/);
+  assert.equal(hitLimitNote({ enabled: true, hit_limit: false }), null);
+  assert.equal(hitLimitNote({ enabled: false, hit_limit: true }), null);
+  assert.equal(hitLimitNote({ enabled: true }), null);
 });
