@@ -19,6 +19,7 @@ A's PRIVATE manual Listing instead.
 
 import json
 import uuid
+from datetime import date, timedelta
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -162,6 +163,8 @@ LIST_OWN: dict[str, str] = {
     "/api/v1/listings/search": "listing",
     "/api/v1/listings/manual": "listing",
     "/api/v1/applications/by-listings": "application",
+    # spec-fresher-polish: A hid their own private Listing.
+    "/api/v1/feed/hidden": "listing",
     # A's run is A's latest, so B not seeing it on the same route is meaningful.
     "/api/v1/listings/refresh": "provider run",
 }
@@ -423,9 +426,19 @@ async def world(
     application_id = added.json()["id"]
     listing_id = added.json()["listing_id"]
     noted = await client.patch(
-        f"{API_V1}/applications/{application_id}", json={"notes": A_NOTES}, headers=a[1]
+        f"{API_V1}/applications/{application_id}",
+        json={
+            "notes": A_NOTES,
+            # spec-fresher-polish: A's own dates, which B must never read or change.
+            "personal_deadline": (date.today() + timedelta(days=3)).isoformat(),
+            "follow_up_on": (date.today() + timedelta(days=1)).isoformat(),
+        },
+        headers=a[1],
     )
     assert noted.status_code == 200, noted.text
+    # A marked their own private Listing "Not interested" (GET /feed/hidden lists it).
+    hid = await client.put(f"{API_V1}/feed/hidden/{listing_id}", headers=a[1])
+    assert hid.status_code == 204, hid.text
     # A stored Match Score of A's private Listing, so the score routes have something to leak.
     db.execute(
         "INSERT INTO app.match_scores (owner_id, listing_id, score, breakdown, algo_version, "
@@ -471,6 +484,9 @@ async def _a_still_has_everything(client: AsyncClient, world: World) -> None:
     assert app_resp.status_code == 200
     body = app_resp.json()
     assert body["status"] == "saved" and body["notes"] == A_NOTES
+    assert body["personal_deadline"] is not None and body["follow_up_on"] is not None
+    hidden = (await client.get(f"{API_V1}/feed/hidden", headers=headers)).text
+    assert world.ids["listing"] in hidden
     listing = await client.get(f"{API_V1}/listings/{world.ids['listing']}", headers=headers)
     assert listing.status_code == 200
     resumes = (await client.get(f"{API_V1}/resumes", headers=headers)).text

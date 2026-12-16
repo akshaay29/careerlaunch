@@ -559,3 +559,23 @@ async def test_migration_0026_round_trip_keeps_data(
         (application,),
     ) == [(None, None)]
     assert db.execute("SELECT count(*) FROM app.listing_dismissals") == [(0,)]
+
+
+async def test_another_students_unhide_never_touches_my_hidden_job(
+    client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student,
+    other_student: Student,
+) -> None:
+    """B's DELETE on a shared pool job that A hid is B's own no-op (204); A's row stays."""
+    await ingest(engine, [draft(1)])
+    shared = db.id_of("job-1")
+    owner, headers = student
+    other, other_headers = other_student
+    assert (await client.put(f"{HIDDEN}/{shared}", headers=headers)).status_code == 204
+    assert (await client.delete(f"{HIDDEN}/{shared}", headers=other_headers)).status_code == 204
+    assert db.execute(
+        "SELECT owner_id FROM app.listing_dismissals WHERE listing_id = %s", (shared,)
+    ) == [(owner,)]
+    listed = (await client.get(HIDDEN, headers=headers)).json()["items"]
+    assert [item["listing_id"] for item in listed] == [str(shared)]
+    assert (await client.get(HIDDEN, headers=other_headers)).json()["items"] == []
+    assert other != owner
