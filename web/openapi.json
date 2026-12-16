@@ -1727,7 +1727,7 @@
           "provider-keys"
         ],
         "summary": "Add Provider Key",
-        "description": "Validate the token with Apify, then store it encrypted under a label. Never returned.",
+        "description": "Validate the token with Apify, then store it encrypted under a label. Never returned.\nApify is called with no database transaction open.",
         "operationId": "addProviderKey",
         "requestBody": {
           "content": {
@@ -1846,7 +1846,7 @@
         "tags": [
           "provider-keys"
         ],
-        "summary": "Delete Provider Key",
+        "summary": "Remove Provider Key",
         "description": "Remove a key. Its past runs keep their cost, with no key.",
         "operationId": "removeProviderKey",
         "security": [
