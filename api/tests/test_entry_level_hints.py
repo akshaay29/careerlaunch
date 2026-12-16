@@ -1,7 +1,7 @@
 """spec-personal-sources C: "early career(s)", "new college graduate" / "new grad",
 "university graduate" and "leadership development program" are entry-level hints in the
-relevance filter (a junior marker that lets "lead" give way) and in the experience extractor
-(title, description and the source's own label). Pure: no database."""
+experience extractor (title, description and the source's own label). They never let "Lead"
+give way in the relevance filter, and a bare "LDP" is not a hint. Pure: no database."""
 
 import pytest
 
@@ -32,14 +32,19 @@ def test_entry_titles_pass_relevance_in_india(title: str) -> None:
 @pytest.mark.parametrize(
     "title",
     [
-        "Tech Lead - Early Careers Program",
-        "Team Lead, New College Graduate Program",
+        "Early Careers Program Lead",
+        "Early Career Program Lead",
+        "Lead Engineer, LDP Protocol",
         "Engineering Lead (Leadership Development Program)",
     ],
 )
-def test_entry_hint_lets_lead_give_way(title: str) -> None:
-    assert not relevance.is_too_senior(title)
-    assert relevance.senior_marker(title) is None
+def test_entry_hints_never_override_lead(title: str) -> None:
+    assert relevance.is_too_senior(title)
+
+
+@pytest.mark.parametrize("title", ["Software Engineer (LDP)", "LDP Protocol Engineer"])
+def test_bare_ldp_is_not_a_hint(title: str) -> None:
+    assert experience(title) == (None, None)
 
 
 @pytest.mark.parametrize(

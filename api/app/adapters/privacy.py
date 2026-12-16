@@ -8,6 +8,7 @@ and phone numbers from description text before it becomes an excerpt or search l
 
 import re
 from typing import Any
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
 
 # Field names (case-insensitive) that hold contact data in the actors' output.
 CONTACT_FIELDS: frozenset[str] = frozenset(
@@ -27,11 +28,31 @@ CONTACT_FIELDS: frozenset[str] = frozenset(
 # Any key starting with this (recruiterName, recruiter_email, recruiterProfile, ...).
 CONTACT_PREFIXES: tuple[str, ...] = ("recruiter",)
 
-_EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+# Text longer than this is cut BEFORE any pattern runs (an excerpt is 500 characters; the
+# cut bounds the work on a hostile item).
+MAX_SCRUB_CHARS = 5000
+
+_AT = r"(?:\s{0,3}@\s{0,3}|\uff20|\s{0,3}[\[({]\s{0,2}at\s{0,2}[\])}]\s{0,3})"
+_DOT = r"(?:\.|\s{0,3}[\[({]\s{0,2}dot\s{0,2}[\])}]\s{0,3})"
+# An e-mail address, also written "name [at] host [dot] com", "name (at) host", "name @ host"
+# or with a fullwidth at sign. The local part is bounded (RFC 5321: 64).
+_EMAIL = re.compile(
+    rf"[\w.+-]{{1,64}}{_AT}[\w-]{{1,63}}(?:{_DOT}[\w-]{{1,63}}){{1,6}}", re.IGNORECASE
+)
+# A phone number: 9 to 13 digits, grouped any way with spaces, dots, dashes or brackets
+# (mobiles "98765 43210", "987 654 3210"; landlines "080-12345678", "(080) 2345 6789";
+# toll-free "1800 123 4567"; "(415) 555-0132"), optionally after "+" or "00" ("+91",
+# "0091").
+_PHONE = re.compile(
+    r"(?<![\w+])(?:(?:\+|\b00)\s?)?\(?\d(?:[\s().-]{0,3}\d){8,12}(?!\d)"
+)
 # An Indian mobile number (optionally +91 / 0 first) or any number written with a leading +.
 _INDIAN_MOBILE = re.compile(r"(?<![\w+])(?:\+?91[\s-]?|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")
 _INTERNATIONAL = re.compile(r"(?<![\w+])\+\d{1,3}[\s.-]?\(?\d{1,4}\)?(?:[\s.-]?\d{2,4}){2,4}(?!\d)")
+_PATTERNS = (_EMAIL, _INTERNATIONAL, _PHONE, _INDIAN_MOBILE)
 _LEFT_EMPTY = re.compile(r"[ \t]{2,}")
+# Query parameters that carry contact data in an apply link.
+_CONTACT_PARAM = re.compile(r"e-?mail|phone|mobile|contact|whatsapp|tel", re.IGNORECASE)
 
 
 def is_contact_field(key: object) -> bool:
@@ -51,19 +72,66 @@ def strip_contacts(value: Any) -> Any:
     return value
 
 
+def clip(text: str, limit: int = MAX_SCRUB_CHARS) -> str:
+    """``text`` cut to ``limit`` characters (before any pattern or Markdown work)."""
+    return text[:limit] if len(text) > limit else text
+
+
 def scrub_contacts(text: str) -> str:
-    """``text`` without e-mail addresses or phone numbers."""
+    """``text`` (cut to :data:`MAX_SCRUB_CHARS`) without e-mail addresses or phone numbers."""
     if not text:
         return text
-    text = _EMAIL.sub(" ", text)
-    text = _INTERNATIONAL.sub(" ", text)
-    text = _INDIAN_MOBILE.sub(" ", text)
+    text = clip(text)
+    for pattern in _PATTERNS:
+        text = pattern.sub(" ", text)
     return _LEFT_EMPTY.sub(" ", text).strip()
+
+
+def scrub_line(value: str) -> str:
+    """A one-line field (title, company, location, pay) without contact data, its leftover
+    separators trimmed."""
+    text = scrub_contacts(value)
+    text = re.sub(r"\s*([,|/:;-])(\s*[,|/:;-])+", r"\1", text)
+    return text.strip(" ,|/:;-\t")
+
+
+LINE_FIELDS: tuple[str, ...] = ("title", "company_raw", "location_raw", "salary")
+
+
+def scrub_fields(fields: dict[str, Any]) -> dict[str, Any] | None:
+    """A draft's fields without contact data: the one-line fields scrubbed (:func:`scrub_line`),
+    the description scrubbed, the link cleaned (:func:`clean_url`). None when the title is
+    empty afterwards (the item is dropped)."""
+    out = dict(fields)
+    for name in LINE_FIELDS:
+        if isinstance(out.get(name), str):
+            out[name] = scrub_line(out[name])
+    if isinstance(out.get("description"), str):
+        out["description"] = scrub_contacts(out["description"])
+    if isinstance(out.get("url"), str):
+        out["url"] = clean_url(out["url"])
+    if not out.get("title"):
+        return None
+    return out
 
 
 def has_contact(text: str) -> bool:
     """Whether ``text`` still holds an e-mail address or a phone number (tests, checks)."""
-    return bool(_EMAIL.search(text) or _INTERNATIONAL.search(text) or _INDIAN_MOBILE.search(text))
+    return any(pattern.search(text) for pattern in _PATTERNS)
+
+
+def clean_url(url: str) -> str:
+    """``url`` without query parameters that name or hold contact data (``email=``,
+    ``phone=``, ``mobile=``, ``contact=``, or any value with an address or number)."""
+    parts = urlsplit(url)
+    if not parts.query:
+        return url
+    kept = [
+        (key, value)
+        for key, value in parse_qsl(parts.query, keep_blank_values=True)
+        if not _CONTACT_PARAM.search(key) and not has_contact(unquote(value))
+    ]
+    return urlunsplit(parts._replace(query=urlencode(kept)))
 
 
 _MD_IMAGE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
@@ -83,7 +151,7 @@ def markdown_to_text(value: object) -> str:
     dropped, list items as "• " lines."""
     if not isinstance(value, str) or not value:
         return ""
-    text = value.replace("\r\n", "\n")
+    text = clip(value).replace("\r\n", "\n")
     text = _MD_IMAGE.sub(" ", text)
     text = _MD_LINK.sub(r"\1", text)
     text = _MD_RULE.sub("", text)

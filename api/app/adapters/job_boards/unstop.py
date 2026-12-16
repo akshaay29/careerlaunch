@@ -21,7 +21,7 @@ from typing import Any
 from pydantic import ValidationError
 
 from app.adapters.job_boards import text as t
-from app.adapters.privacy import scrub_contacts, strip_contacts
+from app.adapters.privacy import clip, scrub_fields, strip_contacts
 from app.ports.job_board import Posting
 from app.ports.source_adapter import (
     MAX_SALARY_CHARS,
@@ -40,6 +40,22 @@ FRESHER = "fresher"
 IST = timezone(timedelta(hours=5, minutes=30))
 _GMT_OFFSET = re.compile(r"\s*GMT([+-]\d{2})(\d{2})$")
 _LAKH = 100_000
+# Raw HTML is cut to this before it becomes text (the text is cut again before scrubbing).
+MAX_DETAILS_HTML_CHARS = 20_000
+# ``pay_in`` values and the unit shown after a monthly-style amount. Any other unit (a
+# lump sum, per project, unknown) shows no pay rather than a wrong one.
+_ANNUAL = frozenset({"annually", "yearly", "annual", "per_annum", "year"})
+_PER_UNIT: dict[str, str] = {
+    "monthly": "/month",
+    "month": "/month",
+    "per_month": "/month",
+    "weekly": "/week",
+    "week": "/week",
+    "daily": "/day",
+    "day": "/day",
+    "hourly": "/hour",
+    "hour": "/hour",
+}
 
 
 def page_params(opportunity: str, page: int) -> dict[str, str]:
@@ -62,17 +78,29 @@ def unstop_page(payload: Any) -> tuple[list[Any], int]:
 
 
 def parse_when(value: Any) -> datetime | None:
-    """ISO 8601, or Unstop's "YYYY-MM-DD HH:MM:SS GMT+0530"."""
+    """ISO 8601, or Unstop's "YYYY-MM-DD HH:MM:SS GMT+0530". A time without an offset is
+    India time (Unstop is an Indian site)."""
     if not isinstance(value, str) or not value.strip():
         return None
     text = _GMT_OFFSET.sub(r"\1:\2", value.strip()).replace(" ", "T", 1)
-    return t.parse_datetime(text)
+    try:
+        when = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return t.parse_datetime(text)
+    return when if when.tzinfo is not None else when.replace(tzinfo=IST)
 
 
 def deadline_day(value: Any) -> date | None:
-    """The registration deadline as a day in India (``listings.deadline``)."""
+    """The registration deadline as the last day in India one can register
+    (``listings.deadline``). A deadline at exactly midnight India time ("2026-12-20
+    00:00:00") ends the day before: the 19th is the last day."""
     when = parse_when(value)
-    return when.astimezone(IST).date() if when is not None else None
+    if when is None:
+        return None
+    local = when.astimezone(IST)
+    if (local.hour, local.minute, local.second, local.microsecond) == (0, 0, 0, 0):
+        return local.date() - timedelta(days=1)
+    return local.date()
 
 
 def _amount(value: Any) -> int | None:
@@ -115,14 +143,17 @@ def salary_text(detail: Any) -> str:
     high = high if high is not None else low
     if low is None or high is None:
         return ""
-    if str(detail.get("pay_in") or "").casefold() in ("annually", "yearly", "annual"):
+    pay_in = str(detail.get("pay_in") or "").strip().casefold().replace(" ", "_")
+    if pay_in in _ANNUAL:
         if low == high:
             text = f"₹{_lakhs(low)}"
         else:
             text = f"₹{_lakhs(low).removesuffix(' LPA')}–{_lakhs(high)}"
-    else:
+    elif pay_in in _PER_UNIT:
         span = _grouped(low) if low == high else f"{_grouped(low)}–{_grouped(high)}"
-        text = f"₹{span}/month"
+        text = f"₹{span}{_PER_UNIT[pay_in]}"
+    else:
+        return ""
     return text[:MAX_SALARY_CHARS]
 
 
@@ -173,17 +204,17 @@ def map_item(raw: Any) -> Posting | None:
     mode = str(detail.get("type") or "").casefold()
     remote = mode in ("wfh", "remote", "work_from_home")
     locations = _locations(item, detail)
-    if mode == "hybrid":
+    if mode == "hybrid" and locations:
         locations = ["Hybrid", *locations]
-    if not locations:
-        locations = ["India"]
+    # No place and not remote: the location stays empty (never a made-up "India").
     regn = item.get("regnRequirements") if isinstance(item.get("regnRequirements"), dict) else {}
     low = _years(detail.get("min_experience"), MAX_STATED_MIN_YEARS)
     high = _years(detail.get("max_experience"), MAX_STATED_MAX_YEARS)
     if low is None or (high is not None and high < low):
         high = None
-    try:
-        draft = ListingDraft(
+    details = item.get("details")
+    fields = scrub_fields(
+        dict(
             source=UNSTOP_SOURCE,
             source_job_id=job_id,
             url=url.strip(),
@@ -191,13 +222,20 @@ def map_item(raw: Any) -> Posting | None:
             company_raw=t.company(organisation.get("name")),
             location_raw=t.join_locations(locations, remote=remote),
             job_type=_job_type(item, detail),
-            description=scrub_contacts(t.html_to_text(item.get("details"))),
+            description=clip(
+                t.html_to_text(details[:MAX_DETAILS_HTML_CHARS] if isinstance(details, str) else None)
+            ),
             posted_at=parse_when(item.get("approved_date")) or parse_when(item.get("updated_at")),
             deadline=deadline_day(regn.get("end_regn_dt")) or deadline_day(item.get("end_date")),
             salary=salary_text(detail),
             experience_min_years=low,
             experience_max_years=high,
         )
+    )
+    if fields is None:
+        return None
+    try:
+        draft = ListingDraft(**fields)
     except ValidationError:
         return None
     return Posting(draft=draft, remote=remote, entry_level=eligible_for_freshers(item))

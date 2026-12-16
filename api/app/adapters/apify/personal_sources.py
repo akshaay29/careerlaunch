@@ -33,7 +33,7 @@ from pydantic import ValidationError
 
 from app.adapters.apify.linkedin_source import check_no_credentials, clean_location
 from app.adapters.job_boards import text as t
-from app.adapters.privacy import markdown_to_text, scrub_contacts, strip_contacts
+from app.adapters.privacy import clip, markdown_to_text, scrub_contacts, scrub_fields, strip_contacts
 from app.ports.source_adapter import (
     MAX_SALARY_CHARS,
     MAX_STATED_MAX_YEARS,
@@ -132,12 +132,16 @@ def _http_url(value: Any) -> str | None:
 def excerpt_text(value: str) -> str:
     """Description text as a draft takes it: contact data removed, at most what the actor
     was asked for (the stored excerpt is cut again by ``listings.description``)."""
-    return scrub_contacts(value)[: DESCRIPTION_MAX_LENGTH * 4]
+    return scrub_contacts(clip(value))[: DESCRIPTION_MAX_LENGTH * 4]
+
+
+_NO_SALARY = re.compile(r"^(?:not (?:disclosed|specified|mentioned)|undisclosed|n/?a|-)\b", re.I)
 
 
 def _salary(value: Any) -> str:
+    """The pay text, or "" for none ("Not disclosed by recruiter", "Not specified")."""
     text = t.clean(value, MAX_SALARY_CHARS)
-    return "" if text.casefold() in ("not disclosed", "not specified", "") else text
+    return "" if not text or _NO_SALARY.match(text) else text
 
 
 def _job_type(value: Any) -> ListingJobType | None:
@@ -152,8 +156,13 @@ def _job_type(value: Any) -> ListingJobType | None:
 
 
 def _draft(**fields: Any) -> ListingDraft | None:
+    """A draft from ``fields`` with contact data scrubbed from every text field and the link
+    (:func:`app.adapters.privacy.scrub_fields`); None when unusable."""
+    scrubbed = scrub_fields(fields)
+    if scrubbed is None:
+        return None
     try:
-        return ListingDraft(**fields)
+        return ListingDraft(**scrubbed)
     except ValidationError:
         return None
 
