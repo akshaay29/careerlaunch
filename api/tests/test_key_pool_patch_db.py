@@ -893,7 +893,7 @@ def personal_mappings() -> Any:
 
 def _free_slot(db: RunsDb, owner: uuid.UUID) -> None:
     db.execute(
-        "UPDATE app.provider_runs SET run_key = run_key || ':old:' || id::text, "
+        "UPDATE app.provider_runs SET run_key = split_part(run_key, ':old:', 1) || ':old:' || id::text, "
         "created_at = created_at - interval '25 hours', "
         "finished_at = finished_at - interval '25 hours' "
         "WHERE owner_id = %s AND purpose <> 'jobs'",
