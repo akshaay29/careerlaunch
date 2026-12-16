@@ -90,6 +90,7 @@ from app.ports.source_adapter import (
     MAX_LOCATION_CHARS,
     MAX_TITLE_CHARS,
     MAX_URL_CHARS,
+    INDEED_SOURCE,
     NAUKRI_SOURCE,
     PERSONAL_SOURCES,
     SOURCE_ID_PATTERN,
@@ -254,6 +255,7 @@ async def _upsert(
                 relevance_rules.senior_marker(draft.title, draft.company_raw) is not None
             ),
             salary=draft.salary,
+            flags=draft.flags,
         )
         lower = [
             c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
@@ -1516,7 +1518,7 @@ async def start_provider_run(
         if personal_spec is not None and personal_spec.incremental and not refusal:
             # spec-refresh-incremental: only what is new since the last successful run.
             window = await personal.search_window(
-                session, owner_id, purpose, scope["role_titles"], utcnow()
+                session, owner_id, purpose, scope["role_titles"], utcnow(), scope
             )
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
@@ -3013,7 +3015,13 @@ async def _refresh_group(session: AsyncSession, owner_id: uuid.UUID) -> list[Pro
     return [latest] if latest is not None else []
 
 
-_RANK = {PURPOSE_JOBS: 0, NAUKRI_SOURCE: 1, WELLFOUND_SOURCE: 2, UNSTOP_SOURCE: 3}
+_RANK = {
+    PURPOSE_JOBS: 0,
+    NAUKRI_SOURCE: 1,
+    WELLFOUND_SOURCE: 2,
+    INDEED_SOURCE: 3,
+    UNSTOP_SOURCE: 4,
+}
 
 
 async def _waiting_sources(

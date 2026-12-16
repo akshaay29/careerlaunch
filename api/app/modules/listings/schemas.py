@@ -73,6 +73,9 @@ class ListingOut(BaseModel):
     # spec-personal-sources: the source's own pay text, as written ("3-8 Lacs PA",
     # "₹4,000–7,000/month"); null = not stated. Only personal sources state it today.
     salary: str | None = None
+    # spec-indeed-source: neutral notes shown beside the pay: ``low_pay`` (the stated pay is
+    # under INR 10,000 a month) and ``bond`` (the text mentions a service bond). Empty = none.
+    flags: list[Literal["low_pay", "bond"]] = []
 
     @classmethod
     def from_listing(cls, listing: "Listing", source_label: str, **extra: Any) -> Self:
@@ -96,6 +99,7 @@ class ListingOut(BaseModel):
             experience_max_years=listing.experience_max_years,
             eligible_batches=sorted(b for b in listing.eligible_batches or [] if b is not None),
             salary=listing.salary,
+            flags=listing.flags or [],  # type: ignore[arg-type]
             **extra,
         )
 
@@ -211,8 +215,8 @@ class ProviderUsageRun(BaseModel):
     or ``refused``; ``error_kind`` says why it failed or was refused."""
 
     created_at: datetime
-    # Which Source the run collected (spec-personal-sources): ``linkedin``, ``naukri`` or
-    # ``wellfound``.
+    # Which Source the run collected (spec-personal-sources): ``linkedin``, ``naukri``,
+    # ``wellfound``, ``indeed`` or ``unstop``.
     source: str = "linkedin"
     status: Literal["starting", "running", "succeeded", "failed", "refused"]
     error_kind: str | None
@@ -237,7 +241,7 @@ RefreshState = Literal["none", "queued", "running", "ingesting", "succeeded", "f
 RefreshSourceState = Literal[
     "waiting", "queued", "running", "ingesting", "succeeded", "failed", "skipped"
 ]
-RefreshSourceId = Literal["linkedin", "naukri", "wellfound", "unstop"]
+RefreshSourceId = Literal["linkedin", "naukri", "wellfound", "indeed", "unstop"]
 
 
 class RefreshSourceStatus(BaseModel):
@@ -258,7 +262,7 @@ class RefreshSourceStatus(BaseModel):
 
 class RefreshPlanSource(BaseModel):
     """What a refresh would do with one source now. ``usd`` is what it adds to the cost:
-    LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+    LinkedIn's estimate, or for Naukri, Wellfound and Indeed (``up_to``) the most a run can cost (the
     run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
     says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...)."""
 
@@ -312,7 +316,7 @@ class RefreshStatus(BaseModel):
     plan: RefreshPlan
 
 
-PersonalSourceId = Literal["naukri", "wellfound", "unstop"]
+PersonalSourceId = Literal["naukri", "wellfound", "indeed", "unstop"]
 
 
 class PersonalSourceOut(BaseModel):
@@ -324,7 +328,8 @@ class PersonalSourceOut(BaseModel):
     ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
     since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
     ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
-    continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+    continues with the rest; Indeed has no memory to continue from, so some jobs may be missing)
+    or, for Unstop, the last "Refresh now" read was partial (a page
     failed): there may be more jobs."""
 
     source: PersonalSourceId
