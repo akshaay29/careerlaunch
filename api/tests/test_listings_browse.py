@@ -13,7 +13,12 @@ from app.modules.listings import service
 from app.ports.source_adapter import SourceQuery
 from tests.conftest import AccountFactory, TokenFactory
 from tests.fakes.source_adapter import FakeSourceAdapter
-from tests.listing_fixtures import ListingDb, draft, listing_db  # noqa: F401 (fixture)
+from tests.listing_fixtures import (  # noqa: F401 (fixture)
+    DESCRIPTION,
+    ListingDb,
+    draft,
+    listing_db,
+)
 
 LISTINGS = "/api/v1/listings"
 PROBLEM = "application/problem+json"
@@ -152,7 +157,11 @@ async def test_item_shape(
     assert all(s["label"] == skills.label(s["id"]) for s in item["skills"])
     detail = await client.get(f"{LISTINGS}/{item['id']}", headers=headers)
     assert detail.status_code == 200
-    assert detail.json() == item
+    # spec-feed-ux: the detail adds the stored description; browse never carries it.
+    body = detail.json()
+    assert body.pop("description") == DESCRIPTION
+    assert body.pop("description_kind") == "excerpt"
+    assert body == item
 
 
 async def test_default_and_max_limit(
