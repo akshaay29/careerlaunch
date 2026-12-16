@@ -187,7 +187,7 @@ async def test_turning_a_source_on_and_off(
 
 
 async def test_the_sweep_enqueues_one_collection_per_slot(
-    accounts: AccountFactory, runs_db: RunsDb
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
     on = await make_student(accounts, runs_db)
     off = await make_student(accounts, runs_db)
@@ -214,9 +214,10 @@ async def test_a_naukri_run_brings_private_listings_without_contact_data(
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
     other = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    # Distinct jobs (the same company and title would be one job, deduped).
     items = [
         naukri_item(1),
-        naukri_item(2),
+        naukri_item(2, title="Python Developer Trainee", companyName="Beta Labs"),
         naukri_item(3, title="Senior Staff Backend Engineer", minimumExperience=8,
                     maximumExperience=12),
         naukri_item(4, title="Field Sales Executive"),
@@ -281,7 +282,12 @@ async def test_turning_naukri_off_expires_its_listings(
     runner: FakeProviderRunner,
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    await _naukri_run(runs_db, runner, owner, [naukri_item(1), naukri_item(2)])
+    await _naukri_run(
+        runs_db,
+        runner,
+        owner,
+        [naukri_item(1), naukri_item(2, title="Python Developer Trainee", companyName="Beta Labs")],
+    )
     assert len(_private(runs_db, owner, "naukri")) == 2
     headers = _headers(accounts, tokens, owner)
     res = await client.put(f"{URL}/naukri", json={"enabled": False}, headers=headers)

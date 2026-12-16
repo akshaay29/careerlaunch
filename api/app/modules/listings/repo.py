@@ -1637,11 +1637,16 @@ async def pass_add(
     )
 
 
-async def pass_exists(session: AsyncSession, pass_id: uuid.UUID, source: str) -> bool:
-    """Whether ``source`` already has a row in pass ``pass_id`` (a repeated job)."""
+async def pass_exists(
+    session: AsyncSession, pass_id: uuid.UUID, source: str, *, unfinished: bool = False
+) -> bool:
+    """Whether ``source`` already has a row in pass ``pass_id`` (a repeated job); with
+    ``unfinished``, only a row whose pass has not finished (a retry of a crashed job)."""
     stmt = select(SourcePass.id).where(
         SourcePass.pass_id == pass_id, SourcePass.source == source
     )
+    if unfinished:
+        stmt = stmt.where(SourcePass.finished_at.is_(None))
     return (await session.execute(stmt.limit(1))).first() is not None
 
 
