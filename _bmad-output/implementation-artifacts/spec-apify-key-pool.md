@@ -103,9 +103,9 @@ their usable keys have left. Spend, status and "which key" are shown per key.
    replace the token, a successful re-check, enable). The migration copies an existing pause onto
    key #1's status.
 9. **Poll and abort use the run's own key** (`provider_runs.key_id`). A run whose key was removed
-   (`key_id` NULL) fails as `no_key`, as a deleted key does today; one exception for a deploy
-   overlap: a NULL-key run of a Student with exactly one key created before that run is polled
-   with it.
+   (`key_id` NULL) fails as `no_key`, as a deleted key does today, and is never polled with
+   another key. A run the previous release starts during a deploy overlap has no `key_id` either,
+   so it fails as `no_key` too (counted at its cap): a rare, minutes-long window, accepted.
 10. **Duplicates and limits.** A sixth key is refused (409 `key_limit`). A key whose Apify
     account id (`provider_user_id`) equals another of the Student's keys is refused (409
     `duplicate_key`): the credit is per account, so the same account twice adds nothing.
