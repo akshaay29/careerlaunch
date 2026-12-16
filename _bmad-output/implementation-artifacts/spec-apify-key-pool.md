@@ -200,9 +200,9 @@ finishes); enabling a healthy key resumes a Student whose only keys were disable
 
 ### `DELETE /provider-keys/{key_id}` (`removeProviderKey`) -> 204
 
-Idempotent for a key that was mine and is gone (204); an id that never was mine is 404. The
-key's runs keep their cost with `key_id` NULL. Removing the last key pauses my collection
-schedules, like `DELETE /provider-key`.
+404 when the id is not one of my keys (a key already removed included: once it is gone it
+cannot be told apart from one that never was mine). The key's runs keep their cost with `key_id`
+NULL. Removing the last key pauses my collection schedules, like `DELETE /provider-key`.
 
 ### `POST /provider-keys/{key_id}/validate` (`validateProviderKey`) -> 200 `ProviderKeyOut`
 
@@ -244,12 +244,33 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 
 ## Implementation Notes
 
-(filled in as the work lands)
+- Storage: `provider_credentials` extended in place (migration 0029); `provider_runs.key_id`
+  (`ON DELETE SET NULL`, indexed, backfilled to key #1). The migration copies a standing
+  `provider_status` pause onto key #1; the downgrade carries key #1's failure back to
+  `provider_status`, keeps only the primary key per Student and drops the new columns.
+- Selection lives in `listings/keypool.py` (pure `Pool.pick`, `Pool.refusal`, pooled budget) and
+  is called from `service._check_start` (the old `_refusal` is a wrapper), under the owner's spend
+  lock; the Refresh plan passes `reserved` per key so each source is checked against the key it
+  would really pick.
+- Fallback is `service._next_key`: in one transaction under the owner's lock it marks the failed
+  key (`accounts.record_key_failure`), re-picks excluding every key tried in this start and moves
+  `provider_runs.key_id`. Polling and aborts decrypt the run's own key (`accounts.decrypt_key`).
+- `provider_status` is a roll-up written only when no key is usable and ignored while one is.
+- `/provider-keys` is served by `listings/keys_router.py` (spend is a listings table; the layers
+  forbid accounts importing listings). Operation ids: `listProviderKeys`, `addProviderKey`,
+  `updateProviderKey`, `removeProviderKey` (the old `deleteProviderKey` stays on `/provider-key`),
+  `validateProviderKey`, `replaceProviderKeyToken`.
+- Tests: `RunsDb.execute` attaches a hand-written `provider_runs` insert to the owner's first key
+  (a run row stands for a run a key paid for); the fake runner gained per-token errors, accounts
+  and rejections.
 
 ## Spec Change Log
 
 - 2026-12-17: Spec written with the API contract; endpoints stubbed so the web can compile
   against the generated client.
+- 2026-12-17: `DELETE /provider-keys/{id}` of a key that is gone is a 404, not an idempotent 204
+  (a removed key cannot be told apart from one that was never the caller's). Contract otherwise
+  as pushed.
 
 ## Verification
 
