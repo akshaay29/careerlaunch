@@ -48,13 +48,18 @@ MANUAL_SOURCE = "manual"
 # are always private to that Student (``visibility_owner_id``), never in the shared pool.
 NAUKRI_SOURCE = "naukri"
 WELLFOUND_SOURCE = "wellfound"
+INDEED_SOURCE = "indeed"
 UNSTOP_SOURCE = "unstop"
-PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE, UNSTOP_SOURCE)
+PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE, INDEED_SOURCE, UNSTOP_SOURCE)
 # The ones collected through the Student's own Apify account (the provider-run purpose is
 # the Source id).
-APIFY_PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE)
+APIFY_PERSONAL_SOURCES: tuple[str, ...] = (NAUKRI_SOURCE, WELLFOUND_SOURCE, INDEED_SOURCE)
 
 JobType = Literal["internship", "full_time"]
+# spec-indeed-source: neutral facts about a posting's terms that a card shows beside the pay:
+# the stated pay is under INR 10,000 a month, or the text mentions a service bond.
+ListingFlag = Literal["low_pay", "bond"]
+LISTING_FLAGS: tuple[str, ...] = ("low_pay", "bond")
 # What a stored Listing may be (spec-fresher-polish adds ``contract``; a Student's own job and
 # the Preferences still choose between the first two).
 ListingJobType = Literal["internship", "full_time", "contract"]
@@ -136,6 +141,8 @@ class ListingDraft(BaseModel):
     salary: Salary = ""
     experience_min_years: int | None = Field(default=None, ge=0, le=MAX_STATED_MIN_YEARS)
     experience_max_years: int | None = Field(default=None, ge=0, le=MAX_STATED_MAX_YEARS)
+    # spec-indeed-source: ``low_pay`` / ``bond``, set by the Indeed mapping only.
+    flags: tuple[ListingFlag, ...] = ()
 
     @field_validator("posted_at")
     @classmethod

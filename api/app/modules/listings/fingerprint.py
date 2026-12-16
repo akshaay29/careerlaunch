@@ -38,6 +38,7 @@ SOURCE_PRECEDENCE: dict[str, int] = {
     "linkedin": LINKEDIN_PRECEDENCE,
     "naukri": LINKEDIN_PRECEDENCE,
     "wellfound": LINKEDIN_PRECEDENCE,
+    "indeed": LINKEDIN_PRECEDENCE,
     "unstop": LINKEDIN_PRECEDENCE,
 }
 MAX_FINGERPRINT_CHARS = 400

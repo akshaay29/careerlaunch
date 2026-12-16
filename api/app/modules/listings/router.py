@@ -169,9 +169,9 @@ async def get_refresh_status(actor: CurrentActor, session: Session) -> RefreshSt
     },
 )
 async def refresh_listings(actor: CurrentActor, session: Session) -> RefreshStatus:
-    """Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
-    that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
-    Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+    """Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound, Indeed
+    and Unstop that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+    Each source keeps its own cooldown (LinkedIn 6 hours, Naukri, Wellfound and Indeed 2, Unstop 1) and
     runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
     does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
     ``GET /listings/refresh`` for progress."""
@@ -323,7 +323,7 @@ def _personal_out(view: personal.SourceView) -> PersonalSourceOut:
     "/personal-sources", response_model=PersonalSourceList, operation_id="listPersonalSources"
 )
 async def list_personal_sources(actor: CurrentActor, session: Session) -> PersonalSourceList:
-    """My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its
+    """My personal job sources (Naukri, Wellfound, Indeed, Unstop): each off until I turn it on, its
     jobs private to me."""
     views = await personal.list_for_owner(session, actor.id)
     return PersonalSourceList(sources=[_personal_out(v) for v in views])
@@ -341,7 +341,7 @@ async def set_personal_source(
     actor: CurrentActor,
     session: Session,
 ) -> PersonalSourceOut:
-    """Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409
+    """Turn one personal source on or off. Naukri, Wellfound and Indeed run on my own Apify key: 409
     (``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run
     consent. Off: its jobs leave my feed (saved ones stay)."""
     view = await personal.set_enabled(session, actor.id, source, body.enabled)

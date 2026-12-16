@@ -40,7 +40,8 @@
 
 * spec-personal-sources: ``listings.personal_sources_sweep`` (a global hourly ``schedules``
   row from migration 0027, first due two hours after it) enqueues, per Student who turned the
-  Source on and is due, ``listings.collect_naukri`` / ``listings.collect_wellfound``
+  Source on and is due, ``listings.collect_naukri`` / ``listings.collect_wellfound`` /
+  ``listings.collect_indeed``
   (``owner_id``; key ``<task>:student:<owner>:<slot>``), and the shared
   ``listings.collect_unstop`` (``pass_id``; one per 12-hour slot).
 
@@ -71,6 +72,7 @@ QUALITY_SWEEP = "listings.quality_sweep"
 PERSONAL_SOURCES_SWEEP = "listings.personal_sources_sweep"
 COLLECT_NAUKRI = "listings.collect_naukri"
 COLLECT_WELLFOUND = "listings.collect_wellfound"
+COLLECT_INDEED = "listings.collect_indeed"
 COLLECT_UNSTOP = "listings.collect_unstop"
 REFRESH_UNSTOP = "listings.refresh_unstop"
 
@@ -229,6 +231,13 @@ async def collect_wellfound(*, owner_id: uuid.UUID) -> None:
     from app.modules.listings import personal
 
     await personal.collect_for_owner(owner_id, "wellfound")
+
+
+@task(COLLECT_INDEED)
+async def collect_indeed(*, owner_id: uuid.UUID) -> None:
+    from app.modules.listings import personal
+
+    await personal.collect_for_owner(owner_id, "indeed")
 
 
 @task(COLLECT_UNSTOP, retry=RetryPolicy(max_attempts=2, exponential_wait=8))
