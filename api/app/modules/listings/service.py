@@ -236,7 +236,9 @@ async def _upsert(
             kept_description=kept.text if kept is not None else None,
             description_trimmed=kept.trimmed if kept is not None else None,
         )
-        lower =[c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank]
+        lower = [
+            c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
+        ]
         if lower and result.visibility_owner_id is None:
             # This copy outranks the others: they leave the feed (a pinned one stays).
             await repo.supersede(session, lower)

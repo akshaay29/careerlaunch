@@ -23,7 +23,7 @@ import dataclasses
 import logging
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Literal
@@ -558,6 +558,8 @@ class FeedEntry:
     item: listings_service.BrowseItem
     score: int
     below_threshold: bool
+    # spec-feed-ux: when the score row was first stored (None: provisional, or before 0025).
+    first_scored_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -579,10 +581,11 @@ class FeedPage:
     # The level filters applied (Preferences with the request's overrides).
     level_filter: "LevelFilter | None" = None
     # spec-feed-ux: the "new since your last visit" baseline (None before any visit), the
-    # facet counts (first page, when asked), and whether a visit was written (commit it).
+    # facet counts (first page, when asked), approximate in the provisional state (from the
+    # newest candidates scored now; the stored scores will differ).
     new_since: datetime | None = None
     facets: "FeedFacets | None" = None
-    visited: bool = False
+    facets_approximate: bool = False
 
     @property
     def hidden_below_threshold(self) -> bool:
@@ -681,8 +684,10 @@ def encode_feed_cursor(key: repo.FeedKey) -> str:
     sort is rejected by the other."""
     posted = key.posted_at.isoformat() if key.posted_at is not None else ""
     head = _NEWEST_TAG if key.score is None else str(key.score)
-    raw = f"{head}|{posted}|{key.first_seen_at.isoformat()}|{key.listing_id}".encode()
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+    raw = f"{head}|{posted}|{key.first_seen_at.isoformat()}|{key.listing_id}"
+    if key.new_since is not None:
+        raw = f"{raw}|{key.new_since.isoformat()}"
+    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
 
 
 def _aware(stamp: str) -> datetime:
@@ -697,7 +702,12 @@ def decode_feed_cursor(cursor: str, sort: FeedSort = "score") -> repo.FeedKey:
     otherwise (also for a cursor of the other sort)."""
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        head, posted, first_seen, listing_id = raw.split("|")
+        parts = raw.split("|")
+        # A fifth part: the first page's "new since" baseline (spec-feed-ux).
+        if len(parts) not in (4, 5):
+            raise ValueError("parts")
+        head, posted, first_seen, listing_id = parts[:4]
+        new_since = _aware(parts[4]) if len(parts) == 5 else None
         value: int | None
         if sort == "newest":
             if head != _NEWEST_TAG:
@@ -714,6 +724,7 @@ def decode_feed_cursor(cursor: str, sort: FeedSort = "score") -> repo.FeedKey:
             posted_at=_aware(posted) if posted else None,
             first_seen_at=_aware(first_seen),
             listing_id=uuid.UUID(listing_id),
+            new_since=new_since,
         )
     except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
         raise InvalidInputError(["query", "cursor"], listings_service.INVALID_CURSOR) from exc
@@ -766,9 +777,25 @@ def _level_matches(item: listings_service.BrowseItem, filters: FeedFilters) -> b
     return filters.batch_year is None or not batches or filters.batch_year in batches
 
 
-def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
+FirstScored = Mapping[uuid.UUID, datetime | None]
+
+
+def new_at(item: listings_service.BrowseItem, first_scored: FirstScored | None = None) -> datetime:
+    """The Python twin of ``repo.new_at_sql``: ``GREATEST(first_seen_at, first_scored_at)``
+    (the provisional feed has no score rows: ``first_seen_at``)."""
+    seen = item.listing.first_seen_at
+    scored_at = first_scored.get(item.listing.id) if first_scored else None
+    return max(seen, scored_at) if scored_at is not None else seen
+
+
+def matches_filters(
+    item: listings_service.BrowseItem,
+    filters: FeedFilters,
+    first_scored: FirstScored | None = None,
+) -> bool:
     """The Python twin of the ready feed's SQL filters (``repo.FeedFilters``), for the
-    provisional feed's scored set."""
+    provisional feed's scored set and the facet counts. ``first_scored``: the score rows'
+    ``first_scored_at`` by Listing id (the "new since" filter)."""
     listing = item.listing
     if filters.job_types and listing.job_type not in filters.job_types:
         return False
@@ -778,7 +805,7 @@ def matches_filters(item: listings_service.BrowseItem, filters: FeedFilters) -> 
         return False
     if not _level_matches(item, filters):
         return False
-    if filters.new_since is not None and not listing.first_seen_at > filters.new_since:
+    if filters.new_since is not None and not new_at(item, first_scored) > filters.new_since:
         return False
     return not filters.remote or any(
         _contains(text, word)
@@ -880,13 +907,14 @@ def count_cards(
     *,
     min_score: int | None,
     pinned: frozenset[uuid.UUID] | set[uuid.UUID] = frozenset(),
+    first_scored: FirstScored | None = None,
 ) -> int:
     """How many cards the feed shows for ``filters`` over ``items`` (the twin of
     ``repo.feed_page`` without paging)."""
     matching = [
         item
         for item in items
-        if matches_filters(item, filters)
+        if matches_filters(item, filters, first_scored)
         and (min_score is None or scored[item.listing.id] >= min_score)
     ]
     return len(collapse_duplicates(matching, scored, min_score=min_score, pinned=pinned))
@@ -902,10 +930,17 @@ def feed_facets(
     sources_by_kind: dict[str, tuple[str, ...]],
     batch_year: int | None,
     new_since: datetime | None,
+    first_scored: FirstScored | None = None,
 ) -> FeedFacets:
     """The facet counts of ``filters`` (the applied ones, level filters included) over
     ``items``, every item scored in ``scored``. ``batch_year`` is the Student's graduation
-    year (the batch toggle's value) and ``new_since`` the visit baseline."""
+    year (the batch toggle's value), ``new_since`` the visit baseline and ``first_scored``
+    the score rows' ``first_scored_at`` (None for the provisional feed).
+
+    Multi-select groups (Source kinds, job types) count what a click gives: an OFF value
+    counts the current selection plus that value (no selection: that value alone, which
+    is what turning it on gives); an ON value counts its own cards within the selection.
+    Single-choice controls (experience bucket, toggles) count that choice."""
 
     def count(**changes: object) -> int:
         return count_cards(
@@ -914,23 +949,33 @@ def feed_facets(
             dataclasses.replace(filters, **changes),  # type: ignore[arg-type]
             min_score=min_score,
             pinned=pinned,
+            first_scored=first_scored,
         )
+
+    def kind_count(kind: str) -> int:
+        ids = sources_by_kind.get(kind, ())
+        if not ids:
+            return 0  # a kind with no Source id (not seeded) can match nothing
+        if set(ids) <= set(filters.sources):
+            return count(sources=ids)
+        return count(sources=tuple(dict.fromkeys((*filters.sources, *ids))))
+
+    def type_count(value: str) -> int:
+        if value in filters.job_types:
+            return count(job_types=(value,))
+        return count(job_types=tuple(dict.fromkeys((*filters.job_types, value))))
 
     named = sum(
         1
         for item in items
         if item.listing.eligible_batches
-        and matches_filters(item, dataclasses.replace(filters, batch_year=None))
+        and matches_filters(item, dataclasses.replace(filters, batch_year=None), first_scored)
         and (min_score is None or scored[item.listing.id] >= min_score)
     )
     return FeedFacets(
         total=count(),
-        # A kind with no Source id (not seeded) can match nothing.
-        source_kinds={
-            kind: count(sources=sources_by_kind[kind]) if sources_by_kind.get(kind) else 0
-            for kind in FACET_SOURCE_KINDS
-        },
-        job_types={value: count(job_types=(value,)) for value in FACET_JOB_TYPES},
+        source_kinds={kind: kind_count(kind) for kind in FACET_SOURCE_KINDS},
+        job_types={value: type_count(value) for value in FACET_JOB_TYPES},
         experience={
             value: count(max_experience_years=None if value == "any" else int(value))
             for value in FACET_EXPERIENCE
@@ -940,6 +985,27 @@ def feed_facets(
         batch=count(batch_year=batch_year) if batch_year is not None else None,
         batch_named=named,
         new=count(new_since=new_since) if new_since is not None else None,
+    )
+
+
+# How long a visit write waits for the Student's ``match_state`` row (a recompute holds it)
+# before it is skipped.
+FEED_VISIT_LOCK_TIMEOUT_MS = 200
+
+
+async def record_feed_visit(session: AsyncSession, owner_id: uuid.UUID) -> datetime | None:
+    """Record a feed page load (spec-feed-ux) and return its "new since" baseline. The
+    caller commits at once, before reading the feed, so the ``match_state`` row lock is
+    never held across the feed's reads.
+
+    Skipped (None) while the Student has no stored score the feed can show: a provisional
+    feed does not move the baseline, so the first ready visit starts it and Listings scored
+    after it count as new. Also skipped when a recompute holds the row for longer than
+    :data:`FEED_VISIT_LOCK_TIMEOUT_MS`."""
+    if not await repo.has_scores(session, owner_id):
+        return None
+    return await repo.record_feed_visit(
+        session, owner_id, gap=FEED_VISIT_GAP, lock_timeout_ms=FEED_VISIT_LOCK_TIMEOUT_MS
     )
 
 
@@ -982,14 +1048,15 @@ async def feed(
     levels: LevelOverrides = NO_OVERRIDES,
     new_only: bool = False,
     include_facets: bool = False,
-    record_visit: bool = False,
+    visit: datetime | None = None,
 ) -> FeedPage:
     """The Student's ranked feed (Story 3.3). Never commits.
 
-    spec-feed-ux: ``record_visit`` (first page only, Students with a scoring setup) records
-    a feed visit (``visited``; the caller commits) and returns its "new since" baseline;
-    otherwise the stored baseline is read. ``new_only`` keeps Listings first seen after it
-    (none before any visit). ``include_facets`` (first page only) adds ``facets``.
+    spec-feed-ux: the "new since" baseline is the cursor's (a later page keeps the first
+    page's), else ``visit`` (what :func:`record_feed_visit` returned for this page load),
+    else the stored one. A card is new when ``GREATEST(first_seen_at, first_scored_at)`` is
+    after it; ``new_only`` keeps only those (none before any visit). ``include_facets``
+    (first page only) adds ``facets``.
 
     The experience and batch filters (spec-experience-and-batch-filter) come from the
     Student's Preferences with ``levels`` on top (:func:`level_filter`), are added to
@@ -1031,16 +1098,18 @@ async def feed(
     if not has_scoring_setup(skill_profile, preferences):
         return FeedPage("setup_needed", threshold, [], None, level_filter=level)
 
-    visited = record_visit and after is None
-    if visited:
-        new_since: datetime | None = await repo.record_feed_visit(
-            session, owner_id, gap=FEED_VISIT_GAP
-        )
+    new_since: datetime | None
+    if after is not None and after.new_since is not None:
+        new_since = after.new_since
+    elif visit is not None:
+        new_since = visit
     else:
         new_since = await repo.feed_new_since(session, owner_id)
     if new_only:
         # Before any visit nothing is new.
         filters = dataclasses.replace(filters, new_since=new_since or utcnow())
+    # The baseline a later page keeps (the effective one under "new only").
+    page_baseline = filters.new_since if new_only else new_since
     want_facets = include_facets and after is None
     batch_year = preferences.batch_year if preferences is not None else None
 
@@ -1057,18 +1126,21 @@ async def feed(
     if rows or after is not None or await repo.has_scores(session, owner_id):
         page = rows[:limit]
         entries = [
-            FeedEntry(listings_service.BrowseItem(listing, label), value, value < threshold)
-            for listing, label, value in page
+            FeedEntry(
+                listings_service.BrowseItem(listing, label), value, value < threshold, first
+            )
+            for listing, label, value, first in page
         ]
         next_cursor = None
         if len(rows) > limit:
-            last, _, last_score = page[-1]
+            last, _, last_score, _ = page[-1]
             next_cursor = encode_feed_cursor(
                 repo.FeedKey(
                     last_score if sort == "score" else None,
                     last.posted_at,
                     last.first_seen_at,
                     last.id,
+                    new_since=page_baseline,
                 )
             )
         hidden = (
@@ -1079,18 +1151,21 @@ async def feed(
         facets = None
         if want_facets:
             stored = await repo.scored_listings(session, owner_id)
-            items = [listings_service.BrowseItem(listing, label) for listing, label, _ in stored]
+            items = [
+                listings_service.BrowseItem(listing, label) for listing, label, _, _ in stored
+            ]
             facets = feed_facets(
                 items,
-                {listing.id: value for listing, _, value in stored},
+                {listing.id: value for listing, _, value, _ in stored},
                 filters,
                 min_score=min_score,
                 pinned=await repo.viewer_pinned_ids(
-                    session, owner_id, [listing.id for listing, _, _ in stored]
+                    session, owner_id, [listing.id for listing, _, _, _ in stored]
                 ),
                 sources_by_kind=await _sources_by_kind(session),
                 batch_year=batch_year,
                 new_since=new_since,
+                first_scored={listing.id: first for listing, _, _, first in stored},
             )
         return FeedPage(
             "ready",
@@ -1101,7 +1176,6 @@ async def feed(
             level_filter=level,
             new_since=new_since,
             facets=facets,
-            visited=visited,
         )
 
     # Provisional: no stored score yet. Score the newest candidates now; store nothing.
@@ -1182,5 +1256,5 @@ async def feed(
             if want_facets
             else None
         ),
-        visited=visited,
+        facets_approximate=want_facets,
     )

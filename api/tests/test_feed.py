@@ -228,6 +228,7 @@ async def test_everything_below_threshold_is_an_empty_ready_feed(
         # spec-feed-ux: no visit recorded, no counts asked for.
         "new_since": None,
         "facets": None,
+        "facets_approximate": False,
     }
 
 
@@ -386,6 +387,7 @@ async def test_setup_needed_without_preferences_or_skills(
         # spec-feed-ux: no visit recorded, no counts asked for.
         "new_since": None,
         "facets": None,
+        "facets_approximate": False,
     }
 
     # An empty Preferences row and an empty Skill Profile are still no setup.
@@ -405,6 +407,7 @@ async def test_setup_needed_without_preferences_or_skills(
         # spec-feed-ux: no visit recorded, no counts asked for.
         "new_since": None,
         "facets": None,
+        "facets_approximate": False,
     }
     assert db.outbox() == [] and drains == []
 
@@ -505,6 +508,7 @@ async def test_provisional_with_no_candidates_is_empty(
         # spec-feed-ux: no visit recorded, no counts asked for.
         "new_since": None,
         "facets": None,
+        "facets_approximate": False,
     }
     assert len(db.outbox()) == 1
 
@@ -579,6 +583,7 @@ async def test_a_cursor_never_falls_back_to_the_provisional_page(
         # spec-feed-ux: no visit recorded, no counts asked for.
         "new_since": None,
         "facets": None,
+        "facets_approximate": False,
     }
     assert db.outbox() == []
 

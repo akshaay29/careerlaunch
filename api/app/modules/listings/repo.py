@@ -33,6 +33,7 @@ from sqlalchemy.orm import aliased, undefer
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.sql.functions import Function
 
+from app.core.clock import local_day
 from app.modules.listings import dedupe, places
 from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
 from app.ports.source_adapter import MANUAL_SOURCE
@@ -137,7 +138,8 @@ _UPSERT = text(
                         THEN ts_filter(l.search_doc, '{{d}}')
                         ELSE ts_filter(EXCLUDED.search_doc, '{{d}}') END
             ELSE l.search_doc END,
-        expired_at = CASE WHEN {_AUTH} AND ({_DEADLINE} IS NULL OR {_DEADLINE} >= CURRENT_DATE)
+        expired_at = CASE WHEN {_AUTH}
+                               AND ({_DEADLINE} IS NULL OR {_DEADLINE} >= CAST(:today AS date))
                           THEN NULL ELSE l.expired_at END,
         last_seen_at = EXCLUDED.last_seen_at,
         fingerprint = CASE WHEN {_AUTH} THEN EXCLUDED.fingerprint ELSE l.fingerprint END,
@@ -243,6 +245,8 @@ async def upsert_listing(
                 "description_trimmed": (
                     None if kept_description is None else bool(description_trimmed)
                 ),
+                # A deadline is a day in India (spec-feed-ux): compare with today in IST.
+                "today": local_day(None),
             },
         )
     ).one()
@@ -1003,7 +1007,7 @@ _EXPIRE_BATCH = text(
         SELECT l.id FROM listings l, threshold
         WHERE l.expired_at IS NULL
           AND l.pin_count = 0
-          AND (l.deadline < CURRENT_DATE
+          AND (l.deadline < CAST(:today AS date)
                OR (l.source = 'linkedin'
                    AND l.last_seen_at < now() - make_interval(days => :days)
                    AND threshold.cutoff IS NOT NULL
@@ -1033,7 +1037,7 @@ _EXPIRE_BATCH = text(
     )
     UPDATE listings SET expired_at = now()
     FROM due WHERE listings.id = due.id
-    RETURNING (listings.deadline < CURRENT_DATE) AS by_deadline
+    RETURNING (listings.deadline < CAST(:today AS date)) AS by_deadline
     """
 )
 
@@ -1095,6 +1099,8 @@ async def expire_batch(
                 "board_passes_before": board_unseen_passes - 1,
                 "ats_sources": list(ats_sources),
                 "pass_sources": list(pass_sources),
+                # A deadline is a day in India: it passes at IST midnight, not UTC's.
+                "today": local_day(None),
             },
         )
     ).all()

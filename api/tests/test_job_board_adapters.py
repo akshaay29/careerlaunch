@@ -97,6 +97,34 @@ async def test_greenhouse_maps_list_and_fetches_detail() -> None:
     assert "About Groww" in described.draft.description
     assert "<" not in described.draft.description
     assert recorder.requests[0].headers["user-agent"] == USER_AGENT
+    assert recorder.requests[0].url.params["content"] == "true"
+    await client.aclose()
+
+
+async def test_greenhouse_list_carries_content_so_no_detail_call() -> None:
+    payload = fixture("greenhouse")
+    client, recorder = client_for({"/boards/groww/jobs": payload})
+    postings = await client.list_board(Board("greenhouse", "groww", "Groww"))
+    assert len(recorder.requests) == 1
+    assert recorder.requests[0].url.params["content"] == "true"
+    assert all(not p.needs_detail for p in postings)
+    assert "About Groww" in postings[0].draft.description
+    await client.aclose()
+
+
+async def test_greenhouse_content_over_the_cap_falls_back_to_the_plain_list() -> None:
+    payload = fixture("greenhouse")
+    plain = {"jobs": [{**j, "content": None} for j in payload["jobs"]], "meta": payload["meta"]}
+    big = {**payload, "padding": "x" * 200_000}
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=big if "content" in request.url.params else plain)
+
+    max_bytes = len(json.dumps(plain)) + 1_000
+    client, recorder = client_for({"/boards/groww/jobs": answer}, max_bytes=max_bytes)
+    postings = await client.list_board(Board("greenhouse", "groww", "Groww"))
+    assert [r.url.params.get("content") for r in recorder.requests] == ["true", None]
+    assert len(postings) == 2 and all(p.needs_detail for p in postings)
     await client.aclose()
 
 

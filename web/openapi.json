@@ -1783,7 +1783,7 @@
           "matching"
         ],
         "summary": "Get Feed",
-        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).\n\n\"New since your last visit\": ``record_visit`` (the feed page's first page; ignored with\na cursor) records this visit. A visit more than 30 minutes after the previous one\nstarts a new session whose baseline ``new_since`` is the previous visit; within a\nsession it stays, and the first visit ever sees nothing as new. ``new_only`` keeps\nListings first seen after ``new_since``. ``include_facets`` (first page only) adds the\nfilter counts (``facets``).",
+        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).\n\n\"New since your last visit\": ``record_visit`` (send it once per page load, not on\nrefetches; ignored with a cursor) records this visit. A visit more than 30 minutes\nafter the previous one starts a new session whose baseline ``new_since`` is the\nprevious visit; within a session it stays, and the first visit ever sees nothing as\nnew. No visit is recorded until I have stored scores (a provisional feed keeps the\nbaseline). A card is new when it was first seen, or first scored for me, after\n``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``\nkeeps the first page's baseline. ``include_facets`` (first page only) adds the filter\ncounts (``facets``; ``facets_approximate`` in the provisional state).",
         "operationId": "getFeed",
         "security": [
           {
@@ -3589,6 +3589,11 @@
                 "type": "null"
               }
             ]
+          },
+          "facets_approximate": {
+            "type": "boolean",
+            "title": "Facets Approximate",
+            "default": false
           }
         },
         "type": "object",
@@ -3716,7 +3721,7 @@
           "new"
         ],
         "title": "FeedFacets",
-        "description": "How many cards each filter control would give (spec-feed-ux). Every count keeps all\nthe OTHER active filters, the threshold rule (or ``show_below_threshold``) and the\nduplicate collapse exactly as the cards do, and changes only that one control:\n\n* ``source_kinds``: only that kind of Source (``ats`` = company career sites,\n  ``aggregator`` = remote job boards, ``linkedin``);\n* ``job_types``: only that job type; ``experience``: that experience bucket;\n* ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my\n  batch; null without a graduation year), ``new`` (only Listings new since my last\n  visit; null before my first visit): with that toggle on;\n* ``batch_named``: current cards (batch toggle off) that name a graduation batch (the\n  batch toggle can only hide those; 0 = it changes nothing);\n* ``total``: the cards of the current filters.\n\nA control with a count of 0 can match nothing for me right now."
+        "description": "How many cards each filter control would give (spec-feed-ux). Every count keeps all\nthe OTHER active filters, the threshold rule (or ``show_below_threshold``) and the\nduplicate collapse exactly as the cards do, and changes only that one control:\n\n* ``source_kinds`` and ``job_types`` (multi-select, what a click gives): for a value\n  that is off, my current selection plus that value (with no selection, that value\n  alone); for a value that is on, its own cards within the selection. Kinds: ``ats``\n  = company career sites, ``aggregator`` = remote job boards, ``linkedin``;\n* ``experience``: that experience bucket;\n* ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my\n  batch; null without a graduation year), ``new`` (only Listings new since my last\n  visit; null before my first visit): with that toggle on;\n* ``batch_named``: current cards (batch toggle off) that name a graduation batch (the\n  batch toggle can only hide those; 0 = it changes nothing);\n* ``total``: the cards of the current filters.\n\nA control with a count of 0 can match nothing for me right now."
       },
       "FeedItem": {
         "properties": {
@@ -3857,6 +3862,18 @@
           "below_threshold": {
             "type": "boolean",
             "title": "Below Threshold"
+          },
+          "first_scored_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Scored At"
           }
         },
         "type": "object",

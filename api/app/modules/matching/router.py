@@ -174,12 +174,20 @@ async def get_feed(
     ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
     (Preferences ``batch_year``; Listings that name no batch stay).
 
-    "New since your last visit": ``record_visit`` (the feed page's first page; ignored with
-    a cursor) records this visit. A visit more than 30 minutes after the previous one
-    starts a new session whose baseline ``new_since`` is the previous visit; within a
-    session it stays, and the first visit ever sees nothing as new. ``new_only`` keeps
-    Listings first seen after ``new_since``. ``include_facets`` (first page only) adds the
-    filter counts (``facets``)."""
+    "New since your last visit": ``record_visit`` (send it once per page load, not on
+    refetches; ignored with a cursor) records this visit. A visit more than 30 minutes
+    after the previous one starts a new session whose baseline ``new_since`` is the
+    previous visit; within a session it stays, and the first visit ever sees nothing as
+    new. No visit is recorded until I have stored scores (a provisional feed keeps the
+    baseline). A card is new when it was first seen, or first scored for me, after
+    ``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``
+    keeps the first page's baseline. ``include_facets`` (first page only) adds the filter
+    counts (``facets``; ``facets_approximate`` in the provisional state)."""
+    visit = None
+    if record_visit and cursor is None:
+        # Its own short transaction, committed before the feed is read.
+        visit = await service.record_feed_visit(session, actor.id)
+        await session.commit()
     page = await service.feed(
         session,
         actor.id,
@@ -200,9 +208,9 @@ async def get_feed(
         ),
         new_only=new_only,
         include_facets=include_facets,
-        record_visit=record_visit,
+        visit=visit,
     )
-    if page.queued or page.visited:
+    if page.queued:
         await session.commit()
     if page.queued:
         background.add_task(drain_priority)
@@ -218,6 +226,7 @@ async def get_feed(
                 e.item.source_label,
                 score=e.score,
                 below_threshold=e.below_threshold,
+                first_scored_at=e.first_scored_at,
             )
             for e in page.items
         ],
@@ -225,6 +234,7 @@ async def get_feed(
         level_filter=_level_filter(page.level_filter),
         new_since=page.new_since,
         facets=_facets(page.facets),
+        facets_approximate=page.facets_approximate,
     )
 
 

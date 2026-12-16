@@ -10,6 +10,7 @@ from alembic import command
 from httpx import AsyncClient
 
 from app.core import jobs
+from app.core.clock import local_day
 from app.core.config import get_settings
 from app.modules.listings import service, tasks
 from tests.conftest import AccountFactory, TokenFactory, alembic_config
@@ -25,9 +26,10 @@ KINDS = [f"listings.{n}" for n in ("expire", "purge", "evict", "quota_check")]
 
 async def test_past_deadline_expires_and_today_does_not(mdb: MaintenanceDb) -> None:
     past = mdb.add("1", deadline="2000-01-01")
-    yesterday = mdb.execute("SELECT CURRENT_DATE - 1")[0][0]
-    just_past = mdb.add("2", deadline=str(yesterday))
-    today = mdb.add("3", deadline=str(mdb.execute("SELECT CURRENT_DATE")[0][0]))
+    # A deadline is a day in India (spec-feed-ux): today and yesterday in IST.
+    ist_today = local_day(None)
+    just_past = mdb.add("2", deadline=str(ist_today - timedelta(days=1)))
+    today = mdb.add("3", deadline=str(ist_today))
     none = mdb.add("4")
 
     assert await service.expire_listings() == 2
