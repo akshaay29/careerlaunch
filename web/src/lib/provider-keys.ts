@@ -1,8 +1,9 @@
 // Rules for the Apify key pool on the Apify connection page (spec-apify-key-pool). Pure, so they
 // can be unit tested with node --test. Relative imports: node --test erases type-only imports
 // and cannot resolve the "@/" alias.
-import type { ProviderKeyOut, ProviderKeyPool } from "../api/types.gen.ts";
+import type { ConsentStatus, ProviderKeyOut, ProviderKeyPool } from "../api/types.gen.ts";
 import {
+  hasProviderRunsConsent,
   PROVIDER_KEY_CONSENT_REDIRECT,
   PROVIDER_UNAVAILABLE_MESSAGE,
   CREDENTIALS_UNAVAILABLE_MESSAGE,
@@ -22,7 +23,9 @@ export const DUPLICATE_KEY_MESSAGE =
   "That Apify account is already connected. Its credit is per account, so adding it twice gives you nothing more.";
 export const KEY_UNREADABLE_MESSAGE =
   "This key can no longer be read. Enter its token again with Replace token.";
-export const KEY_NOT_FOUND_MESSAGE = "That key is no longer in your list. Reload the page.";
+export const KEY_NOT_FOUND_MESSAGE = "That key is no longer in your list. Your list was updated.";
+export const KEY_IN_USE_MESSAGE = "This key has a run in progress. Try again when it finishes.";
+export const KEY_CONFLICT_MESSAGE = "Your keys changed meanwhile. Your list was updated; try again.";
 export const KEY_ACTION_FAILED_MESSAGE = "That didn't work. Try again.";
 export const ADD_FAILED_MESSAGE = "Could not add this key. Try again.";
 export const CAP_NUMBER_MESSAGE = "Enter an amount in US dollars, like 4.00.";
@@ -119,7 +122,7 @@ export function keySpendLine(
   >,
 ): string {
   const cap = `${formatUsd(key.monthly_cap_usd)}${key.monthly_cap_is_default ? " (default cap)" : ""}`;
-  return `${formatUsd(key.spent_usd)} spent of ${cap} this month (UTC) · ${formatUsd(key.remaining_usd)} left`;
+  return `${formatUsd(key.spent_usd)} spent of ${cap} this month (UTC) · ${formatUsd(key.remaining_usd)} left on this key`;
 }
 
 /** The share of a key's cap that is spent (0..1), for a meter. */
@@ -128,13 +131,14 @@ export function spendFraction(key: Pick<ProviderKeyOut, "spent_usd" | "monthly_c
   return Math.min(1, Math.max(0, key.spent_usd / key.monthly_cap_usd));
 }
 
-/** "2 of 3 keys can run · USD 5.70 left of USD 8.00 this month". */
+/** "2 of 3 keys can run · USD 5.70 left across your keys, of USD 8.00 this month". The total
+ * is spread over the keys: one run uses a single key, so it can't be spent as one sum. */
 export function poolSummary(
   pool: Pick<ProviderKeyPool, "keys" | "usable_keys" | "budget_left_usd" | "monthly_cap_usd">,
 ): string {
   const n = pool.keys.length;
   if (n === 0) return "No keys yet.";
-  return `${pool.usable_keys} of ${n} key${n === 1 ? "" : "s"} can run · ${formatUsd(pool.budget_left_usd)} left of ${formatUsd(pool.monthly_cap_usd)} this month`;
+  return `${pool.usable_keys} of ${n} key${n === 1 ? "" : "s"} can run · ${formatUsd(pool.budget_left_usd)} left${n > 1 ? " across your keys" : ""}, of ${formatUsd(pool.monthly_cap_usd)} this month`;
 }
 
 /** The key the next run would use, by label, or null. */
@@ -203,14 +207,19 @@ export type KeyFailure =
   | { kind: "consent-required"; redirect: string }
   | { kind: "signed-out" }
   | { kind: "field"; field: "token" | "label" | "cap"; message: string }
-  | { kind: "form"; message: string };
+  | { kind: "form"; message: string; refresh?: boolean };
 
-function conflict(problem: unknown): KeyFailure | null {
+/** A 409 from any key endpoint. `key_limit`, `duplicate_key` and `key_in_use` have their own
+ * words; any other 409 is "your keys changed": the list is read again and the Student retries. */
+function conflict(problem: unknown): KeyFailure {
   const reason = str(problem, "reason");
-  if (reason === "key_limit") return { kind: "form", message: KEY_LIMIT_MESSAGE };
+  if (reason === "key_limit") return { kind: "form", message: KEY_LIMIT_MESSAGE, refresh: true };
   if (reason === "duplicate_key") return { kind: "field", field: "token", message: DUPLICATE_KEY_MESSAGE };
-  return null;
+  if (reason === "key_in_use") return { kind: "form", message: KEY_IN_USE_MESSAGE, refresh: true };
+  return { kind: "form", message: KEY_CONFLICT_MESSAGE, refresh: true };
 }
+
+const NOT_FOUND: KeyFailure = { kind: "form", message: KEY_NOT_FOUND_MESSAGE, refresh: true };
 
 function unavailable(status: number | undefined, problem: unknown): KeyFailure | null {
   if (status !== 503) return null;
@@ -230,11 +239,8 @@ export function addFailure(status: number | undefined, problem: unknown): KeyFai
   if (status === 403 && str(problem, "type") === "/problems/consent-required") {
     return { kind: "consent-required", redirect: PROVIDER_KEY_CONSENT_REDIRECT };
   }
-  if (status === 409) {
-    const c = conflict(problem);
-    if (c) return c;
-  }
-  if (status === 404) return { kind: "form", message: KEY_NOT_FOUND_MESSAGE };
+  if (status === 409) return conflict(problem);
+  if (status === 404) return NOT_FOUND;
   if (status === 422) {
     const label = fieldMessage(problem, "label", LABEL_TOO_LONG_MESSAGE);
     if (label) return { kind: "field", field: "label", message: label };
@@ -250,7 +256,8 @@ export function addFailure(status: number | undefined, problem: unknown): KeyFai
 /** A failed rename, enable or disable, or cap change (`PATCH /provider-keys/{id}`). */
 export function updateFailure(status: number | undefined, problem: unknown): KeyFailure {
   if (status === 401) return { kind: "signed-out" };
-  if (status === 404) return { kind: "form", message: KEY_NOT_FOUND_MESSAGE };
+  if (status === 404) return NOT_FOUND;
+  if (status === 409) return conflict(problem);
   if (status === 422) {
     const label = fieldMessage(problem, "label", LABEL_TOO_LONG_MESSAGE);
     if (label) return { kind: "field", field: "label", message: label };
@@ -263,8 +270,13 @@ export function updateFailure(status: number | undefined, problem: unknown): Key
 /** A failed re-check (`POST /provider-keys/{id}/validate`). */
 export function validateFailure(status: number | undefined, problem: unknown): KeyFailure {
   if (status === 401) return { kind: "signed-out" };
-  if (status === 404) return { kind: "form", message: KEY_NOT_FOUND_MESSAGE };
-  if (status === 409) return { kind: "form", message: KEY_UNREADABLE_MESSAGE };
+  if (status === 404) return NOT_FOUND;
+  if (status === 409) {
+    // "Unreadable" is this key's own state (replace the token); anything else is a stale list.
+    return str(problem, "type") === "/problems/provider-key-unreadable"
+      ? { kind: "form", message: KEY_UNREADABLE_MESSAGE, refresh: true }
+      : conflict(problem);
+  }
   return unavailable(status, problem) ?? { kind: "form", message: KEY_ACTION_FAILED_MESSAGE };
 }
 
@@ -273,4 +285,30 @@ export function validateResult(key: Pick<ProviderKeyOut, "label" | "status">): s
   return key.status === "ok"
     ? `${key.label}: Apify accepted this key.`
     : `${key.label}: Apify did not accept this key.`;
+}
+
+export const KEYS_SPREAD_NOTE = "A run uses one key at a time, so what is left is spread over your keys.";
+export const CONSENT_CHECK_FAILED_MESSAGE =
+  "Could not check your consent for provider runs, so adding a key is paused. Try again.";
+
+/** How Apify looks for this Student: no key, a key a run can use, or keys that all are off,
+ * invalid or out of credit ("stalled"). */
+export type ApifyKeyState = "none" | "connected" | "stalled";
+
+export function apifyKeyState(
+  pool: Pick<ProviderKeyPool, "keys" | "usable_keys"> | null | undefined,
+): ApifyKeyState {
+  if (!pool || pool.keys.length === 0) return "none";
+  return pool.usable_keys > 0 ? "connected" : "stalled";
+}
+
+/** The consent read, kept apart from the key read: "unknown" when it could not be read. */
+export type ConsentState = "granted" | "missing" | "unknown";
+
+/** The consent read's result as a state: a failed read is "unknown", never "missing". */
+export function consentStateOf(result: {
+  data?: { purposes: readonly ConsentStatus[] } | null;
+}): ConsentState {
+  if (!result.data) return "unknown";
+  return hasProviderRunsConsent(result.data.purposes) ? "granted" : "missing";
 }

@@ -61,8 +61,26 @@ Web only; the API contract is in `spec-apify-key-pool.md` (generated client `web
   if a later change wants the floor.
 - Gap, minor: `ProviderKeyOut.validated_at` is shown nowhere (spec says nothing about its use); it is left out.
 
+## Patch round 1 (review of PR #46)
+
+- Keys, consent status and the per-run cap are read independently: a failed consent read keeps the list
+  and shows a small "could not check consent" line (with Try again) in place of the add form.
+- A 404, a `key_in_use` 409 (copy: "This key has a run in progress. Try again when it finishes.") or any
+  other 409 shows its message and reads the list again, so a stale row goes away. An unknown 409 reads
+  "Your keys changed meanwhile".
+- The per-run cap comes from `GET /spend-caps` (the pool response has none) and is the floor of the cap
+  check in the UI.
+- Pooled figures say "across your keys"; a per-key figure says "left on this key"; a short note under the
+  summary says one run uses one key at a time.
+- The change logic is in `web/src/lib/key-changes.ts` (one change at a time, where each error shows, the
+  consent redirect, when to read the list again), tested with a fake client in `key-changes.test.ts`.
+- A Student whose keys all are off, invalid or out of credit sees "All your keys are off or out of credit.
+  Open Apify connection." on the dashboard checklist and a matching last tour step.
+- e2e: both new specs abort any non-GET to `**/api/v1/**`. The API of this release (key pool, Indeed in
+  the source list) must be deployed before the e2e is run.
+
 ## Verification
 
-- `npm run lint`, `npm run typecheck`, `npm test`, `npm run e2e:typecheck`, `npm run build` pass locally.
-- The new e2e is read-only and was not run against a live account (the API stubs answer 501 until the
-  backend lands).
+- `npm run lint`, `npm run typecheck`, `npm test` (351 pass), `npm run e2e:typecheck` and `npm run build`.
+- The e2e is read-only and was not run against a live account.
+- No test mutates a real account: the mutation tests use a fake client.

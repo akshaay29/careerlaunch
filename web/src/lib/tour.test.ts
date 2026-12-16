@@ -310,3 +310,12 @@ test("the last step does not ask to connect Apify when it is connected (spec-fre
   assert.deepEqual(on?.anchors, off?.anchors);
   assert.equal(tourSteps(true).length, TOUR_STEPS.length);
 });
+
+test("the tour's last step for keys that are all off or out of credit", () => {
+  const stalled = tourSteps("stalled").find((s) => s.id === "settings");
+  assert.equal(stalled?.title, "Your Apify keys need attention");
+  assert.match(stalled?.body ?? "", /off or out of credit/);
+  assert.doesNotMatch(stalled?.title ?? "", /Connect Apify/);
+  assert.equal(tourSteps("none").find((s) => s.id === "settings")?.title, tourSteps(false).find((s) => s.id === "settings")?.title);
+  assert.equal(tourSteps("connected").find((s) => s.id === "settings")?.title, "Your Apify connection");
+});

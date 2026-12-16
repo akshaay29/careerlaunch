@@ -63,8 +63,12 @@ export type ChecklistSources = {
   skillProfile?: Pick<SkillProfileOut, "status" | "skills" | "custom"> | null;
   preferences?: Pick<PreferencesOut, "saved"> | null;
   consents?: readonly Pick<ConsentStatus, "purpose" | "status">[] | null;
-  providerKey?: Pick<ProviderKeyMeta, "has_key" | "needs_reentry"> | null;
+  /** `usable` false: keys exist but none can run (all off, invalid or out of credit). */
+  providerKey?: (Pick<ProviderKeyMeta, "has_key" | "needs_reentry"> & { usable?: boolean }) | null;
 };
+
+export const APIFY_STALLED_DESCRIPTION =
+  "All your keys are off or out of credit. Open Apify connection.";
 
 function state<T>(value: T | null | undefined, done: (v: T) => boolean): CheckState {
   if (value === null || value === undefined) return "unknown";
@@ -112,10 +116,16 @@ export function setupChecklist(sources: ChecklistSources): ChecklistItem[] {
     {
       key: "apify",
       label: "Apify connection",
-      description: "Connect your own Apify account to collect LinkedIn jobs on demand.",
+      description:
+        sources.providerKey?.has_key && sources.providerKey.usable === false
+          ? APIFY_STALLED_DESCRIPTION
+          : "Connect your own Apify account to collect LinkedIn jobs on demand.",
       href: SETTINGS_PROVIDER_KEY_PATH,
       optional: true,
-      state: state(sources.providerKey, (k) => k.has_key && !k.needs_reentry),
+      state: state(
+        sources.providerKey,
+        (k) => k.has_key && !k.needs_reentry && k.usable !== false,
+      ),
     },
   ];
 }

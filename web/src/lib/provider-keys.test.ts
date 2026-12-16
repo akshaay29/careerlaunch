@@ -11,6 +11,8 @@ import {
   LABEL_EMPTY_MESSAGE,
   LABEL_TOO_LONG_MESSAGE,
   addFailure,
+  apifyKeyState,
+  consentStateOf,
   canAddKey,
   capInputValue,
   hasUsableKey,
@@ -104,11 +106,11 @@ test("a sentence for an unhealthy key", () => {
 test("spend and cap formatting", () => {
   assert.equal(
     keySpendLine(key()),
-    "USD 0.31 spent of USD 4.00 (default cap) this month (UTC) · USD 3.64 left",
+    "USD 0.31 spent of USD 4.00 (default cap) this month (UTC) · USD 3.64 left on this key",
   );
   assert.equal(
     keySpendLine(key({ monthly_cap_is_default: false, monthly_cap_usd: 2.5, spent_usd: 0, remaining_usd: 2.5 })),
-    "USD 0.00 spent of USD 2.50 this month (UTC) · USD 2.50 left",
+    "USD 0.00 spent of USD 2.50 this month (UTC) · USD 2.50 left on this key",
   );
   assert.equal(spendFraction(key({ spent_usd: 1, monthly_cap_usd: 4 })), 0.25);
   assert.equal(spendFraction(key({ spent_usd: 9, monthly_cap_usd: 4 })), 1);
@@ -126,8 +128,8 @@ test("the pooled summary and the next key", () => {
     next_key_id: "k2",
     max_keys: 5,
   };
-  assert.equal(poolSummary(pool), "2 of 2 keys can run · USD 5.70 left of USD 8.00 this month");
-  assert.equal(poolSummary({ ...pool, keys: [key()], usable_keys: 1 }), "1 of 1 key can run · USD 5.70 left of USD 8.00 this month");
+  assert.equal(poolSummary(pool), "2 of 2 keys can run · USD 5.70 left across your keys, of USD 8.00 this month");
+  assert.equal(poolSummary({ ...pool, keys: [key()], usable_keys: 1 }), "1 of 1 key can run · USD 5.70 left, of USD 8.00 this month");
   assert.equal(poolSummary({ ...pool, keys: [], usable_keys: 0 }), "No keys yet.");
   assert.equal(nextKeyLabel(pool), "Second");
   assert.equal(nextKeyLabel({ ...pool, next_key_id: null }), null);
@@ -160,6 +162,7 @@ test("adding a key: what each failure shows", () => {
   assert.deepEqual(addFailure(409, { type: "/problems/conflict", reason: "key_limit" }), {
     kind: "form",
     message: KEY_LIMIT_MESSAGE,
+    refresh: true,
   });
   assert.deepEqual(addFailure(409, { type: "/problems/conflict", reason: "duplicate_key" }), {
     kind: "field",
@@ -185,11 +188,39 @@ test("updating and re-checking a key: what each failure shows", () => {
   assert.deepEqual(updateFailure(422, { errors: [{ loc: ["body", "monthly_cap_usd"], msg: "" }] }).kind, "field");
   const cap = updateFailure(422, { errors: [{ loc: ["body", "monthly_cap_usd"], msg: "Too low" }] });
   assert.deepEqual(cap, { kind: "field", field: "cap", message: "Too low" });
-  assert.deepEqual(validateFailure(409, null), { kind: "form", message: KEY_UNREADABLE_MESSAGE });
+  assert.deepEqual(validateFailure(409, { type: "/problems/provider-key-unreadable" }), {
+    kind: "form",
+    message: KEY_UNREADABLE_MESSAGE,
+    refresh: true,
+  });
   assert.deepEqual(validateFailure(503, { type: "/problems/provider-unavailable" }), {
     kind: "form",
     message: PROVIDER_UNAVAILABLE_MESSAGE,
   });
   assert.equal(validateResult(key()), "Main key: Apify accepted this key.");
   assert.equal(validateResult(key({ status: "invalid" })), "Main key: Apify did not accept this key.");
+});
+
+test("how Apify looks for the Student", () => {
+  assert.equal(apifyKeyState(null), "none");
+  assert.equal(apifyKeyState({ keys: [], usable_keys: 0 }), "none");
+  assert.equal(apifyKeyState({ keys: [key()], usable_keys: 1 }), "connected");
+  assert.equal(apifyKeyState({ keys: [key({ enabled: false })], usable_keys: 0 }), "stalled");
+});
+
+test("a failed consent read is unknown, never missing", () => {
+  assert.equal(consentStateOf({ data: null }), "unknown");
+  assert.equal(consentStateOf({}), "unknown");
+  assert.equal(consentStateOf({ data: { purposes: [{ purpose: "provider_runs", status: "granted" } as never] } }), "granted");
+  assert.equal(consentStateOf({ data: { purposes: [{ purpose: "provider_runs", status: "revoked" } as never] } }), "missing");
+  assert.equal(consentStateOf({ data: { purposes: [] } }), "missing");
+});
+
+test("a stale list is read again after a 404 or any conflict", () => {
+  for (const f of [updateFailure(404, null), updateFailure(409, {}), addFailure(404, null), validateFailure(404, null)]) {
+    assert.equal(f.kind, "form");
+    assert.equal(f.kind === "form" && f.refresh, true);
+  }
+  assert.equal(updateFailure(422, {}).kind, "form");
+  assert.equal((updateFailure(500, null) as { refresh?: boolean }).refresh, undefined);
 });
