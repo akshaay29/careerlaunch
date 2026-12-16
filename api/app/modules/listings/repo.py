@@ -173,8 +173,10 @@ _UPSERT = text(
         senior_title = CASE WHEN {_AUTH} THEN EXCLUDED.senior_title ELSE l.senior_title END,
         -- spec-personal-sources: a thinner scrape (no pay text) keeps the stored one.
         salary = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.salary, l.salary) ELSE l.salary END,
-        -- spec-indeed-source: the pay / bond notes of a full scrape replace the stored ones.
-        flags = CASE WHEN {_AUTH} THEN EXCLUDED.flags ELSE l.flags END,
+        -- spec-indeed-source: the pay / bond notes of a full scrape replace the stored ones (an
+        -- empty array clears them); a scrape that read none (NULL, a thin one) keeps them, as
+        -- the pay text above is kept.
+        flags = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.flags, l.flags) ELSE l.flags END,
         -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
         description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
                            THEN EXCLUDED.description ELSE l.description END,
@@ -231,7 +233,7 @@ async def upsert_listing(
     description_trimmed: bool | None = None,
     senior_title: bool | None = None,
     salary: str = "",
-    flags: Sequence[str] = (),
+    flags: Sequence[str] | None = None,
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write. ``eligible_batches`` empty is stored as NULL.
@@ -267,7 +269,7 @@ async def upsert_listing(
                 ),
                 "senior_title": senior_title,
                 "salary": salary,
-                "flags": list(flags) or None,
+                "flags": None if flags is None else list(flags),
                 # A deadline is a day in India (spec-feed-ux): compare with today in IST.
                 "today": local_day(None),
             },
@@ -1190,14 +1192,15 @@ _PURGE_BATCH = text(
 )
 
 # A Student's own Naukri / Wellfound rows are never evicted: those sources' incremental state
-# counts the jobs as seen, so an evicted one would never be returned again. Age expiry (45 days)
-# bounds them.
+# counts the jobs as seen, so an evicted one would never be returned again. Indeed's are kept
+# too: its next window starts after the last run, so an evicted job would not come back either.
+# Age expiry (45 days) bounds them.
 _EVICT_BATCH = text(
     """
     WITH due AS MATERIALIZED (
         SELECT id FROM listings
         WHERE expired_at IS NULL AND pin_count = 0
-          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound'))
+          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound', 'indeed'))
         ORDER BY relevance, last_seen_at, id
         LIMIT :batch
         FOR UPDATE SKIP LOCKED
@@ -1271,7 +1274,7 @@ async def count_active(session: AsyncSession) -> int:
 
 async def evict_batch(session: AsyncSession, *, batch: int) -> int:
     """Delete up to ``batch`` active, unpinned Listings: lowest relevance, then oldest
-    ``last_seen_at``. A Student's own Naukri / Wellfound rows are left alone (see
+    ``last_seen_at``. A Student's own Naukri / Wellfound / Indeed rows are left alone (see
     ``_EVICT_BATCH``)."""
     result = await session.execute(_EVICT_BATCH, {"batch": batch})
     return len(result.all())
@@ -2231,10 +2234,16 @@ async def latest_purpose_run(
 
 
 async def last_succeeded_run(
-    session: AsyncSession, owner_id: uuid.UUID, purpose: str, since: datetime | None
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    purpose: str,
+    since: datetime | None,
+    *,
+    complete_only: bool = False,
 ) -> ProviderRun | None:
     """The owner's newest SUCCEEDED run of ``purpose`` created at or after ``since`` (any
-    time when None): where the next incremental window starts."""
+    time when None): where the next incremental window starts. ``complete_only`` skips runs that
+    hit their limit (they may have left jobs behind)."""
     stmt = (
         select(ProviderRun)
         .where(
@@ -2248,6 +2257,8 @@ async def last_succeeded_run(
     )
     if since is not None:
         stmt = stmt.where(ProviderRun.created_at >= since)
+    if complete_only:
+        stmt = stmt.where(ProviderRun.hit_limit.is_(False))
     return (await session.execute(stmt)).scalar_one_or_none()
 
 

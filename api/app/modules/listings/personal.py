@@ -114,7 +114,17 @@ class PersonalSpec:
 
     @property
     def estimated_run_usd(self) -> Decimal:
-        return (self.start_usd + self.item_usd * self.max_items).quantize(Decimal("0.0001"))
+        return self.estimate_for(self.max_items)
+
+    def estimate_for(self, items: int) -> Decimal:
+        """The estimate of a run asking for ``items`` jobs."""
+        return (self.start_usd + self.item_usd * items).quantize(Decimal("0.0001"))
+
+    def affordable_items(self, wanted: int, cap_usd: Decimal) -> int:
+        """``wanted`` jobs (a larger run than usual), cut to what the cost cap pays for, never
+        below the usual size."""
+        fits = int((cap_usd - self.start_usd) / self.item_usd)
+        return max(self.max_items, min(wanted, fits))
 
     @property
     def runs_per_month(self) -> int:
@@ -334,6 +344,8 @@ def state_salt(
 # many days back.
 INDEED_FIRST_DAYS = 7
 INDEED_OVERLAP = timedelta(hours=1)
+# The size of Indeed's first read (and of the run after one that hit its limit): about $0.03.
+INDEED_WIDE_ITEMS = 300
 
 
 def indeed_signature(params: dict[str, object] | None) -> tuple[object, ...]:
@@ -374,10 +386,13 @@ def indeed_since(now: datetime, last_started: datetime | None, same_search: bool
 @dataclass(frozen=True)
 class SearchWindow:
     """What a run adds to its :class:`SourceQuery`: ``state_salt`` (the actor's incremental
-    state, Naukri and Wellfound) and ``since`` (Wellfound's first posting date)."""
+    state, Naukri and Wellfound), ``since`` (Wellfound's first posting date, Indeed's) and
+    ``limit`` (a run larger than the Source's usual one: Indeed's first read, or the one after a
+    run that hit its limit)."""
 
     state_salt: str | None = None
     since: date | None = None
+    limit: int | None = None
 
 
 async def search_window(
@@ -394,14 +409,27 @@ async def search_window(
         raise ValueError(f"{source!r} has no search window")
     enabled_since = await repo.personal_enabled_since(session, owner_id, source)
     if source == INDEED_SOURCE:
-        # No actor state: the window is measured from the last SUCCEEDED run (a failed one
-        # changes nothing), so nothing between two good runs is skipped.
-        run = await repo.last_succeeded_run(session, owner_id, source, enabled_since)
-        same = run is not None and indeed_signature(run.params) == indeed_signature(
+        # No actor state: the window is measured from the last SUCCEEDED run that did NOT hit
+        # its limit (a failed one changes nothing, and one cut off at its limit never saw the
+        # older jobs), so nothing between two good runs is skipped. The window cap is the
+        # actor's 14 days, however long ago that run was.
+        latest = await repo.last_succeeded_run(session, owner_id, source, enabled_since)
+        anchor = (
+            await repo.last_succeeded_run(
+                session, owner_id, source, enabled_since, complete_only=True
+            )
+            if latest is not None and latest.hit_limit
+            else latest
+        )
+        same = anchor is not None and indeed_signature(anchor.params) == indeed_signature(
             scope if scope is not None else {"role_titles": list(role_titles)}
         )
+        # A first read, a changed search or a run after one that was cut off looks at a wider
+        # slice: the larger size (the cost cap still bounds it).
+        wide = anchor is None or not same or (latest is not None and latest.hit_limit)
         return SearchWindow(
-            since=indeed_since(now, run.created_at if run is not None else None, same)
+            since=indeed_since(now, anchor.created_at if anchor is not None else None, same),
+            limit=INDEED_WIDE_ITEMS if wide else None,
         )
     lost = await repo.last_lost_run_id(session, owner_id, source)
     salt = state_salt(owner_id, enabled_since, lost)

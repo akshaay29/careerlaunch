@@ -6,6 +6,7 @@ low-pay and bond flags, the link), contact-data guards and the search window of 
 employer data cut down to its name; nothing in it is contact data. No network."""
 
 import json
+import re
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -113,8 +114,11 @@ def test_a_title_cannot_change_the_shape_of_the_query() -> None:
     title = ind.indeed_title(SourceQuery(role_titles=(hostile, "a" * 300)))
     assert title.count('"') % 2 == 0
     assert "(" not in title and ")" not in title
-    assert title.count(" OR ") <= 2
-    assert " AND " not in title and " NOT " not in title and ":" not in title
+    assert ":" not in title
+    # Every term is one quoted phrase (an operator word inside it is just a word), the join
+    # between them the only unquoted OR.
+    unquoted = re.sub(r'"[^"]*"', "", title)
+    assert set(unquoted.split()) <= {"OR", "fresher"}
     assert all(len(term) < 100 for term in title.split(" OR "))
 
 
@@ -130,8 +134,30 @@ def test_the_place_is_the_first_preferences_place() -> None:
     assert ind.indeed_input(query)["location"] == "Pune"
 
 
-def test_the_limit_never_passes_100_and_follows_the_query() -> None:
-    assert ind.indeed_input(SourceQuery(role_titles=("Dev",), limit=1000))["limit"] == 100
+def test_real_words_in_a_title_are_never_cut_out() -> None:
+    query = SourceQuery(
+        role_titles=("Research and Development Engineer", "Data Analyst or Engineer"),
+        max_experience_years=3,
+    )
+    assert ind.indeed_title(query) == (
+        '"Research and Development Engineer" OR "Data Analyst or Engineer"'
+    )
+    assert ind.indeed_title(SourceQuery(role_titles=("Not Only Python Dev",), max_experience_years=3)) == (
+        '"Not Only Python Dev"'
+    )
+
+
+def test_a_long_title_is_cut_at_a_word_not_in_the_middle_of_one() -> None:
+    long = "Senior Principal Distinguished Associate Staff Software Development Engineer"
+    term = ind.indeed_title(SourceQuery(role_titles=(long,), max_experience_years=3)).strip('"')
+    assert len(term) <= 60 and long.startswith(term) and long[len(term)] == " "
+    one_word = "x" * 100
+    assert len(ind.indeed_title(SourceQuery(role_titles=(one_word,), max_experience_years=3))) <= 62
+
+
+def test_the_limit_never_passes_300_and_follows_the_query() -> None:
+    assert ind.indeed_input(SourceQuery(role_titles=("Dev",), limit=1000))["limit"] == 300
+    assert ind.indeed_input(SourceQuery(role_titles=("Dev",), limit=100))["limit"] == 100
     assert ind.indeed_input(SourceQuery(role_titles=("Dev",), limit=20))["limit"] == 20
 
 
@@ -242,7 +268,7 @@ def test_the_empty_city_is_read_from_the_description() -> None:
 def test_a_place_with_a_work_mode_in_brackets_is_cleaned() -> None:
     body = "Location:* Pune, Maharashtra (On-site)"
     assert ind.text_place(body) == "Pune, Maharashtra"
-    assert ind.text_place("Location: \u2022 Ameerpet, Hyderabad, Telangana") == "Ameerpet, Hyderabad, Telangana"
+    assert ind.text_place("Location: \u2022 Ameerpet, Hyderabad, Telangana") == "Hyderabad, Telangana"  # an unknown locality is left out, never guessed
     assert ind.text_place("Location: In person") is None
     assert ind.text_place("Location: Remote") is None
     assert ind.text_place("locations, as required.") is None
@@ -591,3 +617,187 @@ def test_the_spec_costs() -> None:
     assert float(spec.estimated_run_usd) == pytest.approx(0.011)
     assert float(spec.estimated_monthly_usd) == pytest.approx(0.33)
     assert spec.cadence == timedelta(hours=24) and spec.manual_cooldown == timedelta(hours=2)
+
+
+# --------------------------------------------------------------------------- patch round (PR 46)
+
+
+def test_a_posting_with_no_company_has_no_fingerprint() -> None:
+    from app.modules.listings.fingerprint import fingerprint
+
+    anonymous = _draft(employer={"name": None})
+    assert anonymous.company_raw == "Company not shown"
+    assert fingerprint(anonymous.company_raw, anonymous.title, anonymous.location_raw) is None
+    named = _draft()
+    assert fingerprint(named.company_raw, named.title, named.location_raw) is not None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "We offer no service bond.",
+        "There is no service agreement or bond.",
+        "Without any bond or lock-in.",
+        "No lock-in period.",
+        "Your employment agreement is shared at the offer stage.",
+        "We sign a service agreement with clients.",
+        "Bond duration models for fixed income.",
+        "Services agreement review and bond pricing.",
+        "Nil bond.",
+        "There is no bond and no bond period.",
+    ],
+)
+def test_negated_or_unrelated_bond_words_are_not_flagged(text: str) -> None:
+    assert ind.pay_flags(None, text) == ()
+
+
+def test_the_real_bond_wording_is_still_flagged() -> None:
+    assert ind.pay_flags(None, "Salary 3 LPA\nBond Period: 1 Year (Mandatory)") == ("bond",)
+    assert ind.pay_flags(None, "No relocation. Service bond of 2 years.") == ("bond",)
+    assert ind.pay_flags(None, "A lock-in period of 18 months applies.") == ("bond",)
+
+
+@pytest.mark.parametrize(
+    "job_url",
+    [
+        "https://acme.com/careers/apply/hr@acme.com/9876543210?ref=a",
+        "https://acme.com/careers/apply/hr%40acme.com",
+        "https://acme.com/jobs?contact=hr@acme.com",
+    ],
+)
+def test_a_careers_link_with_contact_data_falls_back_to_the_indeed_page(job_url: str) -> None:
+    draft = _draft(jobUrl=job_url)
+    assert draft.url == "https://in.indeed.com/viewjob?jk=abc123def4567890"
+    assert not has_contact(draft.url)
+
+
+def test_a_careers_link_loses_its_userinfo_and_fragment() -> None:
+    draft = _draft(jobUrl="https://hr%40acme.com:pw@acme.com/x")
+    assert draft.url == "https://acme.com/x"
+    draft = _draft(jobUrl="https://acme.com/careers#email=hr@acme.com")
+    assert draft.url == "https://acme.com/careers"
+    assert _draft(jobUrl="https://acme.com:8443/jobs/7?ref=a").url == "https://acme.com:8443/jobs/7?ref=a"
+    for bad in ("https://acme.com:notaport/x", "https://[bad/x"):
+        # An unparsable link falls back to the Indeed page (and never raises).
+        assert _draft(jobUrl=bad).url == "https://in.indeed.com/viewjob?jk=abc123def4567890"
+
+
+def test_an_absurd_pay_figure_is_not_a_pay_and_never_kills_the_run() -> None:
+    huge = {"min": 10**400, "max": 10**400, "unitOfWork": "MONTH", "currencyCode": "INR"}
+    assert ind.pay_text(huge) == "" and ind.monthly_top(huge) is None
+    assert ind.pay_text({**huge, "min": 1e13, "max": 2e13}) == ""
+    assert ind.pay_text({**huge, "min": float("inf"), "max": float("nan")}) == ""
+    drafts, rejected = ind.indeed_drafts(
+        [_item(baseSalary=huge), _item(key="ffffeeee11112222"), "junk", None]
+    )
+    assert len(drafts) == 2 and rejected == 2
+    assert drafts[0].salary == "" and drafts[0].flags == ()
+
+
+def test_one_item_that_raises_is_one_rejected_item() -> None:
+    from app.adapters.apify.personal_sources import _mapped
+
+    def boom(item: dict[str, Any]) -> Any:
+        if item["n"] == 1:
+            raise OverflowError("int too large to convert to float")
+        return ind.indeed_item(_item(key=f"k{item['n']:015d}"))
+
+    drafts, rejected = _mapped([{"n": 0}, {"n": 1}, {"n": 2}], boom)
+    assert len(drafts) == 2 and rejected == 1
+
+
+@pytest.mark.parametrize(
+    ("body", "place"),
+    [
+        ("Location: Noida, hr@acme.com", "Noida"),
+        ("Location: Call 9876543210 now", None),
+        ("Location: USA, with India team support", None),
+        ("Location: As per company requirement in India", None),
+        ("Location: Pune. Apply now!", "Pune"),
+        ("Location: Pune / Mumbai", "Pune, Mumbai"),
+        ("Location: Remote, India", None),
+    ],
+)
+def test_only_real_place_words_are_kept_from_the_text(body: str, place: str | None) -> None:
+    assert ind.text_place(body) == place
+
+
+def test_the_place_follows_the_text_then_the_city_then_the_codes() -> None:
+    item = _item(
+        location={"admin1Code": "UP", "admin3Code": "DEL", "city": "Noida"},
+        description={"text": "No place here."},
+    )
+    assert ind.indeed_item(item).location_raw == "Noida"  # type: ignore[union-attr]
+    junk = _item(
+        location={"admin1Code": "KA", "admin3Code": "BLR", "city": ""},
+        description={"text": "Location: As per company requirement in India"},
+    )
+    assert ind.indeed_item(junk).location_raw == "Bengaluru, Karnataka"  # type: ignore[union-attr]
+    foreign = _item(
+        location={"admin1Code": "KA", "admin3Code": "BLR", "city": ""},
+        description={"text": "Location: USA, with India team support"},
+    )
+    assert ind.indeed_item(foreign).location_raw == "Bengaluru, Karnataka"  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    ("text", "low", "high"),
+    [
+        ("Experience: Fresher (2024-2025 batch)", 0, 1),
+        ("Experience: 2024-2025 batch\nExperience: 0-1 Years", 0, 1),
+        ("Experience: Fresher\nExperience: 3-5 Years", 0, 1),
+        ("Experience: 1-3 Years (Fresher welcome)", 1, 3),
+        ("Experience: as required\nExperience: 6 months", 0, 1),
+    ],
+)
+def test_a_first_experience_line_that_says_nothing_valid_is_not_the_end(
+    text: str, low: int, high: int
+) -> None:
+    assert ind.parse_experience(text, "Dev", []) == (low, high)
+
+
+def test_a_range_of_years_is_not_experience_when_nothing_else_says_so() -> None:
+    assert ind.parse_experience("Experience: 2024-2025 batch", "Dev", []) == (None, None)
+
+
+def test_yearly_ranges_use_lakh_and_crore_units() -> None:
+    def year(low: float, high: float) -> str:
+        return ind.pay_text({"min": low, "max": high, "unitOfWork": "YEAR", "currencyCode": "INR"})
+
+    assert year(10_000_000, 15_000_000) == "₹1 - 1.5 crore a year"
+    assert year(5_000_000, 15_000_000) == "₹50 lakh - ₹1.5 crore a year"
+    assert year(10_000_000, 10_000_000) == "₹1 crore a year"
+    assert year(240_000, 270_000) == "₹2.4 - 2.7 lakh a year"
+    assert year(50_000, 120_000) == "₹50,000 - ₹1,20,000 a year"
+
+
+def test_pay_is_rounded_half_up_in_the_text_and_in_the_low_pay_check() -> None:
+    base = {"min": 5000, "max": 9999.5, "unitOfWork": "MONTH", "currencyCode": "INR"}
+    assert ind.pay_text(base) == "₹5,000 - ₹10,000 a month"
+    assert "low_pay" not in ind.pay_flags(base, "")  # shown as 10,000, so not low
+    assert "low_pay" in ind.pay_flags({**base, "max": 9999.4}, "")
+    assert ind.pay_text({**base, "max": 2.5, "min": 0.5}) == "₹1 - ₹3 a month"
+
+
+def test_a_repost_is_dropped_when_its_original_is_in_the_same_dataset() -> None:
+    original = _item(key="aaaa111122223333")
+    repost = _item(key="bbbb111122223333", isRepost=True)
+    other = _item(key="cccc111122223333", isRepost=True, title="Data Engineer")
+    drafts, rejected = ind.indeed_drafts([repost, original, other])
+    assert sorted(d.source_job_id for d in drafts) == ["aaaa111122223333", "cccc111122223333"]
+    assert rejected == 1  # a repost with no original in the dataset is kept: no link to follow
+    only, rejected = ind.indeed_drafts([repost])
+    assert len(only) == 1 and rejected == 0
+
+
+def test_the_wide_window_size_and_what_it_costs() -> None:
+    spec = personal.spec("indeed")
+    assert spec.max_items == 100 and ind.INDEED_MAX_RESULTS == personal.INDEED_WIDE_ITEMS == 300
+    assert str(spec.estimate_for(300)) == "0.0310"  # under the run's USD 0.05 cap
+    assert spec.estimate_for(300) < spec.max_charge_usd
+    assert spec.affordable_items(300, spec.max_charge_usd) == 300
+    # A Student whose per-run cap is lower gets what it pays for, never less than the usual run.
+    from decimal import Decimal
+
+    assert spec.affordable_items(300, Decimal("0.02")) == 190
+    assert spec.affordable_items(300, Decimal("0.005")) == 100
