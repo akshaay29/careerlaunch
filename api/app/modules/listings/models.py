@@ -205,3 +205,5 @@ class PersonalSource(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
+    # Unstop: when a shared read last served this Student (NULL: not since turned on).
+    last_served_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

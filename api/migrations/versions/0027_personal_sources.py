@@ -79,6 +79,7 @@ def upgrade() -> None:
             source text NOT NULL,
             enabled boolean NOT NULL DEFAULT false,
             updated_at timestamptz NOT NULL DEFAULT now(),
+            last_served_at timestamptz,
             CONSTRAINT personal_sources_pkey PRIMARY KEY (owner_id, source),
             CONSTRAINT personal_sources_owner_id_fkey FOREIGN KEY (owner_id)
                 REFERENCES app.accounts (id) ON DELETE CASCADE,
@@ -144,13 +145,12 @@ def downgrade() -> None:
     tasks = ", ".join(f"'{task}'" for task in PERSONAL_TASKS)
     op.execute(f"DELETE FROM app.schedules WHERE kind = '{SWEEP_TASK}' AND owner_id IS NULL")
     op.execute(f"DELETE FROM app.job_outbox WHERE task IN ({tasks})")
-    slugs = [(row["ats"], row["slug"]) for row in _registry()]
-    bind = op.get_bind()
-    for ats, slug in slugs:
-        bind.execute(
-            sa.text("DELETE FROM app.company_boards WHERE ats = :ats AND slug = :slug"),
-            {"ats": ats, "slug": slug},
-        )
+    # Deferred jobs of these tasks would fail on the older code.
+    op.execute(
+        f"DELETE FROM app.procrastinate_jobs WHERE task_name IN ({tasks}) AND status = 'todo'"
+    )
+    # The seeded boards stay: an admin may have added or edited the same rows, and the
+    # older code reads them as ordinary boards.
     op.execute("ALTER TABLE app.listings DROP CONSTRAINT IF EXISTS listings_salary_check")
     op.execute("ALTER TABLE app.listings DROP COLUMN IF EXISTS salary")
     op.execute(f"DELETE FROM app.provider_runs WHERE purpose IN ({personal})")

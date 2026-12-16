@@ -204,21 +204,32 @@ class HttpJobBoardClient:
 
     async def list_unstop(self) -> list[Posting]:
         """At most ``unstop.MAX_PAGES`` pages of jobs and of internships, one second apart
-        (spec-personal-sources)."""
+        (spec-personal-sources). A page that fails after others were read ends the read:
+        the pages read are kept, as a ``BoardPage`` with ``complete`` False. A failure before
+        any page raises :class:`BoardFetchError`."""
         seen: dict[str, Posting] = {}
+        pages = 0
         try:
             for opportunity in unstop.OPPORTUNITIES:
                 for page in range(1, unstop.MAX_PAGES + 1):
-                    items, last_page = unstop.unstop_page(
-                        await self._get(unstop.SEARCH_URL, unstop.page_params(opportunity, page))
-                    )
+                    try:
+                        items, last_page = unstop.unstop_page(
+                            await self._get(
+                                unstop.SEARCH_URL, unstop.page_params(opportunity, page)
+                            )
+                        )
+                    except (ValueError, TypeError, AttributeError, KeyError):
+                        raise BoardFetchError("bad_payload") from None
+                    pages += 1
                     for posting in unstop.map_unstop(items):
                         seen.setdefault(posting.draft.source_job_id, posting)
                     await self._sleep(1.0)
                     if not items or page >= last_page:
                         break
-        except (ValueError, TypeError, AttributeError, KeyError):
-            raise BoardFetchError("bad_payload") from None
+        except BoardFetchError:
+            if pages == 0:
+                raise
+            return BoardPage(list(seen.values()), complete=False)
         return list(seen.values())
 
     async def aclose(self) -> None:

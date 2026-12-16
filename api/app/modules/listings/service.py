@@ -89,6 +89,7 @@ from app.ports.source_adapter import (
     MAX_LOCATION_CHARS,
     MAX_TITLE_CHARS,
     MAX_URL_CHARS,
+    PERSONAL_SOURCES,
     SOURCE_ID_PATTERN,
     UNSTOP_SOURCE,
     JobType,
@@ -1764,7 +1765,10 @@ async def poll_provider_run(
         locked = await repo.get_run(session, run_id, for_update=True)
         if locked is None or locked.status != "running":
             return _outcome(run_id, locked)
-        if private and not await repo.personal_source_enabled(session, owner_id, purpose):
+        # Held until commit: a toggle-off waits for this ingest, or this ingest sees it off.
+        if private and not await repo.personal_source_enabled(
+            session, owner_id, purpose, lock=True
+        ):
             # Turned off while the run was out: nothing of it is kept.
             reasons[personal.SOURCE_OFF] = len(drafts)
             bad_items += len(drafts)
@@ -1947,6 +1951,7 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
             # aggregator; Naukri / Wellfound count their own Student's runs.
             pass_sources=(*ATS_SOURCES, *AGGREGATOR_SOURCES, UNSTOP_SOURCE),
             personal_run_sources=APIFY_PERSONAL_SOURCES,
+            personal_sources=PERSONAL_SOURCES,
         )
         by_deadline += deadline
         by_unseen += unseen
