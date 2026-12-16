@@ -1,0 +1,45 @@
+// spec-personal-sources: Settings → Job sources. Read-only: it runs on the owner's real
+// account, so no switch is clicked (a paid source would start Apify runs on their key, and
+// turning one off would expire their jobs from it). The page must match the API.
+import { apiFor } from "./support/auth";
+import { expect, test } from "./support/fixtures";
+
+type Source = { source: string; label: string; enabled: boolean; paid: boolean };
+
+test.describe("personal sources", () => {
+  test("Settings lists the job sources page", async ({ page }) => {
+    await page.goto("/settings");
+    await expect(
+      page.getByTestId("settings-hub").getByRole("link", { name: /^Job sources/ }),
+    ).toHaveAttribute("href", "/settings/job-sources");
+  });
+
+  test("each source shows its switch, who pays and the estimate (nothing toggled)", async ({
+    page,
+    context,
+  }) => {
+    const api = await apiFor(context);
+    const res = await api.get("/api/v1/personal-sources");
+    expect(res.status()).toBe(200);
+    const { sources } = (await res.json()) as { sources: Source[] };
+    expect(sources.map((s) => s.source)).toEqual(["naukri", "wellfound", "unstop"]);
+
+    await page.goto("/settings/job-sources");
+    await expect(page.getByRole("heading", { level: 1, name: "Job sources" })).toBeVisible();
+    const list = page.getByTestId("personal-sources");
+    await expect(list).toBeVisible({ timeout: 30_000 });
+    await expect(list.getByText(/shown only to you/)).toBeVisible();
+    for (const source of sources) {
+      const row = page.getByTestId(`personal-source-${source.source}`);
+      await expect(row.getByText(source.label, { exact: true })).toBeVisible();
+      const toggle = page.getByTestId(`personal-source-${source.source}-switch`);
+      await expect(toggle).toHaveAttribute("aria-checked", String(source.enabled));
+      await expect(row.getByText(source.paid ? /costs money/ : /^Free:/)).toBeVisible();
+    }
+    await expect(page.getByTestId("personal-sources-estimate")).toContainText(/about \$\d+\.\d{2} a month/);
+
+    // Still as it was: the page changed nothing.
+    const after = (await (await api.get("/api/v1/personal-sources")).json()) as { sources: Source[] };
+    expect(after.sources.map((s) => s.enabled)).toEqual(sources.map((s) => s.enabled));
+  });
+});

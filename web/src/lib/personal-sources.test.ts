@@ -1,0 +1,75 @@
+// Run with `npm test` (node --test with TypeScript type stripping).
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  SETTINGS_JOB_SOURCES_PATH,
+  cadenceText,
+  costNote,
+  lastRunLine,
+  monthlyEstimate,
+  refusalMessage,
+  usd,
+  withSource,
+} from "./personal-sources.ts";
+
+const naukri = {
+  source: "naukri",
+  label: "Naukri",
+  enabled: true,
+  paid: true,
+  cadence_hours: 12,
+  estimated_run_usd: 0.021,
+  estimated_monthly_usd: 1.26,
+};
+const wellfound = { ...naukri, source: "wellfound", label: "Wellfound", cadence_hours: 24, estimated_run_usd: 0.0337, estimated_monthly_usd: 1.01, enabled: false };
+const unstop = { ...naukri, source: "unstop", label: "Unstop", paid: false, estimated_run_usd: 0, estimated_monthly_usd: 0 };
+
+test("personal sources: money and cadence read plainly", () => {
+  assert.equal(SETTINGS_JOB_SOURCES_PATH, "/settings/job-sources");
+  assert.equal(usd(1.26), "$1.26");
+  assert.equal(usd(0.004), "under $0.01");
+  assert.equal(usd(0), "$0.00");
+  assert.equal(cadenceText(12), "every 12 hours");
+  assert.equal(cadenceText(24), "once a day");
+  assert.equal(cadenceText(48), "every 2 days");
+});
+
+test("personal sources: a paid source says it costs money on your key; Unstop is free", () => {
+  const paid = costNote(naukri);
+  assert.match(paid, /your own Apify key/);
+  assert.match(paid, /costs money/);
+  assert.match(paid, /\$0\.02 a run/);
+  assert.match(paid, /\$1\.26 a month/);
+  assert.match(costNote(unstop), /^Free/);
+  assert.doesNotMatch(costNote(unstop), /costs money/);
+});
+
+test("personal sources: the estimate counts only paid sources turned on", () => {
+  assert.equal(monthlyEstimate([naukri, wellfound, unstop]), 1.26);
+  assert.equal(monthlyEstimate([naukri, { ...wellfound, enabled: true }]), 2.27);
+  assert.equal(monthlyEstimate([]), 0);
+});
+
+test("personal sources: one toggle changes in place", () => {
+  const next = { ...wellfound, enabled: true };
+  assert.deepEqual(
+    withSource([naukri, wellfound, unstop], next).map((s) => s.enabled),
+    [true, true, true],
+  );
+});
+
+test("personal sources: refusals and the last run explain themselves", () => {
+  assert.match(refusalMessage("no_key"), /Apify account/);
+  assert.match(refusalMessage("no_consent"), /Consent/);
+  assert.match(refusalMessage(undefined), /Try again/);
+  assert.match(
+    lastRunLine({ last_status: "failed", last_error: "charge_below_minimum", last_run_at: null }) ?? "",
+    /minimum/,
+  );
+  assert.equal(lastRunLine({ last_status: null, last_error: null, last_run_at: null }), null);
+  assert.equal(
+    lastRunLine({ last_status: "succeeded", last_error: null, last_run_at: "2026-12-16T06:30:00Z" }),
+    "Last checked 16 Dec, 12:00.",
+  );
+});
