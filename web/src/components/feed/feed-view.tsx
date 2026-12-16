@@ -63,6 +63,7 @@ import {
   type PendingControls,
   LOCATION_DEBOUNCE_MS,
   LOCATION_MAX_CHARS,
+  QUERY_INVALID_FALLBACK,
   QUERY_MAX_CHARS,
   SHOW_BELOW_LABEL,
   THRESHOLD_SAVE_DEBOUNCE_MS,
@@ -86,6 +87,7 @@ import {
   hasActiveFilters,
   hiddenNotice,
   isFiltered,
+  queryProblem,
   latestControls,
   levelsNarrow,
   lowerThresholdLabel,
@@ -153,7 +155,7 @@ type Load =
   | { kind: "loading" }
   | Loaded
   | { kind: "signed-out" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; field?: "q" };
 
 // spec-feed-ux: one visit per page load (a full document load), never on a refetch (filters,
 // sort, the location debounce, Back to the feed, Refresh): module state lives as long as the
@@ -173,7 +175,7 @@ async function fetchFeed(controls: FeedControls, cursor?: string, query?: string
   const recordVisit = first && !visitRecorded;
   if (recordVisit) visitRecorded = true;
   try {
-    const { data, response } = await getFeed({
+    const { data, response, error } = await getFeed({
       query: feedPageQuery(controls, cursor, { recordVisit, facets: false }),
     });
     if (data) {
@@ -194,6 +196,10 @@ async function fetchFeed(controls: FeedControls, cursor?: string, query?: string
       };
     }
     if (response?.status === 401) return { kind: "signed-out" };
+    if (response?.status === 422 && controls.query) {
+      // The keywords were refused: say why beside the box, keeping the cards.
+      return { kind: "error", message: queryProblem(error) ?? QUERY_INVALID_FALLBACK, field: "q" };
+    }
     return { kind: "error", message: `HTTP ${response?.status ?? "?"}` };
   } catch {
     return { kind: "error", message: "API unreachable" };
@@ -929,9 +935,12 @@ function FilterBar({
   level,
   facets = null,
   approximate = false,
+  queryError = null,
   onChange,
 }: {
   controls: FeedControls;
+  /** Why the API refused the keywords (shown beside the box), or null. */
+  queryError?: string | null;
   /** The level filters the API applied (null before a response): the bar's defaults. */
   level: FeedLevelFilter | null;
   /** The API's counts per control (null: no counts shown). */
@@ -988,8 +997,20 @@ function FilterBar({
           autoComplete="off"
           onChange={(e) => keywords.setDraft(e.target.value)}
           className="h-8"
+          aria-invalid={queryError ? true : undefined}
+          aria-describedby={queryError ? `${queryId}-error` : undefined}
           data-testid="feed-query"
         />
+        {queryError ? (
+          <p
+            id={`${queryId}-error`}
+            role="alert"
+            className="text-xs text-destructive"
+            data-testid="feed-query-error"
+          >
+            {queryError}
+          </p>
+        ) : null}
       </div>
       <div className="flex min-w-0 flex-1 basis-40 flex-col gap-1.5 md:basis-auto lg:max-w-60">
         <label htmlFor={locationId} className="text-xs font-medium text-muted-foreground">
@@ -1094,9 +1115,11 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   // A first-page fetch that failed while results were shown: they stay, with an inline error
   // for the controls (`query`) it was for.
-  const [refreshError, setRefreshError] = useState<{ query: string; message: string } | null>(
-    null,
-  );
+  const [refreshError, setRefreshError] = useState<{
+    query: string;
+    message: string;
+    field?: "q";
+  } | null>(null);
   const failed = refreshError !== null && refreshError.query === search ? refreshError : null;
   // The shown results are for other controls than the URL's (fetching them, or that failed).
   const stale = loadedFor !== null && loadedFor !== search;
@@ -1185,7 +1208,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       setMessage(null);
       if (next.kind === "error" && shown.current.kind === "ok") {
         // A refresh (filters, sort, threshold) failed: keep the results and the controls.
-        setRefreshError({ query, message: next.message });
+        setRefreshError({ query, message: next.message, field: next.field });
         return;
       }
       setRefreshError(null);
@@ -1395,8 +1418,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     if (!hasActiveFilters(controls) && !levelFilterActive(lastLevel)) return alert;
     return (
       <div className="flex flex-col gap-5">
-        <FilterBar controls={controls} level={lastLevel} onChange={navigate} />
-        {alert}
+        <FilterBar
+          controls={controls}
+          level={lastLevel}
+          queryError={load.field === "q" ? load.message : null}
+          onChange={navigate}
+        />
+        {load.field === "q" ? null : alert}
       </div>
     );
   }
@@ -1445,6 +1473,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         level={level}
         facets={facets}
         approximate={facetsApproximate}
+        queryError={failed?.field === "q" ? failed.message : null}
         onChange={navigate}
       />
       {newCount > 0 || controls.newOnly ? (
@@ -1468,7 +1497,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
           </Button>
         </div>
       ) : null}
-      {failed ? (
+      {failed && failed.field !== "q" ? (
         <Alert variant="destructive" data-testid="feed-refresh-error">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
             <p role="alert" className="text-destructive">

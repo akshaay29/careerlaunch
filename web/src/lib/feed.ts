@@ -153,6 +153,27 @@ export function cleanQuery(value: string): string {
   return letters >= QUERY_MIN_CHARS ? text : "";
 }
 
+/** Shown beside the Keywords box when the API refuses them without saying why. */
+export const QUERY_INVALID_FALLBACK = "These keywords cannot be searched. Try other words.";
+
+/** The API's message for the keywords (`q`) in a 422 problem (`errors: [{loc, msg}]`), or
+ * null when the problem is not about them. */
+export function queryProblem(problem: unknown): string | null {
+  const errors =
+    problem && typeof problem === "object" && "errors" in problem
+      ? (problem as { errors: unknown }).errors
+      : undefined;
+  if (!Array.isArray(errors)) return null;
+  for (const err of errors) {
+    if (!err || typeof err !== "object") continue;
+    const { loc, msg } = err as { loc?: unknown; msg?: unknown };
+    if (Array.isArray(loc) && loc.map(String).includes(QUERY_PARAM)) {
+      return typeof msg === "string" && msg.trim() ? msg.trim() : QUERY_INVALID_FALLBACK;
+    }
+  }
+  return null;
+}
+
 /**
  * The controls in `/feed` search params. Unknown values are ignored: `type` keeps only
  * `internship`/`full_time` (deduped, in a fixed order), `remote` and `below` are on only for

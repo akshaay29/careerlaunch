@@ -557,12 +557,16 @@ def search_tsquery(tokens: list[str]) -> str:
     return search_plan(tokens).tsquery
 
 
-async def keyword_tsquery(session: AsyncSession, query: str) -> str:
+FeedKeyword = repo.FeedKeyword
+
+
+async def keyword_tsquery(session: AsyncSession, query: str) -> FeedKeyword:
     """spec-fresher-polish: the feed's keyword search as a prefix tsquery over the title,
     company and skills (``search_doc`` weights A, B, C; never the description): every token
-    of :func:`search_tokens` must match (``python:*ABC & react:*ABC``). Only sanitised tokens
-    reach the string. :class:`InvalidInputError` (field ``q``) for a query over 100
-    characters, with fewer than 2 letters or digits, or of only stop words."""
+    of :func:`search_tokens` must match (``python:*ABC & react:*ABC``). A query of only stop
+    words matches its tokens as whole words in the title or company instead. Only sanitised
+    tokens (letters and digits) are used. :class:`InvalidInputError` (field ``q``) for a
+    query over 100 characters or with fewer than 2 letters or digits."""
     field = ["query", "q"]
     if len(query) > SEARCH_MAX_QUERY_CHARS:
         raise InvalidInputError(field, INVALID_QUERY)
@@ -571,8 +575,8 @@ async def keyword_tsquery(session: AsyncSession, query: str) -> str:
         raise InvalidInputError(field, INVALID_QUERY)
     tsquery = " & ".join(f"{token}:*ABC" for token in tokens)
     if not await repo.tsquery_has_lexemes(session, tsquery):
-        raise InvalidInputError(field, INVALID_QUERY)
-    return tsquery
+        return repo.FeedKeyword(words=tuple(dict.fromkeys(tokens)))
+    return repo.FeedKeyword(tsquery=tsquery)
 
 
 @dataclass(frozen=True)

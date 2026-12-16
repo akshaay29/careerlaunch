@@ -231,9 +231,11 @@ async def test_keyword_search_filters_the_feed_and_its_counts(
             draft(1, title="React Developer Intern"),
             draft(2, title="Backend Intern", company_raw="Reactive Labs"),
             draft(3, title="Data Analyst Intern"),
+            draft(4, title="IT Support Intern", company_raw="Gamma"),
+            draft(5, title="Digital Intern", company_raw="Bitwise"),
         ],
     )
-    for key in ("job-1", "job-2", "job-3"):
+    for key in ("job-1", "job-2", "job-3", "job-4", "job-5"):
         _put_score(db, owner, db.id_of(key), 80)
     resp = await client.get(
         FEED, params={"q": "react", "include_facets": "true"}, headers=headers
@@ -246,7 +248,12 @@ async def test_keyword_search_filters_the_feed_and_its_counts(
     # A word only in the description (every draft's) matches nothing.
     only = await client.get(FEED, params={"q": DESCRIPTION_ONLY_WORD}, headers=headers)
     assert _ids(only.json()) == []
-    assert (await client.get(FEED, params={"q": "the"}, headers=headers)).status_code == 422
+    # Only stop words ("IT"): whole words of the title or company, case-insensitive.
+    it = await client.get(FEED, params={"q": "IT", "include_facets": "true"}, headers=headers)
+    assert it.status_code == 200, it.text
+    assert _ids(it.json()) == [str(db.id_of("job-4"))]
+    assert it.json()["facets"]["total"] == 1
+    assert _ids((await client.get(FEED, params={"q": "the"}, headers=headers)).json()) == []
     assert (await client.get(FEED, params={"q": "x"}, headers=headers)).status_code == 422
 
 

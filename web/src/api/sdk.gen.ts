@@ -527,7 +527,8 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  * counts (``facets``; ``facets_approximate`` in the provisional state).
  *
  * ``q`` (2 to 100 characters): keywords that must all match the title, company or skills
- * as word prefixes (not the description); only stop words is a 422.
+ * as word prefixes (not the description); a query of only stop words ("IT") matches its
+ * words as whole words in the title or company.
  */
 export const getFeed = <ThrowOnError extends boolean = false>(options?: Options<GetFeedData, ThrowOnError>): RequestResult<GetFeedResponses, GetFeedErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedResponses, GetFeedErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
