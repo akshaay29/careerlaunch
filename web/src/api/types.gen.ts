@@ -104,6 +104,14 @@ export type ApplicationOut = {
      */
     resume_id: string | null;
     /**
+     * Personal Deadline
+     */
+    personal_deadline: string | null;
+    /**
+     * Follow Up On
+     */
+    follow_up_on: string | null;
+    /**
      * Created At
      */
     created_at: string;
@@ -153,7 +161,9 @@ export type ApplicationSummary = {
  *
  * A partial update: only the fields sent are changed. ``notes`` is trimmed (empty clears
  * it, 4,000 characters at most); ``applied_on`` is from 2000-01-01 to today; ``resume_id`` must
- * be one of your Resume versions, and null clears it.
+ * be one of your Resume versions, and null clears it. ``personal_deadline`` and
+ * ``follow_up_on`` (your own dates, shown in upcoming deadlines) are from 2000-01-01 to 5
+ * years from today; null clears them.
  */
 export type ApplicationUpdate = {
     /**
@@ -168,6 +178,14 @@ export type ApplicationUpdate = {
      * Resume Id
      */
     resume_id?: string | null;
+    /**
+     * Personal Deadline
+     */
+    personal_deadline?: string | null;
+    /**
+     * Follow Up On
+     */
+    follow_up_on?: string | null;
 };
 
 /**
@@ -560,7 +578,7 @@ export type FeedItem = {
     /**
      * Job Type
      */
-    job_type: 'internship' | 'full_time' | null;
+    job_type: 'internship' | 'full_time' | 'contract' | null;
     /**
      * Posted At
      */
@@ -662,6 +680,29 @@ export type FeedLevelFilter = {
 };
 
 /**
+ * FeedNewCount
+ *
+ * How many jobs of my feed are new (spec-fresher-polish): cards at my threshold, with
+ * my Preferences' level filters, not hidden, first collected or first scored for me after
+ * ``since`` (null: no feed visit yet, ``count`` 0). ``scoring``: my scores are being
+ * recomputed, so the count may still grow.
+ */
+export type FeedNewCount = {
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Since
+     */
+    since: string | null;
+    /**
+     * Scoring
+     */
+    scoring: boolean;
+};
+
+/**
  * FeedSourceKindCounts
  */
 export type FeedSourceKindCounts = {
@@ -700,6 +741,43 @@ export type Health = {
 };
 
 /**
+ * HiddenJob
+ *
+ * A job I marked "Not interested". ``title`` and ``company`` are scraped text: render
+ * them as plain text.
+ */
+export type HiddenJob = {
+    /**
+     * Listing Id
+     */
+    listing_id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Company
+     */
+    company: string;
+    /**
+     * Hidden At
+     */
+    hidden_at: string;
+};
+
+/**
+ * HiddenJobs
+ *
+ * My hidden jobs, most recently hidden first (at most 200).
+ */
+export type HiddenJobs = {
+    /**
+     * Items
+     */
+    items: Array<HiddenJob>;
+};
+
+/**
  * ListingDetail
  *
  * One Listing for its own page (spec-feed-ux): ``ListingOut`` plus the stored
@@ -730,7 +808,7 @@ export type ListingDetail = {
     /**
      * Job Type
      */
-    job_type: 'internship' | 'full_time' | null;
+    job_type: 'internship' | 'full_time' | 'contract' | null;
     /**
      * Posted At
      */
@@ -852,7 +930,7 @@ export type ListingOut = {
     /**
      * Job Type
      */
-    job_type: 'internship' | 'full_time' | null;
+    job_type: 'internship' | 'full_time' | 'contract' | null;
     /**
      * Posted At
      */
@@ -1584,6 +1662,12 @@ export type SavedListings = {
  * * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
  * graduation year ``batch_year`` (15 points with my batch filter on; with it off an
  * ``info`` line worth 0 points).
+ * * ``seniority`` (algo 4): the title says ``title_marker`` ("Senior", "Lead", "II"...) and
+ * my level ``student_max_years`` is Fresher or up to 1 year (15 points).
+ * * ``unstated_experience`` (algo 4): my experience is Fresher or up to 1 year
+ * (``student_max_years``) and the Listing states none and is not an internship (5 points).
+ * * ``old_posting`` (algo 4): posted (or first seen) ``age_days`` days ago, more than 90
+ * (10 points): it may be closed.
  *
  * A penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller
  * than the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points.
@@ -1592,7 +1676,7 @@ export type ScoreAdjustment = {
     /**
      * Name
      */
-    name: 'level_fit' | 'experience' | 'batch';
+    name: 'level_fit' | 'experience' | 'batch' | 'seniority' | 'unstated_experience' | 'old_posting';
     /**
      * Points
      */
@@ -1625,6 +1709,14 @@ export type ScoreAdjustment = {
      * Internship
      */
     internship?: boolean;
+    /**
+     * Title Marker
+     */
+    title_marker?: string | null;
+    /**
+     * Age Days
+     */
+    age_days?: number | null;
 };
 
 /**
@@ -1950,6 +2042,14 @@ export type TrackerItemOut = {
      */
     resume_id: string | null;
     /**
+     * Personal Deadline
+     */
+    personal_deadline: string | null;
+    /**
+     * Follow Up On
+     */
+    follow_up_on: string | null;
+    /**
      * Created At
      */
     created_at: string;
@@ -2013,14 +2113,20 @@ export type TransitionIn = {
 /**
  * UpcomingDeadlineOut
  *
- * An open Application (Saved, Applied or Interview) with a deadline coming up.
- * ``days_left`` is 0 for today, in your time zone.
+ * An open Application (Saved, Applied or Interview) with a date coming up: the job's
+ * deadline (``kind`` ``listing``), your own deadline (``personal``) or your follow-up date
+ * (``follow_up``). One Application may appear once per kind. ``days_left`` is 0 for today,
+ * in your time zone.
  */
 export type UpcomingDeadlineOut = {
     /**
      * Id
      */
     id: string;
+    /**
+     * Kind
+     */
+    kind: 'listing' | 'personal' | 'follow_up';
     /**
      * Title
      */
@@ -3209,6 +3315,10 @@ export type GetFeedData = {
          * Record Visit
          */
         record_visit?: boolean;
+        /**
+         * Q
+         */
+        q?: string | null;
     };
     url: '/api/v1/feed';
 };
@@ -3232,6 +3342,139 @@ export type GetFeedResponses = {
 };
 
 export type GetFeedResponse = GetFeedResponses[keyof GetFeedResponses];
+
+export type GetFeedNewCountData = {
+    body?: never;
+    path?: never;
+    query?: {
+        /**
+         * Since
+         */
+        since?: string | null;
+    };
+    url: '/api/v1/feed/new-count';
+};
+
+export type GetFeedNewCountErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetFeedNewCountError = GetFeedNewCountErrors[keyof GetFeedNewCountErrors];
+
+export type GetFeedNewCountResponses = {
+    /**
+     * Successful Response
+     */
+    200: FeedNewCount;
+};
+
+export type GetFeedNewCountResponse = GetFeedNewCountResponses[keyof GetFeedNewCountResponses];
+
+export type ListHiddenJobsData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/feed/hidden';
+};
+
+export type ListHiddenJobsErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+};
+
+export type ListHiddenJobsResponses = {
+    /**
+     * Successful Response
+     */
+    200: HiddenJobs;
+};
+
+export type ListHiddenJobsResponse = ListHiddenJobsResponses[keyof ListHiddenJobsResponses];
+
+export type UnhideJobData = {
+    body?: never;
+    path: {
+        /**
+         * Listing Id
+         */
+        listing_id: string;
+    };
+    query?: never;
+    url: '/api/v1/feed/hidden/{listing_id}';
+};
+
+export type UnhideJobErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+    /**
+     * No such Listing for this Student
+     */
+    404: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UnhideJobError = UnhideJobErrors[keyof UnhideJobErrors];
+
+export type UnhideJobResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type UnhideJobResponse = UnhideJobResponses[keyof UnhideJobResponses];
+
+export type HideJobData = {
+    body?: never;
+    path: {
+        /**
+         * Listing Id
+         */
+        listing_id: string;
+    };
+    query?: never;
+    url: '/api/v1/feed/hidden/{listing_id}';
+};
+
+export type HideJobErrors = {
+    /**
+     * Not signed in
+     */
+    401: unknown;
+    /**
+     * No such Listing for this Student
+     */
+    404: unknown;
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type HideJobError = HideJobErrors[keyof HideJobErrors];
+
+export type HideJobResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type HideJobResponse = HideJobResponses[keyof HideJobResponses];
 
 export type ListApplicationsData = {
     body?: never;
@@ -3576,7 +3819,7 @@ export type UpdateApplicationErrors = {
      */
     404: unknown;
     /**
-     * Notes over 4,000 characters, a future applied date, or a Resume that is not yours
+     * Notes over 4,000 characters, a future applied date, a Resume that is not yours, or a personal deadline or follow-up date before 2000-01-01 or more than 5 years ahead
      */
     422: unknown;
 };

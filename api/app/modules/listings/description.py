@@ -52,7 +52,8 @@ _SEPARATOR = "\n\n"
 _INVISIBLE = re.compile("[​⁠﻿­]")
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 _SPACE = re.compile("[ \t\r\f\v ]+")
-_MARKER = r"(?:[•\-*·▪●◦‣∙]|\d{1,2}[.)])"
+# spec-fresher-polish: Lever's ". " and a nested list's "o " are bullets too.
+_MARKER = r"(?:[•\-*·▪●◦‣∙.]|o(?=\s)|\d{1,2}[.)])"
 _BULLET = re.compile(rf"^{_MARKER}\s+(?:{_MARKER}\s+)?")
 _BULLET_ONLY = re.compile(r"^[•\-*·▪●◦‣∙]$")
 _EMPHASIS = re.compile(r"\*\*|__")

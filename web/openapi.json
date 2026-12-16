@@ -1783,7 +1783,7 @@
           "matching"
         ],
         "summary": "Get Feed",
-        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).\n\n\"New since your last visit\": ``record_visit`` (send it once per page load, not on\nrefetches; ignored with a cursor) records this visit. A visit more than 30 minutes\nafter the previous one starts a new session whose baseline ``new_since`` is the\nprevious visit; within a session it stays, and the first visit ever sees nothing as\nnew. No visit is recorded until I have stored scores (a provisional feed keeps the\nbaseline). A card is new when it was first seen, or first scored for me, after\n``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``\nkeeps the first page's baseline. ``include_facets`` (first page only) adds the filter\ncounts (``facets``; ``facets_approximate`` in the provisional state).",
+        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).\n\n\"New since your last visit\": ``record_visit`` (send it once per page load, not on\nrefetches; ignored with a cursor) records this visit. A visit more than 30 minutes\nafter the previous one starts a new session whose baseline ``new_since`` is the\nprevious visit; within a session it stays, and the first visit ever sees nothing as\nnew. No visit is recorded until I have stored scores (a provisional feed keeps the\nbaseline). A card is new when it was first seen, or first scored for me, after\n``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``\nkeeps the first page's baseline. ``include_facets`` (first page only) adds the filter\ncounts (``facets``; ``facets_approximate`` in the provisional state).\n\n``q`` (2 to 100 characters): keywords that must all match the title, company or skills\nas word prefixes (not the description); only stop words is a 422.",
         "operationId": "getFeed",
         "security": [
           {
@@ -2000,6 +2000,23 @@
               "default": false,
               "title": "Record Visit"
             }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 200
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
           }
         ],
         "responses": {
@@ -2023,6 +2040,207 @@
             "description": "The cursor, limit or a filter is invalid (e.g. a blank location or one with control characters), or the cursor is of another sort",
             "content": {
               "application/problem+json": {}
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/feed/new-count": {
+      "get": {
+        "tags": [
+          "matching"
+        ],
+        "summary": "Get Feed New Count",
+        "description": "How many jobs of my feed are new: since my last feed visit (``since`` left out; the\ncards ``/feed?new_only=true`` will show on my next visit), or since ``since`` (e.g. the\nstart of my last refresh). Counted at my threshold with my Preferences' level filters,\nhidden jobs left out.",
+        "operationId": "getFeedNewCount",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Since"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeedNewCount"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/feed/hidden": {
+      "get": {
+        "tags": [
+          "matching"
+        ],
+        "summary": "List Hidden Jobs",
+        "description": "The jobs I marked \"Not interested\", most recently hidden first (at most 200).",
+        "operationId": "listHiddenJobs",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HiddenJobs"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          }
+        },
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ]
+      }
+    },
+    "/api/v1/feed/hidden/{listing_id}": {
+      "put": {
+        "tags": [
+          "matching"
+        ],
+        "summary": "Hide Job",
+        "description": "Mark a job I can see \"Not interested\": it leaves my feed, its counts and my top\nmatches (only for me; the job itself is unchanged). Doing it again changes nothing.",
+        "operationId": "hideJob",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Listing Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {
+            "description": "No such Listing for this Student",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "matching"
+        ],
+        "summary": "Unhide Job",
+        "description": "Show a hidden job in my feed again (nothing happens when a job I can see is not\nhidden).",
+        "operationId": "unhideJob",
+        "security": [
+          {
+            "SupabaseAccessToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "listing_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Listing Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not signed in",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "404": {
+            "description": "No such Listing for this Student",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
             }
           }
         }
@@ -2323,7 +2541,7 @@
           "tracker"
         ],
         "summary": "List Upcoming Deadlines",
-        "description": "Your Saved, Applied and Interview Applications whose deadline falls from today to\ntoday + ``days`` (your time zone), soonest first, at most 20.",
+        "description": "Your Saved, Applied and Interview Applications with a date from today to today +\n``days`` (your time zone), one row per date, soonest first, at most 20: the job's own\ndeadline (``kind`` ``listing``), your deadline (``personal``) and your follow-up date\n(``follow_up``).",
         "operationId": "listUpcomingDeadlines",
         "security": [
           {
@@ -2585,7 +2803,7 @@
           "tracker"
         ],
         "summary": "Update Application",
-        "description": "Change the notes, the applied date or the Resume version used. Only the fields you\nsend change; the Status never does.",
+        "description": "Change the notes, the applied date, the Resume version used, your own deadline or\nyour follow-up date. Only the fields you send change; the Status never does.",
         "operationId": "updateApplication",
         "security": [
           {
@@ -2638,7 +2856,7 @@
             }
           },
           "422": {
-            "description": "Notes over 4,000 characters, a future applied date, or a Resume that is not yours",
+            "description": "Notes over 4,000 characters, a future applied date, a Resume that is not yours, or a personal deadline or follow-up date before 2000-01-01 or more than 5 years ahead",
             "content": {
               "application/problem+json": {}
             }
@@ -3042,6 +3260,30 @@
             ],
             "title": "Resume Id"
           },
+          "personal_deadline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Deadline"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -3087,6 +3329,8 @@
           "notes",
           "applied_on",
           "resume_id",
+          "personal_deadline",
+          "follow_up_on",
           "created_at",
           "updated_at",
           "today",
@@ -3160,11 +3404,35 @@
               }
             ],
             "title": "Resume Id"
+          },
+          "personal_deadline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Deadline"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
           }
         },
         "type": "object",
         "title": "ApplicationUpdate",
-        "description": "A partial update: only the fields sent are changed. ``notes`` is trimmed (empty clears\nit, 4,000 characters at most); ``applied_on`` is from 2000-01-01 to today; ``resume_id`` must\nbe one of your Resume versions, and null clears it."
+        "description": "A partial update: only the fields sent are changed. ``notes`` is trimmed (empty clears\nit, 4,000 characters at most); ``applied_on`` is from 2000-01-01 to today; ``resume_id`` must\nbe one of your Resume versions, and null clears it. ``personal_deadline`` and\n``follow_up_on`` (your own dates, shown in upcoming deadlines) are from 2000-01-01 to 5\nyears from today; null clears them."
       },
       "Body_uploadDocument": {
         "properties": {
@@ -3748,7 +4016,8 @@
                 "type": "string",
                 "enum": [
                   "internship",
-                  "full_time"
+                  "full_time",
+                  "contract"
                 ]
               },
               {
@@ -3961,6 +4230,39 @@
         "title": "FeedLevelFilter",
         "description": "The experience and batch filters this feed applied: my Preferences, with the\nrequest's ``experience``, ``hide_unstated_experience`` and ``batch_filter`` on top.\n``experience_max_years``: the bucket (0 = Fresher, up to 3; null = Any).\n``batch_year``: my graduation year from Preferences; ``batch_filter`` does nothing\nwithout one."
       },
+      "FeedNewCount": {
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Since"
+          },
+          "scoring": {
+            "type": "boolean",
+            "title": "Scoring"
+          }
+        },
+        "type": "object",
+        "required": [
+          "count",
+          "since",
+          "scoring"
+        ],
+        "title": "FeedNewCount",
+        "description": "How many jobs of my feed are new (spec-fresher-polish): cards at my threshold, with\nmy Preferences' level filters, not hidden, first collected or first scored for me after\n``since`` (null: no feed visit yet, ``count`` 0). ``scoring``: my scores are being\nrecomputed, so the count may still grow."
+      },
       "FeedSourceKindCounts": {
         "properties": {
           "ats": {
@@ -4014,6 +4316,54 @@
         ],
         "title": "Health"
       },
+      "HiddenJob": {
+        "properties": {
+          "listing_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Listing Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "hidden_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Hidden At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "listing_id",
+          "title",
+          "company",
+          "hidden_at"
+        ],
+        "title": "HiddenJob",
+        "description": "A job I marked \"Not interested\". ``title`` and ``company`` are scraped text: render\nthem as plain text."
+      },
+      "HiddenJobs": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HiddenJob"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "HiddenJobs",
+        "description": "My hidden jobs, most recently hidden first (at most 200)."
+      },
       "ListingDetail": {
         "properties": {
           "id": {
@@ -4039,7 +4389,8 @@
                 "type": "string",
                 "enum": [
                   "internship",
-                  "full_time"
+                  "full_time",
+                  "contract"
                 ]
               },
               {
@@ -4279,7 +4630,8 @@
                 "type": "string",
                 "enum": [
                   "internship",
-                  "full_time"
+                  "full_time",
+                  "contract"
                 ]
               },
               {
@@ -5587,7 +5939,10 @@
             "enum": [
               "level_fit",
               "experience",
-              "batch"
+              "batch",
+              "seniority",
+              "unstated_experience",
+              "old_posting"
             ],
             "title": "Name"
           },
@@ -5652,6 +6007,28 @@
             "type": "boolean",
             "title": "Internship",
             "default": false
+          },
+          "title_marker": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title Marker"
+          },
+          "age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Days"
           }
         },
         "type": "object",
@@ -5660,7 +6037,7 @@
           "points"
         ],
         "title": "ScoreAdjustment",
-        "description": "A bonus or penalty on top of the components' points.\n\n* ``level_fit`` (algo 3, ``points`` above 0): the Listing fits my level: it asks for\n  ``listing_min_years`` years, within my bucket ``student_max_years``, or (asking for none)\n  it is an ``internship``. ``inferred``: my experience is Any, so the bucket (Fresher) was\n  inferred from my recent graduation year. 10 points, capped at a score of 100.\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points with my batch filter on; with it off an\n  ``info`` line worth 0 points).\n\nA penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller\nthan the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points."
+        "description": "A bonus or penalty on top of the components' points.\n\n* ``level_fit`` (algo 3, ``points`` above 0): the Listing fits my level: it asks for\n  ``listing_min_years`` years, within my bucket ``student_max_years``, or (asking for none)\n  it is an ``internship``. ``inferred``: my experience is Any, so the bucket (Fresher) was\n  inferred from my recent graduation year. 10 points, capped at a score of 100.\n* ``experience``: the Listing asks for ``listing_min_years`` years, more than my\n  experience bucket ``student_max_years`` (5 points per year over, at most 15).\n* ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my\n  graduation year ``batch_year`` (15 points with my batch filter on; with it off an\n  ``info`` line worth 0 points).\n* ``seniority`` (algo 4): the title says ``title_marker`` (\"Senior\", \"Lead\", \"II\"...) and\n  my level ``student_max_years`` is Fresher or up to 1 year (15 points).\n* ``unstated_experience`` (algo 4): my experience is Fresher or up to 1 year\n  (``student_max_years``) and the Listing states none and is not an internship (5 points).\n* ``old_posting`` (algo 4): posted (or first seen) ``age_days`` days ago, more than 90\n  (10 points): it may be closed.\n\nA penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller\nthan the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points."
       },
       "ScoreBreakdown": {
         "properties": {
@@ -6232,6 +6609,30 @@
             ],
             "title": "Resume Id"
           },
+          "personal_deadline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Deadline"
+          },
+          "follow_up_on": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Follow Up On"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -6292,6 +6693,8 @@
           "notes",
           "applied_on",
           "resume_id",
+          "personal_deadline",
+          "follow_up_on",
           "created_at",
           "updated_at",
           "today",
@@ -6365,6 +6768,15 @@
             "format": "uuid",
             "title": "Id"
           },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "listing",
+              "personal",
+              "follow_up"
+            ],
+            "title": "Kind"
+          },
           "title": {
             "type": "string",
             "title": "Title"
@@ -6402,6 +6814,7 @@
         "type": "object",
         "required": [
           "id",
+          "kind",
           "title",
           "company",
           "status",
@@ -6410,7 +6823,7 @@
           "in_pool"
         ],
         "title": "UpcomingDeadlineOut",
-        "description": "An open Application (Saved, Applied or Interview) with a deadline coming up.\n``days_left`` is 0 for today, in your time zone."
+        "description": "An open Application (Saved, Applied or Interview) with a date coming up: the job's\ndeadline (``kind`` ``listing``), your own deadline (``personal``) or your follow-up date\n(``follow_up``). One Application may appear once per kind. ``days_left`` is 0 for today,\nin your time zone."
       },
       "UpcomingDeadlines": {
         "properties": {

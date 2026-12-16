@@ -118,7 +118,8 @@ class Settings(BaseSettings):
     # run and this monthly cap (under Apify's USD 5 of free monthly credit).
     default_monthly_cap_usd: float = Field(default=4.00, ge=0.25, le=100)
     # The estimate of one run is max_items x this price (the primary actor's price per item).
-    apify_price_per_item_usd: float = Field(default=0.001, gt=0, le=1)
+    # spec-fresher-polish: 0.002, the measured cost of a 100-item run (USD 0.20) over 100.
+    apify_price_per_item_usd: float = Field(default=0.002, gt=0, le=1)
     # Optional platform-wide monthly cap over every Student's committed spend; unset = off.
     platform_monthly_cap_usd: float | None = Field(default=None, gt=0)
     # Expiry, eviction and the quota check (Story 2.5). A Listing not seen for this many days

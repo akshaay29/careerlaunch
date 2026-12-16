@@ -9,7 +9,8 @@ from types import MappingProxyType
 
 # 2: experience and batch adjustments (spec-experience-and-batch-filter).
 # 3: short skill lists count for less, and the level-fit bonus (spec-feed-quality).
-ALGO_VERSION = 3
+# 4: seniority, unstated-experience and old-posting penalties (spec-fresher-polish).
+ALGO_VERSION = 4
 # How far skill + text may be from 1 (float rounding).
 SUM_TOLERANCE = 1e-9
 

@@ -53,6 +53,9 @@ class ApplicationOut(BaseModel):
     notes: str | None
     applied_on: date | None
     resume_id: uuid.UUID | None
+    # spec-fresher-polish: my own deadline and follow-up date.
+    personal_deadline: date | None
+    follow_up_on: date | None
     created_at: datetime
     updated_at: datetime
     today: date
@@ -75,6 +78,8 @@ class ApplicationOut(BaseModel):
             notes=a.notes,
             applied_on=a.applied_on,
             resume_id=a.resume_id,
+            personal_deadline=a.personal_deadline,
+            follow_up_on=a.follow_up_on,
             created_at=a.created_at,
             updated_at=a.updated_at,
             today=view.today,
@@ -102,12 +107,16 @@ class ExternalJobIn(BaseModel):
 class ApplicationUpdate(BaseModel):
     """A partial update: only the fields sent are changed. ``notes`` is trimmed (empty clears
     it, 4,000 characters at most); ``applied_on`` is from 2000-01-01 to today; ``resume_id`` must
-    be one of your Resume versions, and null clears it."""
+    be one of your Resume versions, and null clears it. ``personal_deadline`` and
+    ``follow_up_on`` (your own dates, shown in upcoming deadlines) are from 2000-01-01 to 5
+    years from today; null clears them."""
 
     # The limit applies after trimming (service); this cap leaves room for the whitespace.
     notes: str | None = Field(default=None, max_length=MAX_NOTES + 200)
     applied_on: date | None = None
     resume_id: uuid.UUID | None = None
+    personal_deadline: date | None = None
+    follow_up_on: date | None = None
 
 
 class TransitionIn(BaseModel):
@@ -166,11 +175,17 @@ class TrackerPageOut(BaseModel):
     next_cursor: str | None
 
 
+DeadlineKind = Literal["listing", "personal", "follow_up"]
+
+
 class UpcomingDeadlineOut(BaseModel):
-    """An open Application (Saved, Applied or Interview) with a deadline coming up.
-    ``days_left`` is 0 for today, in your time zone."""
+    """An open Application (Saved, Applied or Interview) with a date coming up: the job's
+    deadline (``kind`` ``listing``), your own deadline (``personal``) or your follow-up date
+    (``follow_up``). One Application may appear once per kind. ``days_left`` is 0 for today,
+    in your time zone."""
 
     id: uuid.UUID
+    kind: DeadlineKind
     title: str
     company: str
     status: ApplicationStatus
@@ -183,6 +198,7 @@ class UpcomingDeadlineOut(BaseModel):
         a = u.application
         return cls(
             id=a.id,
+            kind=u.kind,  # type: ignore[arg-type]
             title=a.title,
             company=a.company,
             status=a.status,  # type: ignore[arg-type]

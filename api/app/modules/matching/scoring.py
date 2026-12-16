@@ -27,6 +27,19 @@ Algo 3 (spec-feed-quality):
   year (``ScoringProfile.inferred_level_years``, set by the caller); the inferred bucket
   gives the bonus only, never a penalty.
 
+Algo 4 (spec-fresher-polish), more penalties, each cut so the score never goes below 0:
+
+* **seniority**: minus :data:`SENIORITY_PENALTY` for a title with a seniority marker
+  (``listings.relevance.senior_marker``: Senior, Lead, Manager, II, L4...) when the Student's
+  level is at most :data:`FRESHER_LEVEL_MAX_YEARS` (the Preferences bucket or the inferred
+  Fresher);
+* **unstated experience**: minus :data:`UNSTATED_EXPERIENCE_PENALTY` when the Preferences
+  bucket is at most :data:`FRESHER_LEVEL_MAX_YEARS` and the Listing states no experience and
+  is not an internship (an inferred bucket never penalises);
+* **old posting**: minus :data:`OLD_POSTING_PENALTY` when the Listing was posted (else first
+  seen) more than :data:`OLD_POSTING_DAYS` days before ``ScoringProfile.today`` (calendar days
+  in India; the caller passes today).
+
 No I/O, clock, randomness, environment or mutable global state, and no reliance on set or
 dict iteration order: every collection is sorted before use. Both skill sets are mapped
 through the current alias map first, whatever their ``vocab_version``. The caller loads the
@@ -39,8 +52,11 @@ import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from app.core import skills as core_skills
+from app.modules.listings.relevance import senior_marker
 from app.modules.matching.schemas import (
     MatchSkill,
     ScoreAdjustment,
@@ -66,6 +82,16 @@ SHORT_SKILL_LIST = 6
 LEVEL_FIT_BONUS = 10
 # The internship branch of the level fit is for a bucket of at most this many years.
 INTERNSHIP_FIT_MAX_YEARS = 1
+# Algo 4 (spec-fresher-polish): a Fresher-level Student is at most this many years; a
+# seniority marker in the title and an unstated experience cost these points for them; a
+# posting older than OLD_POSTING_DAYS days costs OLD_POSTING_PENALTY for everyone.
+FRESHER_LEVEL_MAX_YEARS = 1
+SENIORITY_PENALTY = 15
+UNSTATED_EXPERIENCE_PENALTY = 5
+OLD_POSTING_DAYS = 90
+OLD_POSTING_PENALTY = 10
+# Posting ages are calendar days in India (the product's market).
+AGE_ZONE = ZoneInfo("Asia/Kolkata")
 INTERNSHIP = "internship"
 # A lexeme matches a longer query term as its prefix only when it is at least this long.
 MIN_PREFIX = 4
@@ -105,8 +131,11 @@ class ScoringProfile:
     batch_year: int | None = None
     batch_filter: bool = False
     # Algo 3: the bucket inferred from the graduation year when the experience is Any (0 for
-    # a recent graduate or a student), else None. Gives the level-fit bonus only.
+    # a recent graduate or a student), else None. Gives the level-fit bonus only (and, algo
+    # 4, the seniority penalty).
     inferred_level_years: int | None = None
+    # Algo 4: today in India, for the old-posting penalty (None: no age penalty).
+    today: date | None = None
 
 
 @dataclass(frozen=True)
@@ -124,6 +153,10 @@ class ScoringListing:
     eligible_batches: frozenset[int] = frozenset()
     # Algo 3: an internship fits a student's level when it states no experience.
     job_type: str | None = None
+    # Algo 4: the company (its name never counts as a seniority marker) and the posting date,
+    # else when it was first seen (the old-posting penalty).
+    company: str = ""
+    age_basis: datetime | None = None
 
 
 # --------------------------------------------------------------------------- helpers
@@ -325,11 +358,20 @@ def level_fit(
     )
 
 
+def age_days(listing: ScoringListing, today: date | None) -> int | None:
+    """Calendar days in India from the posting date (else first seen) to ``today``; None
+    without either."""
+    if today is None or listing.age_basis is None:
+        return None
+    return (today - listing.age_basis.astimezone(AGE_ZONE).date()).days
+
+
 def level_adjustments(
     profile: ScoringProfile, listing: ScoringListing, base: int
 ) -> list[ScoreAdjustment]:
-    """The level-fit bonus (algo 3, :func:`level_fit`), then the experience and batch
-    penalties (algo 2), cut so the score never goes below 0. Unknown values (no bucket, no
+    """The level-fit bonus (algo 3, :func:`level_fit`), then the experience penalty (algo
+    2), the seniority, unstated-experience and old-posting penalties (algo 4) and the batch
+    penalty (algo 2), cut so the score never goes below 0. Unknown values (no bucket, no
     graduation year, a Listing that states nothing) never penalise, and a penalty cut to
     nothing is left out. The experience penalty needs the Preferences bucket (an inferred one
     only gives the bonus). The batch penalty applies only with the Student's batch filter on;
@@ -353,6 +395,35 @@ def level_adjustments(
                     student_max_years=have,
                 )
             )
+    years, _ = level_years(profile)
+    fresher = years is not None and years <= FRESHER_LEVEL_MAX_YEARS
+    marker = senior_marker(listing.title, listing.company) if fresher else None
+    if marker is not None and (points := min(SENIORITY_PENALTY, left)) > 0:
+        left -= points
+        adjustments.append(
+            ScoreAdjustment(
+                name="seniority", points=-points, title_marker=marker, student_max_years=years
+            )
+        )
+    if (
+        have is not None
+        and have <= FRESHER_LEVEL_MAX_YEARS
+        and want is None
+        and listing.job_type != INTERNSHIP
+        and (points := min(UNSTATED_EXPERIENCE_PENALTY, left)) > 0
+    ):
+        left -= points
+        adjustments.append(
+            ScoreAdjustment(name="unstated_experience", points=-points, student_max_years=have)
+        )
+    days = age_days(listing, profile.today)
+    if (
+        days is not None
+        and days > OLD_POSTING_DAYS
+        and (points := min(OLD_POSTING_PENALTY, left)) > 0
+    ):
+        left -= points
+        adjustments.append(ScoreAdjustment(name="old_posting", points=-points, age_days=days))
     batches = sorted(listing.eligible_batches)
     if profile.batch_year is not None and batches and profile.batch_year not in batches:
         if not profile.batch_filter:

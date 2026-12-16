@@ -77,6 +77,9 @@ REGISTRY: dict[tuple[str, str], Entry] = {
     ("POST", "/api/v1/listings/{listing_id}/match/viewed"): Entry(
         "listing", shared=_SHARED_LISTING
     ),
+    # spec-fresher-polish: "Not interested" on a Listing the caller can see.
+    ("PUT", "/api/v1/feed/hidden/{listing_id}"): Entry("listing", shared=_SHARED_LISTING),
+    ("DELETE", "/api/v1/feed/hidden/{listing_id}"): Entry("listing", shared=_SHARED_LISTING),
     # tracker: Applications
     ("GET", "/api/v1/applications/by-listing/{listing_id}"): Entry(
         "listing",
