@@ -21,7 +21,9 @@ session field (the LinkedIn check runs on every input).
   0.00079 a job; about two minutes a run). Input: ``query`` (one role title), ``location``
   ["india"], ``experienceLevel`` entry, ``fromDate`` (``query.since``, else 14 days back),
   ``maxResults`` 30, ``descriptionFormat`` text, ``descriptionMaxLength`` 500. Its
-  description is Markdown.
+  description is Markdown. With ``query.state_salt`` also ``incrementalMode`` true and a
+  ``stateKey`` (checked live: only the postings emitted are marked seen, so a limited run is
+  continued by the next one).
 """
 
 import hashlib
@@ -73,6 +75,7 @@ NAUKRI_SEARCH_KEYS = (
     "roleCategoryIds",
 )
 WELLFOUND_MAX_RESULTS = 30
+WELLFOUND_SEARCH_KEYS = ("query", "location", "experienceLevel", "fromDate")
 WELLFOUND_WINDOW_DAYS = 14
 WELLFOUND_DEFAULT_QUERY = "software engineer"
 DESCRIPTION_MAX_LENGTH = 500
@@ -227,21 +230,43 @@ def naukri_input(query: SourceQuery) -> dict[str, Any]:
         run_input["location"] = place
     if query.state_salt is not None:
         run_input["incremental"] = True
-        run_input["stateKey"] = naukri_state_key(query.state_salt, run_input)
+        run_input["stateKey"] = naukri_state_key(query.state_salt, run_input, query.job_types)
     return _checked(run_input)
 
 
-def naukri_state_key(salt: str, run_input: dict[str, Any]) -> str:
-    """The actor's incremental state key: ``cl-`` and 32 hex digits of SHA-256 over the
-    caller's ``salt`` (the Student, when the source was turned on, the last lost run) and the
-    search itself (:data:`NAUKRI_SEARCH_KEYS`). Stable while nothing changes; a changed role
-    title, place or experience cap is a new key, so a new search starts a fresh state. Never
-    holds an id, a title or a place in clear."""
-    search = {key: run_input[key] for key in NAUKRI_SEARCH_KEYS if key in run_input}
+def _folded(value: Any) -> Any:
+    """A search value with case and spacing removed (so "Backend  Developer" and "backend
+    developer" are one search); lists keep their order."""
+    if isinstance(value, str):
+        return " ".join(value.split()).casefold()
+    if isinstance(value, list):
+        return [_folded(v) for v in value]
+    return value
+
+
+def _state_key(salt: str, search: dict[str, Any], job_types: Iterable[str]) -> str:
+    """``cl-`` and 32 hex digits of SHA-256 over ``salt``, the folded ``search`` and the
+    Student's job types. The job types are part of it because the actor cannot filter by them:
+    jobs of a type the Student did not want were emitted (so marked seen) and dropped, and
+    would never come back when they widen the preference; a new key reads them again."""
+    payload = [salt, {k: _folded(v) for k, v in sorted(search.items())}, sorted(set(job_types))]
     digest = hashlib.sha256(
-        json.dumps([salt, search], sort_keys=True, separators=(",", ":")).encode()
+        json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()
     return f"cl-{digest[:32]}"
+
+
+def naukri_state_key(
+    salt: str, run_input: dict[str, Any], job_types: Iterable[str] = ()
+) -> str:
+    """The Naukri actor's incremental state key (:func:`_state_key`) over the caller's
+    ``salt`` (the Student, when the source was turned on, the last lost run) and the search
+    itself (:data:`NAUKRI_SEARCH_KEYS`). Stable while nothing changes: only case and spacing of
+    titles and place are ignored. A changed role title (or their order), place, experience cap
+    or job types is a new key, so a new search starts a fresh state. Never holds an id, a title
+    or a place in clear."""
+    search = {key: run_input[key] for key in NAUKRI_SEARCH_KEYS if key in run_input}
+    return _state_key(salt, search, job_types)
 
 
 def _naukri_locations(item: dict[str, Any]) -> list[object]:
@@ -286,7 +311,7 @@ def naukri_item(item: dict[str, Any]) -> ListingDraft | None:
         location_raw=t.join_locations(locations, remote=mode == "remote"),
         job_type=job_type,
         description=excerpt_text(description) if isinstance(description, str) else "",
-        posted_at=t.parse_datetime(item.get("createdDate")),
+        posted_at=t.sane_posted_at(t.parse_datetime(item.get("createdDate"))),
         salary=_salary(item.get("salary")),
         experience_min_years=low,
         experience_max_years=high,
@@ -321,17 +346,32 @@ def _utc_today() -> datetime:
 def wellfound_input(query: SourceQuery) -> dict[str, Any]:
     titles, _ = _titles(query, 1)
     since = query.since or (_utc_today() - timedelta(days=WELLFOUND_WINDOW_DAYS)).date()
-    return _checked(
-        {
-            "query": titles[0] if titles else WELLFOUND_DEFAULT_QUERY,
-            "location": ["india"],
-            "experienceLevel": "entry",
-            "fromDate": since.isoformat(),
-            "maxResults": min(WELLFOUND_MAX_RESULTS, query.limit),
-            "descriptionFormat": "text",
-            "descriptionMaxLength": DESCRIPTION_MAX_LENGTH,
-        }
-    )
+    run_input: dict[str, Any] = {
+        "query": titles[0] if titles else WELLFOUND_DEFAULT_QUERY,
+        "location": ["india"],
+        "experienceLevel": "entry",
+        "fromDate": since.isoformat(),
+        "maxResults": min(WELLFOUND_MAX_RESULTS, query.limit),
+        "descriptionFormat": "text",
+        "descriptionMaxLength": DESCRIPTION_MAX_LENGTH,
+    }
+    if query.state_salt is not None:
+        # The actor then emits (and charges for) only postings it has not emitted under this
+        # key, so a run that stopped at its limit is continued by the next one.
+        run_input["incrementalMode"] = True
+        run_input["stateKey"] = wellfound_state_key(query.state_salt, run_input, query.job_types)
+    return _checked(run_input)
+
+
+def wellfound_state_key(
+    salt: str, run_input: dict[str, Any], job_types: Iterable[str] = ()
+) -> str:
+    """The Wellfound actor's incremental state key (:func:`_state_key`) over the caller's
+    ``salt`` and the search (:data:`WELLFOUND_SEARCH_KEYS`, including ``fromDate``: the actor
+    treats a changed filter as a new universe, so the date is held still for the life of a
+    key; the caller rotates the date and the key together)."""
+    search = {key: run_input[key] for key in WELLFOUND_SEARCH_KEYS if key in run_input}
+    return _state_key(salt, search, job_types)
 
 
 def _wellfound_remote(item: dict[str, Any]) -> bool:
@@ -356,7 +396,7 @@ def wellfound_item(item: dict[str, Any]) -> ListingDraft | None:
         location_raw=t.join_locations(locations, remote=_wellfound_remote(item)),
         job_type=_job_type(item.get("jobType")),
         description=excerpt_text(markdown_to_text(item.get("description"))),
-        posted_at=t.parse_datetime(item.get("postedAt")),
+        posted_at=t.sane_posted_at(t.parse_datetime(item.get("postedAt"))),
         salary=_salary(item.get("compensation")),
         experience_min_years=low,
         experience_max_years=high,

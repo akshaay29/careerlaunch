@@ -1183,7 +1183,9 @@ export type PersonalSourceList = {
  * ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
  * ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
  * since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
- * ``hit_limit``: the last run returned exactly its limit, so there may be more jobs.
+ * ``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run
+ * continues with the rest) or, for Unstop, the last "Refresh now" read was partial (a page
+ * failed): there may be more jobs.
  */
 export type PersonalSourceOut = {
     /**

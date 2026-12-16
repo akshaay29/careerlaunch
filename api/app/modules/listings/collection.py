@@ -642,6 +642,8 @@ async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | Non
 
 
 UNSTOP_REFRESH_EVENT = "listings.unstop_refreshed"
+# The error kinds of an Unstop refresh row that did not finish (the web maps them to text).
+UNSTOP_READ_FAILED = "read_failed"
 
 
 async def refresh_unstop_for_owner(owner_id: uuid.UUID, run_id: uuid.UUID) -> UnstopResult | None:
@@ -652,14 +654,36 @@ async def refresh_unstop_for_owner(owner_id: uuid.UUID, run_id: uuid.UUID) -> Un
     to freshers, tech, not senior, in India or open remote), ingested privately for this
     Student with their job types and counted on the row. No pass row is kept (it is not the
     shared slot's read). A row that is no longer ``starting`` is left alone (a repeat)."""
-    from app.modules.listings import personal, service
+    from app.modules.listings import service
 
+    # The admin kill switch (``sources.enabled``) is checked again here: it may have been
+    # thrown since the click.
+    if UNSTOP_SOURCE not in await _enabled_sources((UNSTOP_SOURCE,)):
+        async with get_sessionmaker()() as session:
+            run = await repo.get_run(session, run_id)
+        if run is not None and run.owner_id == owner_id and run.status == "starting":
+            await service.fail_run(run_id, owner_id, "source_disabled")
+        return None
     async with get_sessionmaker()() as session:
         run = await repo.get_run(session, run_id, for_update=True)
         if run is None or run.owner_id != owner_id or run.status != "starting":
             return None
         await repo.update_run(session, run_id, status="running", started_at=datetime.now(UTC))
         await session.commit()
+    # From here the row is ``running``: whatever goes wrong, it must end (a retry of the job
+    # would leave it alone, and it would block the next click until the reaper).
+    try:
+        return await _unstop_refresh_read(owner_id, run_id)
+    except Exception:
+        logger.exception("unstop_refresh_crashed")
+        await service.fail_run(run_id, owner_id, UNSTOP_READ_FAILED)
+        return UnstopResult(False)
+
+
+async def _unstop_refresh_read(owner_id: uuid.UUID, run_id: uuid.UUID) -> UnstopResult:
+    """The body of :func:`refresh_unstop_for_owner` once its row is ``running``."""
+    from app.modules.listings import personal, service
+
     started = time.monotonic()
     error: str | None = None
     client = get_job_board_client()

@@ -5246,7 +5246,7 @@
           "hit_limit"
         ],
         "title": "PersonalSourceOut",
-        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new\nsince the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);\n``hit_limit``: the last run returned exactly its limit, so there may be more jobs."
+        "description": "One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own\nApify key and costs money (``estimated_run_usd`` a run, at most about\n``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are\nprivate to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or\n``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop\n``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new\nsince the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);\n``hit_limit``: the last run returned exactly its limit (Naukri, Wellfound: the next run\ncontinues with the rest) or, for Unstop, the last \"Refresh now\" read was partial (a page\nfailed): there may be more jobs."
       },
       "PersonalSourceUpdate": {
         "properties": {

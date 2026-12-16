@@ -4,26 +4,31 @@ cooldown, in-flight check and cost cap, in that order and never past the monthly
 that cannot start is skipped with its reason; the status has one line per source and a plan
 (the cost before the click). Apify is the in-memory fake."""
 
+import asyncio
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
+from alembic import command
 from httpx import AsyncClient
 
 from app.core.clock import utcnow
 from app.core.config import get_settings
 from app.main import create_app
-from app.modules.listings import personal, service, tasks
+from app.core.db import dispose_engine
+from app.modules.listings import collection, personal, service, tasks
 from app.ports import provider_runner as provider_runner_port
-from app.ports.job_board import BoardFetchError
+from app.ports.job_board import BoardFetchError, BoardPage
+from app.ports.provider_runner import ProviderKeyInvalid
 from app.ports.provider_runner import RunState
-from tests.conftest import AccountFactory, TokenFactory
+from tests.conftest import AccountFactory, TokenFactory, alembic_config
 from tests.fakes.job_board import FakeJobBoardClient
 from tests.fakes.provider_runner import FakeProviderRunner
 from tests.listing_fixtures import ListingDb, listing_db  # noqa: F401 (fixture)
 from tests.provider_run_fixtures import (  # noqa: F401 (fixtures)
     RunsDb,
+    connect,
     insert_run,
     make_student,
     master_key,
@@ -32,6 +37,7 @@ from tests.provider_run_fixtures import (  # noqa: F401 (fixtures)
 )
 from tests.test_personal_sources_db import (  # noqa: F401 (fixtures and helpers)
     _insert_run,
+    _free_slot,
     _rows,
     _turn_on,
     _unstop,
@@ -360,10 +366,15 @@ async def test_when_nothing_can_start_the_click_is_refused_as_before_and_writes_
     res = await client.post(URL, headers=headers)
     assert res.status_code == 429, res.text
     body = res.json()
-    assert body["reason"] == "cooldown" and 3 * 3600 < body["retry_after"] <= 4 * 3600
+    # Not LinkedIn's 4 hours left but the EARLIEST unlock: Naukri and Wellfound's two-hour
+    # cooldowns, an hour from now.
+    assert body["reason"] == "cooldown" and 3000 < body["retry_after"] <= 3600
     assert runner.started == [] and len(runs_db.runs(owner)) == before
     status = (await client.get(URL, headers=headers)).json()
     assert status["can_refresh"] is False and status["blocking_reason"] == "cooldown"
+    unlock = _iso(status["next_allowed_at"])
+    assert timedelta(minutes=50) < unlock - utcnow() <= timedelta(hours=1)
+    assert _iso(body["next_allowed_at"]) - unlock < timedelta(seconds=5)
 
 
 async def test_a_second_click_while_the_first_is_running_is_refused(
@@ -635,12 +646,531 @@ async def test_a_scheduled_linkedin_run_newer_than_the_click_is_the_status(
 
 
 async def test_a_manual_naukri_run_pushes_the_scheduled_one_back_without_error(
-    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
 ) -> None:
     owner = await _student(accounts, runs_db, "naukri")
-    _insert_run(runs_db, owner, "naukri", "succeeded", hours_ago=1)
+    headers = _headers(accounts, tokens, owner)
+    assert (await client.post(URL, headers=headers)).status_code == 202
+    await _finish(runs_db, runner, owner, {"naukri": [naukri_item(1)]})
+    manual = _purposes(runs_db, owner)["naukri"]
+    assert manual["run_key"].startswith("refresh:") and manual["status"] == "succeeded"
+    started = len(runner.started)
+    runs_db.execute("DELETE FROM app.job_outbox")
+
+    def scheduled() -> dict[str, Any]:
+        return next(
+            r for r in runs_db.runs(owner) if r["purpose"] == "naukri" and r["run_key"].startswith("naukri:")
+        )
+
+    # The sweep's job, inside the scheduled cooldown of the real manual run: refused, no error.
     await tasks.collect_naukri(owner_id=owner)
-    row = [r for r in runs_db.runs(owner) if r["purpose"] == "naukri"][-1]
-    # The scheduled run is refused by the cooldown (a gate refusal: the next sweep retries).
-    assert row["status"] == "refused" and row["error_kind"] in personal.GATE_REFUSALS
+    assert scheduled()["status"] == "refused" and scheduled()["error_kind"] == "cooldown"
+    assert len(runner.started) == started
+    # A cooldown refusal does not use up the slot: the next sweep offers it again.
+    runs_db.execute("DELETE FROM app.job_outbox")
+    assert (await personal.sweep(utcnow())).get("naukri") == 1
+    # And once the cooldown is over the same slot runs.
+    _age(runs_db, manual["id"], 12)
+    runs_db.execute("DELETE FROM app.job_outbox")
+    await tasks.collect_naukri(owner_id=owner)
+    assert len(runner.started) == started + 1
+    assert scheduled()["status"] == "running"
+
+
+@pytest.mark.parametrize(
+    ("source", "minutes", "runs"),
+    [
+        ("naukri", 115, False),
+        ("naukri", 125, True),
+        ("wellfound", 115, False),
+        ("wellfound", 125, True),
+        ("unstop", 59, False),
+        ("unstop", 61, True),
+    ],
+)
+async def test_the_manual_cooldown_values_are_two_hours_and_one_hour(
+    source: str,
+    minutes: int,
+    runs: bool,
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+) -> None:
+    owner = await _student(accounts, runs_db, source)
+    if source == "unstop":
+        runs_db.execute(
+            "UPDATE app.personal_sources SET last_served_at = now() - make_interval(mins => %s) "
+            "WHERE owner_id = %s AND source = 'unstop'",
+            (minutes, owner),
+        )
+    else:
+        _insert_run(runs_db, owner, source, "succeeded", hours_ago=minutes / 60)
+    res = await client.post(URL, headers=_headers(accounts, tokens, owner))
+    assert res.status_code == 202, res.text  # LinkedIn always starts: the click goes on
+    line = _lines(res.json())[source]
+    if runs:
+        assert line["state"] in ("running", "queued") and line["reason"] is None
+    else:
+        assert (line["state"], line["reason"]) == ("skipped", "cooldown")
+
+
+# --------------------------------------------------------------------------- the monthly cap
+
+
+def _spend(db: RunsDb, owner: uuid.UUID, usd: str) -> None:
+    """Prior LinkedIn spend this month: a succeeded run seven hours back, or (early on the
+    first of the month) right after the month began; the test is skipped in the few hours
+    where neither is clear of LinkedIn's six-hour cooldown."""
+    now = utcnow()
+    since_month = now - service.month_start(now)
+    if since_month < timedelta(hours=6, minutes=30):
+        pytest.skip("too early in the UTC month to place spend clear of the cooldown")
+    run_id = insert_run(db, owner, "succeeded", cost=usd, items=3, ingested=3)
+    _age(db, run_id, min(7.0, since_month.total_seconds() / 3600 - 0.01))
+
+
+async def test_linkedin_not_fitting_the_month_still_lets_naukri_and_wellfound_run(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri", "wellfound", "unstop")
+    _caps(runs_db, owner, "0.25", "0.60")
+    _spend(runs_db, owner, "0.40")  # 0.20 of the month is left
+    headers = _headers(accounts, tokens, owner)
+    body = (await client.get(URL, headers=headers)).json()
+    plan = _plan(body)
+    assert [(k, p["will_run"], p["reason"]) for k, p in plan.items()] == [
+        ("linkedin", False, "monthly_cap"),
+        ("naukri", True, None),
+        ("wellfound", True, None),
+        ("unstop", True, None),
+    ]
+    # Exact numbers: what the click would add (the two Apify caps; Unstop is free), and what
+    # the month has left before it.
+    assert body["plan"]["total_usd"] == pytest.approx(0.05 + 0.06)
+    assert body["plan"]["budget_left_usd"] == pytest.approx(0.20)
+    before_next = plan["linkedin"]["next_allowed_at"]
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 202, res.text
+    lines = _lines(res.json())
+    assert (lines["linkedin"]["state"], lines["linkedin"]["reason"]) == ("skipped", "monthly_cap")
+    assert lines["naukri"]["state"] == "running" and lines["wellfound"]["state"] == "running"
+    assert [c.actor for c in runner.started] == [NAUKRI_ACTOR, WELLFOUND_ACTOR]
+    # The skipped LinkedIn row spent nothing and started no cooldown: the month has exactly
+    # the two runs' caps committed on top of the earlier spend, and LinkedIn's next_allowed_at
+    # is what it was.
+    after = (await client.get(URL, headers=headers)).json()
+    assert after["plan"]["budget_left_usd"] == pytest.approx(0.20 - 0.05 - 0.06)
+    assert _plan(after)["linkedin"]["next_allowed_at"] == before_next
+    # The status is the click: LinkedIn's skip is a line, not the click's run.
+    skip = next(r for r in runs_db.runs(owner) if r["status"] == "refused")
+    assert skip["purpose"] == "jobs" and after["run_id"] != str(skip["id"])
+    assert after["state"] in ("running", "queued")
+
+
+@pytest.mark.parametrize(("spent", "fits"), [("0.3500", True), ("0.3501", False)])
+async def test_one_unit_over_the_monthly_cap_is_refused_exactly_at_the_line(
+    spent: str,
+    fits: bool,
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri")
+    _caps(runs_db, owner, "0.25", "0.60")
+    _spend(runs_db, owner, spent)
+    res = await client.post(URL, headers=_headers(accounts, tokens, owner))
+    assert res.status_code == 202, res.text
+    linkedin = _lines(res.json())["linkedin"]
+    assert (linkedin["state"] == "running") is fits
+    assert linkedin["reason"] == (None if fits else "monthly_cap")
+
+
+async def test_a_budget_partly_used_by_a_run_in_flight_counts(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri")
+    _caps(runs_db, owner, "0.25", "0.30")
+    # A Wellfound run (the Student has it off, so it is not in the click) is in flight and
+    # may still cost its 0.05 cap.
+    _insert_run(runs_db, owner, "wellfound", "running", hours_ago=0.5)
+    headers = _headers(accounts, tokens, owner)
+    body = (await client.get(URL, headers=headers)).json()
+    assert body["plan"]["budget_left_usd"] == pytest.approx(0.25)
+    assert [(k, p["will_run"], p["reason"]) for k, p in _plan(body).items()] == [
+        ("linkedin", True, None),  # 0.05 + 0.25 fits 0.30 exactly
+        ("naukri", False, "monthly_cap"),
+    ]
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 202, res.text
+    lines = _lines(res.json())
+    assert lines["linkedin"]["state"] == "running"
+    assert (lines["naukri"]["state"], lines["naukri"]["reason"]) == ("skipped", "monthly_cap")
+
+
+async def test_unstop_is_free_and_never_capped(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+    _caps(runs_db, owner, "0.25", "0.25")
+    _spend(runs_db, owner, "0.30")  # the month is already over its cap
+    res = await client.post(URL, headers=_headers(accounts, tokens, owner))
+    assert res.status_code == 202, res.text
+    lines = _lines(res.json())
+    assert (lines["linkedin"]["state"], lines["linkedin"]["reason"]) == ("skipped", "monthly_cap")
+    assert lines["unstop"]["state"] == "queued"
     assert runner.started == []
+    assert runs_db.run(uuid.UUID(runs_db.outbox(tasks.REFRESH_UNSTOP)[0][2]["provider_run_id"]))[
+        "max_charge_usd"
+    ] == 0
+
+
+# --------------------------------------------------------------------------- failures of one source
+
+
+async def test_an_unexpected_failure_of_one_source_does_not_undo_the_others(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri", "wellfound")
+    real = service.start_provider_run
+
+    async def flaky(owner_id: uuid.UUID, purpose: str, *args: Any, **kwargs: Any) -> Any:
+        if purpose == "naukri":
+            raise RuntimeError("boom")
+        return await real(owner_id, purpose, *args, **kwargs)
+
+    monkeypatch.setattr(service, "start_provider_run", flaky)
+    headers = _headers(accounts, tokens, owner)
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 202, res.text  # never a 500 once LinkedIn has started
+    lines = _lines(res.json())
+    assert lines["linkedin"]["state"] == "running"
+    assert (lines["naukri"]["state"], lines["naukri"]["reason"]) == ("failed", "start_error")
+    assert lines["wellfound"]["state"] == "running"
+    assert [c.actor for c in runner.started][1:] == [WELLFOUND_ACTOR]
+    # The failed row spent nothing and starts no cooldown: Naukri may be tried again.
+    row = _purposes(runs_db, owner)["naukri"]
+    assert row["status"] == "failed" and row["apify_run_id"] is None
+    plan = _plan((await client.get(URL, headers=headers)).json())
+    assert plan["naukri"]["will_run"] is True
+
+
+async def test_a_rejected_key_pauses_the_rest_of_the_click(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri", "wellfound")
+    runner.start_error = ProviderKeyInvalid("rejected")
+    headers = _headers(accounts, tokens, owner)
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 202, res.text
+    lines = _lines(res.json())
+    assert (lines["linkedin"]["state"], lines["linkedin"]["reason"]) == ("failed", "key_invalid")
+    # LinkedIn's rejection paused the account: the sources after it are skipped for that.
+    assert (lines["naukri"]["state"], lines["naukri"]["reason"]) == ("skipped", "paused")
+    assert (lines["wellfound"]["state"], lines["wellfound"]["reason"]) == ("skipped", "paused")
+    assert len(runner.started) == 1
+
+
+# --------------------------------------------------------------------------- Unstop failures
+
+
+async def test_the_admin_kill_switch_stops_the_unstop_refresh(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+    board.set(FakeJobBoardClient(unstop=[_unstop("101", "Software Engineer Intern")]))
+    headers = _headers(accounts, tokens, owner)
+    runs_db.execute("UPDATE app.sources SET enabled = false WHERE id = 'unstop'")
+    plan = _plan((await client.get(URL, headers=headers)).json())
+    assert (plan["unstop"]["will_run"], plan["unstop"]["reason"]) == (False, "source_disabled")
+    res = await client.post(URL, headers=headers)
+    assert res.status_code == 202, res.text  # LinkedIn started
+    line = _lines(res.json())["unstop"]
+    assert (line["state"], line["reason"]) == ("skipped", "source_disabled")
+    assert runs_db.outbox(tasks.REFRESH_UNSTOP) == []
+
+
+async def test_the_kill_switch_thrown_after_the_click_stops_the_unstop_job(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+    board.set(FakeJobBoardClient(unstop=[_unstop("101", "Software Engineer Intern")]))
+    await client.post(URL, headers=_headers(accounts, tokens, owner))
+    runs_db.execute("UPDATE app.sources SET enabled = false WHERE id = 'unstop'")
+    run_id = await _unstop_job(runs_db, owner)
+    run = runs_db.run(run_id)
+    assert run["status"] == "failed" and run["error_kind"] == "source_disabled"
+    assert board.fake.unstop_calls == 0 and _rows(runs_db, owner, "unstop", expired=None) == []
+
+
+async def test_a_crash_after_the_unstop_row_is_running_fails_it_and_frees_the_next_click(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+    board.set(FakeJobBoardClient(unstop=[_unstop("101", "Software Engineer Intern")]))
+    headers = _headers(accounts, tokens, owner)
+    await client.post(URL, headers=headers)
+
+    async def boom(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("ingest exploded")
+
+    monkeypatch.setattr(collection, "_serve_owner", boom)
+    run_id = await _unstop_job(runs_db, owner)  # the job does not raise: it ends the row
+    run = runs_db.run(run_id)
+    assert run["status"] == "failed" and run["error_kind"] == "read_failed"
+    assert run["finished_at"] is not None
+    # A retry of the job leaves the finished row alone ...
+    await tasks.refresh_unstop(owner_id=owner, provider_run_id=run_id)
+    assert runs_db.run(run_id)["status"] == "failed"
+    # ... and the Student is not blocked: a failed read counts toward no cooldown.
+    status = (await client.get(URL, headers=headers)).json()
+    assert _lines(status)["unstop"]["state"] == "failed"
+    assert _plan(status)["unstop"]["will_run"] is True
+
+
+async def test_the_reaper_fails_a_stuck_unstop_row_after_fifteen_minutes(
+    accounts: AccountFactory, runs_db: RunsDb
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+
+    def row(minutes: int) -> uuid.UUID:
+        run_id = uuid.uuid7()
+        runs_db.execute(
+            "INSERT INTO app.provider_runs (id, owner_id, purpose, run_key, status, params, "
+            "max_items, max_charge_usd, estimated_cost_usd, started_at, created_at) "
+            "VALUES (%s, %s, 'unstop', %s, 'running', '{}'::jsonb, 180, 0, 0, "
+            "now() - make_interval(mins => %s), now() - make_interval(mins => %s))",
+            (run_id, owner, f"refresh:{owner}:{run_id}:unstop", minutes, minutes),
+        )
+        return run_id
+
+    stuck, fresh = row(20), row(5)
+    assert await service.reap_stale_runs() == 1
+    assert runs_db.run(stuck)["status"] == "failed"
+    assert runs_db.run(stuck)["error_kind"] == "read_stalled"
+    assert runs_db.run(fresh)["status"] == "running"
+
+
+async def test_an_unstop_read_serves_the_student_with_their_job_types_and_says_if_partial(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+    board: Any,
+) -> None:
+    owner = await _student(accounts, runs_db, "unstop")
+    runs_db.set_preferences(owner, ["Backend Developer"], ["Bengaluru, Karnataka, India"], ["full_time"])
+    headers = _headers(accounts, tokens, owner)
+    board.set(
+        FakeJobBoardClient(
+            unstop=BoardPage(
+                [
+                    _unstop("101", "Software Engineer Intern"),  # an internship: not asked for
+                    _unstop("102", "Backend Developer"),  # untyped: kept
+                ],
+                complete=False,
+            )
+        )
+    )
+    assert runs_db.execute(
+        "SELECT last_served_at FROM app.personal_sources WHERE owner_id = %s AND source = 'unstop'",
+        (owner,),
+    ) == [(None,)]
+    await client.post(URL, headers=headers)
+    run_id = await _unstop_job(runs_db, owner)
+    titles = {r["title"] for r in _rows(runs_db, owner, "unstop")}
+    assert titles == {"Backend Developer"}  # the Preferences job types applied
+    served = runs_db.execute(
+        "SELECT last_served_at FROM app.personal_sources WHERE owner_id = %s AND source = 'unstop'",
+        (owner,),
+    )[0][0]
+    assert served is not None  # the Student is marked served
+    run = runs_db.run(run_id)
+    assert run["status"] == "succeeded" and run["hit_limit"] is True  # a partial read
+    listed = {
+        s["source"]: s
+        for s in (await client.get("/api/v1/personal-sources", headers=headers)).json()["sources"]
+    }
+    assert listed["unstop"]["hit_limit"] is True
+    # Once a later read has served the Student, the note is gone.
+    runs_db.execute(
+        "UPDATE app.personal_sources SET last_served_at = now() + interval '1 minute' "
+        "WHERE owner_id = %s AND source = 'unstop'",
+        (owner,),
+    )
+    listed = {
+        s["source"]: s
+        for s in (await client.get("/api/v1/personal-sources", headers=headers)).json()["sources"]
+    }
+    assert listed["unstop"]["hit_limit"] is False
+
+
+# --------------------------------------------------------------------------- the status
+
+
+async def test_waiting_lines_come_from_the_click_not_from_a_toggle_flipped_since(
+    client: AsyncClient,
+    accounts: AccountFactory,
+    tokens: TokenFactory,
+    runs_db: RunsDb,
+    runner: FakeProviderRunner,
+) -> None:
+    owner = await _student(accounts, runs_db, "naukri")
+    headers = _headers(accounts, tokens, owner)
+    await client.post(URL, headers=headers)
+    # Wellfound turned on after the click began, while it is still in flight: not part of it.
+    _turn_on(runs_db, owner, "wellfound")
+    runs_db.execute(
+        "UPDATE app.personal_sources SET enabled_since = now() + interval '1 minute' "
+        "WHERE owner_id = %s AND source = 'wellfound'",
+        (owner,),
+    )
+    status = (await client.get(URL, headers=headers)).json()
+    assert [s["source"] for s in status["sources"]] == ["linkedin", "naukri"]
+
+
+# --------------------------------------------------------------------------- migration 0028
+
+
+def _raw_run(
+    db: RunsDb,
+    owner: uuid.UUID,
+    purpose: str,
+    status: str,
+    *,
+    apify: str | None = None,
+    charge: str = "0.05",
+) -> uuid.UUID:
+    run_id = uuid.uuid7()
+    db.execute(
+        "INSERT INTO app.provider_runs (id, owner_id, purpose, run_key, actor, status, "
+        "apify_run_id, params, max_items, max_charge_usd, estimated_cost_usd, error_kind, "
+        "finished_at) VALUES (%s, %s, %s, %s, %s, %s, %s, '{}'::jsonb, 30, %s, 0, "
+        "CASE WHEN %s = 'refused' THEN 'cooldown' END, now())",
+        (
+            run_id,
+            owner,
+            purpose,
+            f"test:{run_id}",
+            None if purpose == "unstop" else NAUKRI_ACTOR,
+            status,
+            apify,
+            charge,
+            status,
+        ),
+    )
+    return run_id
+
+
+async def test_migration_0028_constraints_backfill_and_downgrade_with_data(
+    accounts: AccountFactory, runs_db: RunsDb
+) -> None:
+    owner = accounts.create()
+    # The new constraints: an Unstop refresh row has no Apify run and no charge ...
+    _raw_run(runs_db, owner, "unstop", "succeeded", charge="0")
+    # ... any other source still needs both.
+    with pytest.raises(Exception, match="provider_runs_running_has_run_id_check"):
+        _raw_run(runs_db, owner, "naukri", "succeeded", apify=None)
+    with pytest.raises(Exception, match="provider_runs_caps_check"):
+        _raw_run(runs_db, owner, "naukri", "refused", charge="0")
+    naukri = _raw_run(runs_db, owner, "naukri", "succeeded", apify="fakerun-0028")
+    assert runs_db.run(naukri)["hit_limit"] is False
+    # Jobs for a downgrade to remove: the refresh job in the outbox and one waiting in the queue.
+    runs_db.execute(
+        "INSERT INTO app.job_outbox (id, task, key, args) VALUES (%s, %s, %s, '{}'::jsonb)",
+        (uuid.uuid7(), tasks.REFRESH_UNSTOP, f"{tasks.REFRESH_UNSTOP}:test"),
+    )
+    with connect(runs_db.url) as conn:
+        conn.execute("SET search_path TO app")
+        conn.execute(
+            "INSERT INTO app.procrastinate_jobs (queue_name, task_name, status, args) "
+            "VALUES ('default', %s, 'todo', '{}')",
+            (tasks.REFRESH_UNSTOP,),
+        )
+    await dispose_engine()
+    cfg = alembic_config()
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, "0027_personal_sources")
+        assert runs_db.execute("SELECT count(*) FROM app.provider_runs WHERE purpose = 'unstop'") == [(0,)]
+        assert runs_db.run(naukri)["purpose"] == "naukri"  # the others are kept
+        assert runs_db.outbox(tasks.REFRESH_UNSTOP) == []
+        assert runs_db.execute(
+            "SELECT count(*) FROM app.procrastinate_jobs WHERE task_name = %s",
+            (tasks.REFRESH_UNSTOP,),
+        ) == [(0,)]
+        assert runs_db.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app' AND "
+            "((table_name = 'personal_sources' AND column_name = 'enabled_since') OR "
+            "(table_name = 'provider_runs' AND column_name IN "
+            "('hit_limit', 'window_from', 'oldest_posted_at')))"
+        ) == [(0,)]
+        # The old constraints are back.
+        with pytest.raises(Exception, match="provider_runs_purpose_check"):
+            _raw_run(runs_db, owner, "unstop", "succeeded", charge="0")
+        with pytest.raises(Exception, match="provider_runs_running_has_run_id_check"):
+            _raw_run(runs_db, owner, "naukri", "succeeded", apify=None)
+        # Rows for the backfill of the upgrade: one on, one off.
+        runs_db.execute(
+            "INSERT INTO app.personal_sources (owner_id, source, enabled, updated_at) VALUES "
+            "(%s, 'naukri', true, '2026-12-01T10:00:00Z'), "
+            "(%s, 'wellfound', false, '2026-12-02T10:00:00Z')",
+            (owner, owner),
+        )
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+    assert runs_db.execute(
+        "SELECT source, enabled_since FROM app.personal_sources WHERE owner_id = %s ORDER BY source",
+        (owner,),
+    ) == [
+        ("naukri", datetime.fromisoformat("2026-12-01T10:00:00+00:00")),
+        ("wellfound", None),  # off rows stay NULL
+    ]
+    assert runs_db.run(naukri)["hit_limit"] is False and runs_db.run(naukri)["window_from"] is None
+    _raw_run(runs_db, owner, "unstop", "succeeded", charge="0")  # accepted again
