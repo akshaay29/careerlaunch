@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from app.core.config import get_settings
 from app.modules.listings import repo, service
+from tests.conftest import AccountFactory
 from tests.maintenance_fixtures import MaintenanceDb, mdb  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.usefixtures("clean_jobs")
@@ -51,6 +52,24 @@ async def test_evict_removes_the_excess_lowest_relevance_oldest_first(
     for survivor in (pinned_a, pinned_b, mid, high_a, high_b):
         assert mdb.exists(survivor)
     assert mdb.ops("listings.evicted") == [{"removed": 3, "active": 8, "cap": 5}]
+
+
+async def test_evict_never_removes_a_students_own_naukri_or_wellfound_rows(
+    mdb: MaintenanceDb, setting, accounts: AccountFactory
+) -> None:
+    """Their incremental state counts those jobs as seen: an evicted one would never come
+    back. Age expiry bounds them instead. (spec-refresh-incremental)"""
+    setting(listing_pool_cap=0)
+    owner = accounts.create()
+    naukri = mdb.add("n1", source="naukri", visibility_owner_id=owner, relevance=0, seen_days_ago=9)
+    wellfound = mdb.add("w1", source="wellfound", visibility_owner_id=owner, relevance=0, seen_days_ago=9)
+    unstop = mdb.add("u1", source="unstop", visibility_owner_id=owner, relevance=0, seen_days_ago=9)
+    pool = mdb.add("p1", relevance=50)
+
+    assert await service.evict_listings() == 2  # the pool row and the Unstop row (re-read)
+
+    assert mdb.exists(naukri) and mdb.exists(wellfound)
+    assert not mdb.exists(unstop) and not mdb.exists(pool)
 
 
 async def test_evict_with_everything_pinned_removes_nothing(mdb: MaintenanceDb, setting) -> None:

@@ -835,10 +835,15 @@ async def update_run(session: AsyncSession, run_id: uuid.UUID, **values: Any) ->
 
 
 async def stale_runs(
-    session: AsyncSession, status: str, before: datetime, limit: int
+    session: AsyncSession,
+    status: str,
+    before: datetime,
+    limit: int,
+    *,
+    purpose: str | None = None,
 ) -> list[tuple[uuid.UUID, uuid.UUID | None, str | None]]:
-    """``(id, owner_id, apify_run_id)`` of rows in ``status`` created (``starting``) or
-    started (``running``) before ``before``, oldest first."""
+    """``(id, owner_id, apify_run_id)`` of rows in ``status`` (of one ``purpose``, if given)
+    created (``starting``) or started (``running``) before ``before``, oldest first."""
     column = ProviderRun.started_at if status == "running" else ProviderRun.created_at
     stmt = (
         select(ProviderRun.id, ProviderRun.owner_id, ProviderRun.apify_run_id)
@@ -846,6 +851,8 @@ async def stale_runs(
         .order_by(column)
         .limit(limit)
     )
+    if purpose is not None:
+        stmt = stmt.where(ProviderRun.purpose == purpose)
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
 
 
@@ -1142,11 +1149,15 @@ _PURGE_BATCH = text(
     """
 )
 
+# A Student's own Naukri / Wellfound rows are never evicted: those sources' incremental state
+# counts the jobs as seen, so an evicted one would never be returned again. Age expiry (45 days)
+# bounds them.
 _EVICT_BATCH = text(
     """
     WITH due AS MATERIALIZED (
         SELECT id FROM listings
         WHERE expired_at IS NULL AND pin_count = 0
+          AND NOT (visibility_owner_id IS NOT NULL AND source IN ('naukri', 'wellfound'))
         ORDER BY relevance, last_seen_at, id
         LIMIT :batch
         FOR UPDATE SKIP LOCKED
@@ -1220,7 +1231,8 @@ async def count_active(session: AsyncSession) -> int:
 
 async def evict_batch(session: AsyncSession, *, batch: int) -> int:
     """Delete up to ``batch`` active, unpinned Listings: lowest relevance, then oldest
-    ``last_seen_at``."""
+    ``last_seen_at``. A Student's own Naukri / Wellfound rows are left alone (see
+    ``_EVICT_BATCH``)."""
     result = await session.execute(_EVICT_BATCH, {"batch": batch})
     return len(result.all())
 

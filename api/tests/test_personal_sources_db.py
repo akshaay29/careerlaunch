@@ -704,6 +704,7 @@ def _age_listing(
         (44, 44, False),
         (60, 1, True),  # posted more than 45 days ago, though just seen
         (46, 46, True),
+        (None, 0, False),  # no posting date, seen just now
         (None, 29, False),  # no posting date: 30 days unseen
         (None, 31, True),
     ],
@@ -1197,7 +1198,13 @@ async def test_a_refused_or_unreached_run_does_not_reset_the_naukri_state(
     assert _state_key(runner) == first
 
 
-async def test_wellfound_asks_only_since_the_last_succeeded_run(
+def _wf_state(runner: FakeProviderRunner) -> str:
+    run_input = runner.started[-1].run_input
+    assert run_input["incrementalMode"] is True
+    return run_input["stateKey"]
+
+
+async def test_wellfound_holds_its_window_and_state_still_between_runs(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
@@ -1206,37 +1213,77 @@ async def test_wellfound_asks_only_since_the_last_succeeded_run(
     assert _from_date(runner) == today - timedelta(days=14)  # no earlier run
     assert runner.started[-1].max_items == 30  # never lowered
     assert runs_db.run(run_id)["window_from"] == today - timedelta(days=14)
-    # The next run's window starts a day before the last one started.
+    first = _wf_state(runner)
+    assert first.startswith("cl-") and str(owner) not in first and owner.hex not in first
+    # The next run: the same date and the same state (the actor says what is new), however
+    # long ago the last one was.
     _set_started(runs_db, run_id, 3)
     _free_slot(runs_db, owner)
     await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
-    assert _from_date(runner) == (utcnow() - timedelta(days=3)).date() - timedelta(days=1)
+    assert _from_date(runner) == today - timedelta(days=14)
+    assert _wf_state(runner) == first
     assert runner.started[-1].run_input["maxResults"] == 30
 
 
-async def test_wellfound_window_falls_back_to_fourteen_days(
+async def test_two_limited_wellfound_runs_reach_the_jobs_the_first_cut_off(
+    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
+) -> None:
+    """Results are not sorted by date, so a limit's cut-off can only be reached by the
+    actor's incremental state: runs 1 and 2 (each returning exactly its 30) ask the same
+    window under the same key, so run 2 continues where run 1 stopped; every job is stored."""
+    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
+    first = [wellfound_item(n, postedAt=_days_ago(1 + n / 10)) for n in range(1, 31)]
+    second = [wellfound_item(n, postedAt=_days_ago(1 + n / 10)) for n in range(31, 61)]
+    run_1 = await _collect(runs_db, runner, owner, "wellfound", first)
+    assert runs_db.run(run_1)["hit_limit"] is True
+    key, date_1 = _wf_state(runner), _from_date(runner)
+    _set_started(runs_db, run_1, 1)
+    _free_slot(runs_db, owner)
+    run_2 = await _collect(runs_db, runner, owner, "wellfound", second)
+    assert runs_db.run(run_2)["hit_limit"] is True
+    assert (_wf_state(runner), _from_date(runner)) == (key, date_1)
+    assert len(_rows(runs_db, owner, "wellfound")) == 60
+    # A third run that finds the rest short of the limit clears the flag.
+    _set_started(runs_db, run_2, 1)
+    _free_slot(runs_db, owner)
+    run_3 = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(61)])
+    assert runs_db.run(run_3)["hit_limit"] is False
+    assert (_wf_state(runner), _from_date(runner)) == (key, date_1)
+
+
+async def test_an_old_wellfound_window_and_other_changes_start_a_new_state(
     accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
 ) -> None:
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
     today = utcnow().date()
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
-    # The last succeeded run is older than the window.
-    _set_started(runs_db, run_id, 20)
+    key = _wf_state(runner)
+    # The window is older than the age rule allows (a job in it could already have expired).
+    runs_db.execute(
+        "UPDATE app.provider_runs SET window_from = %s WHERE id = %s",
+        (today - timedelta(days=50), run_id),
+    )
+    _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
     assert _from_date(runner) == today - timedelta(days=14)
-    # A failed run in between does not move the window; only a succeeded one does.
+    fresh = _wf_state(runner)
+    assert fresh != key  # the date is part of the key
+    # A run lost on our side (it failed after reaching Apify) rotates the key, not the date.
     _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
     await _collect(runs_db, runner, owner, "wellfound", [], states=("FAILED",))
     _free_slot(runs_db, owner)
-    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(3)])
-    assert _from_date(runner) == (utcnow() - timedelta(days=2)).date() - timedelta(days=1)
-    # A new role title is a new search: the whole window again.
+    run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(3)])
+    assert _from_date(runner) == today - timedelta(days=14)
+    lost = _wf_state(runner)
+    assert lost != fresh
+    # A new role title is a new search: a new key.
     runs_db.set_preferences(owner, ["Data Analyst"], ["Bengaluru, Karnataka, India"], ["internship"])
+    _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
     await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(4)])
-    assert _from_date(runner) == today - timedelta(days=14)
+    assert _wf_state(runner) != lost
 
 
 async def test_wellfound_window_restarts_after_turning_the_source_off_and_on(
@@ -1249,13 +1296,19 @@ async def test_wellfound_window_restarts_after_turning_the_source_off_and_on(
     owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
     headers = _headers(accounts, tokens, owner)
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(1)])
+    key = _wf_state(runner)
+    runs_db.execute(
+        "UPDATE app.provider_runs SET window_from = %s WHERE id = %s",
+        (utcnow().date() - timedelta(days=30), run_id),
+    )
     _set_started(runs_db, run_id, 2)
     await client.put(f"{URL}/wellfound", json={"enabled": False}, headers=headers)
     await client.put(f"{URL}/wellfound", json={"enabled": True}, headers=headers)
     _free_slot(runs_db, owner)
     await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(2)])
-    # The rows were expired while it was off: read the whole window again.
+    # The rows were expired while it was off: read the whole window again, under a new state.
     assert _from_date(runner) == utcnow().date() - timedelta(days=14)
+    assert _wf_state(runner) != key
 
 
 async def test_enabled_since_moves_only_when_a_source_goes_from_off_to_on(
@@ -1308,23 +1361,6 @@ async def test_a_run_that_returns_exactly_its_limit_is_flagged_and_settings_say_
     assert runs_db.run(run_id)["hit_limit"] is False
     listed = {s["source"]: s for s in (await client.get(URL, headers=headers)).json()["sources"]}
     assert listed["wellfound"]["hit_limit"] is False
-
-
-async def test_the_wellfound_window_does_not_advance_after_a_limited_run(
-    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
-) -> None:
-    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    items = [wellfound_item(n, postedAt=_days_ago(1 + n / 10)) for n in range(1, 31)]
-    run_id = await _collect(runs_db, runner, owner, "wellfound", items)
-    assert runs_db.run(run_id)["hit_limit"] is True
-    window = utcnow().date() - timedelta(days=6)
-    runs_db.execute("UPDATE app.provider_runs SET window_from = %s WHERE id = %s", (window, run_id))
-    _set_started(runs_db, run_id, 1)
-    _free_slot(runs_db, owner)
-    await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(40)])
-    # Not "the day before the last run" (2 days ago): the limited run's own window, so what
-    # its limit cut off is still inside this one.
-    assert _from_date(runner) == window
 
 
 async def test_a_repeated_posting_is_one_row_whose_last_seen_moves(

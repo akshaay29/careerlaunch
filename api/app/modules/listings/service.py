@@ -970,6 +970,11 @@ REAP_RUNNING_GRACE = timedelta(hours=1)
 # ``updated_at`` column, and no column may be added, so the poll job's absence is the signal).
 REAP_INGESTING_AFTER = timedelta(minutes=30)
 REAP_BATCH = 200
+# An Unstop refresh row (a short read of one site, no Apify run) still ``running`` after this
+# is dead: its job crashed or its worker was lost.
+REAP_UNSTOP_AFTER = timedelta(minutes=15)
+UNSTOP_STALLED = "read_stalled"
+START_ERROR = "start_error"
 POLL_EXHAUSTED = "poll_exhausted"
 
 _ACTIVE = ("starting", "running")
@@ -1233,7 +1238,7 @@ REFRESH_REFUSALS: dict[str, str] = {
     "paused": "Collection is paused for your account.",
     "exhausted": "Your Apify credit is used up for this billing cycle.",
     "disabled": "Collection is switched off for everyone right now.",
-    "source_disabled": "LinkedIn collection is switched off right now.",
+    "source_disabled": "That source is switched off right now.",
     "no_key": "Connect your Apify account first.",
     "no_actor": "No collection actor is configured.",
     personal.SOURCE_OFF: "That source is turned off.",
@@ -1775,8 +1780,9 @@ async def poll_provider_run(
     duplicates = item_count - len(drafts) - bad_items
     private = purpose != PURPOSE_JOBS
     # spec-refresh-incremental: exactly max_items back means the run may have been cut off
-    # (Settings says so); the oldest posting date it returned is where a Wellfound window
-    # restarts after a limited run.
+    # (Settings says so: for Naukri and Wellfound the next run continues with the rest, the
+    # actor's state having marked only what it returned; the oldest posting date it returned
+    # is kept for information).
     hit_limit = private and max_items > 0 and item_count >= max_items
     posted = [d.posted_at for d in drafts if d.posted_at is not None]
     oldest_posted = min(posted) if private and posted else None
@@ -1857,7 +1863,9 @@ async def reap_stale_runs() -> int:
     REAP_RUNNING_GRACE`` ago (their poll gave up), or being ingested (a dataset id stored),
     started more than :data:`REAP_INGESTING_AFTER` ago and with no poll job queued or
     running for them (the ingest died), are aborted (best effort) and become
-    ``failed``/``poll_exhausted``. Returns the number of rows failed."""
+    ``failed``/``poll_exhausted``. An Unstop refresh row ``running`` for more than
+    :data:`REAP_UNSTOP_AFTER` becomes ``failed``/``read_stalled``. Returns the number of
+    rows failed."""
     now = utcnow()
     async with get_sessionmaker()() as session:
         starting = await repo.stale_runs(
@@ -1865,6 +1873,9 @@ async def reap_stale_runs() -> int:
         )
         running = await repo.stale_runs(
             session, "running", now - RUN_TIMEOUT - REAP_RUNNING_GRACE, REAP_BATCH
+        )
+        unstop = await repo.stale_runs(
+            session, "running", now - REAP_UNSTOP_AFTER, REAP_BATCH, purpose=UNSTOP_SOURCE
         )
         ingesting = [
             row
@@ -1875,7 +1886,10 @@ async def reap_stale_runs() -> int:
     for run_id, owner_id, _ in starting:
         outcome = await _fail_run(run_id, owner_id, "start_unknown", only=("starting",))
         reaped += outcome.error_kind == "start_unknown"
-    stuck = {row[0]: row for row in [*running, *ingesting]}
+    for run_id, owner_id, _ in unstop:
+        outcome = await _fail_run(run_id, owner_id, UNSTOP_STALLED, only=("running",))
+        reaped += outcome.error_kind == UNSTOP_STALLED
+    stuck = {row[0]: row for row in [*running, *ingesting] if row[0] not in {u[0] for u in unstop}}
     for run_id, owner_id, apify_run_id in stuck.values():
         await _abort(await _owner_token(owner_id), apify_run_id)
         outcome = await _fail_run(run_id, owner_id, POLL_EXHAUSTED, only=("running",))
@@ -2630,6 +2644,11 @@ async def refresh_for_owner(owner_id: uuid.UUID) -> RunOutcome:
     run that started."""
     async with get_sessionmaker()() as session:
         params, toggles = await _refresh_scope(session, owner_id)
+    # A new key per click. Two tabs pressing at once can therefore split one batch across two
+    # keys (LinkedIn's gate refuses the second, and a source it starts under the second key shows
+    # as that click's): cosmetic only, as the status reads the latest key. Reusing the batch in
+    # flight would make a second click an idempotent no-op returning 202 instead of the
+    # refusal the button always gave.
     batch = refresh_key(owner_id)
     started: list[RunOutcome] = []
     skipped: list[tuple[str, Exception]] = []
@@ -2652,13 +2671,39 @@ async def refresh_for_owner(owner_id: uuid.UUID) -> RunOutcome:
                 )
         except (RefreshRefusedError, RefreshCooldownError) as exc:
             skipped.append((purpose, exc))
+        except Exception as exc:
+            # An unexpected failure of one source never undoes the ones already started (a
+            # 500 here would hide a LinkedIn run that is already paying): it is logged and
+            # shown as that source's failure, and the rest go on. With nothing started yet it
+            # is the old error (below).
+            logger.exception(
+                "refresh_source_crashed", extra={"source": purpose, "exc_type": type(exc).__name__}
+            )
+            skipped.append((purpose, _Crashed(exc)))
         else:
             started.append(outcome)
     if not started:
-        raise skipped[0][1]  # LinkedIn's reason first; nothing was written
+        # LinkedIn's reason first; nothing was written. A cooldown (429) says when the
+        # EARLIEST source may run again, not LinkedIn's much longer wait.
+        first = skipped[0][1]
+        if isinstance(first, RefreshCooldownError):
+            first = min(
+                (e for _, e in skipped if isinstance(e, RefreshCooldownError)),
+                key=lambda e: e.retry_after,
+            )
+        raise first.original if isinstance(first, _Crashed) else first
     if skipped:
         await _record_skips(owner_id, batch, params, skipped)
     return started[0]
+
+
+class _Crashed(Exception):
+    """A source whose start raised something unexpected (``original``), kept with the skips
+    so it is stored as a ``failed`` row, not a refusal."""
+
+    def __init__(self, original: Exception) -> None:
+        super().__init__(type(original).__name__)
+        self.original = original
 
 
 async def _record_skips(
@@ -2668,7 +2713,9 @@ async def _record_skips(
     skipped: list[tuple[str, Exception]],
 ) -> None:
     """Store each source a click skipped as a ``refused`` row under the click's keys (never a
-    run: it counts toward no cooldown and no spend, and Settings leaves it out)."""
+    run: it counts toward no cooldown and no spend, and Settings leaves it out). A source whose
+    start crashed is stored as a ``failed`` row (``start_error``, no Apify run: it counts toward
+    nothing either)."""
     settings = get_settings()
     scope = _clean_params(params)
     async with get_sessionmaker()() as session:
@@ -2684,13 +2731,17 @@ async def _record_skips(
                     spec.max_charge_usd,
                     spec.estimated_run_usd,
                 )
-            reason = _refusal_reason(error)
+            key = _source_key(batch, purpose)
+            crashed = isinstance(error, _Crashed)
+            if crashed and await repo.get_run_by_key(session, key) is not None:
+                continue  # its row was made before the failure: the reaper ends it
+            reason = START_ERROR if crashed else _refusal_reason(error)
             run = await repo.insert_run(
                 session,
                 owner_id=owner_id,
                 purpose=purpose,
-                run_key=_source_key(batch, purpose),
-                status="refused",
+                run_key=key,
+                status="failed" if crashed else "refused",
                 error_kind=reason,
                 params=scope,
                 max_items=limit,
@@ -2732,6 +2783,10 @@ async def _unstop_gate(
         return Gate(IN_PROGRESS, active.id, next_allowed)
     if not await repo.personal_source_enabled(session, owner_id, UNSTOP_SOURCE):
         return Gate(personal.SOURCE_OFF)
+    # The admin kill switch (``sources.enabled``), as for every other source.
+    source = await repo.get_source(session, UNSTOP_SOURCE)
+    if source is None or not source.enabled:
+        return Gate("source_disabled", None, next_allowed)
     if next_allowed is not None:
         return Gate(COOLDOWN, None, next_allowed)
     return Gate(None)
@@ -2958,9 +3013,35 @@ async def _refresh_group(session: AsyncSession, owner_id: uuid.UUID) -> list[Pro
     return [latest] if latest is not None else []
 
 
+_RANK = {PURPOSE_JOBS: 0, NAUKRI_SOURCE: 1, WELLFOUND_SOURCE: 2, UNSTOP_SOURCE: 3}
+
+
+async def _waiting_sources(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    runs: list[ProviderRun],
+    toggles: dict[str, bool],
+    now: datetime,
+) -> list[str]:
+    """The sources a click in flight has not started yet, read from the click itself: only
+    those AFTER the last source it has a row for (the click goes in order), that the Student
+    has on and had turned on before the click began (a toggle flipped since is not part of it)."""
+    if not runs or not any(refresh_state(r, now) in IN_FLIGHT_STATES for r in runs):
+        return [r.purpose for r in runs]
+    began = min(r.created_at for r in runs)
+    last = max(_RANK.get(r.purpose, 0) for r in runs)
+    waiting = []
+    for purpose in refresh_sources(toggles):
+        if _RANK[purpose] <= last:
+            continue
+        since = await repo.personal_enabled_since(session, owner_id, purpose)
+        if since is None or since <= began:
+            waiting.append(purpose)
+    return [*(r.purpose for r in runs), *waiting]
+
+
 def _order(runs: list[ProviderRun]) -> list[ProviderRun]:
-    rank = {PURPOSE_JOBS: 0, NAUKRI_SOURCE: 1, WELLFOUND_SOURCE: 2, UNSTOP_SOURCE: 3}
-    return sorted(runs, key=lambda r: (rank.get(r.purpose, 9), r.created_at))
+    return sorted(runs, key=lambda r: (_RANK.get(r.purpose, 9), r.created_at))
 
 
 def _lines(
@@ -2973,7 +3054,7 @@ def _lines(
         run = by_purpose.get(purpose)
         if run is None:
             # Not started (yet): only meaningful while the click is still going.
-            if live and len(runs) > 1:
+            if live:
                 lines.append(SourceLine(_source_of(purpose), _label(purpose), "waiting"))
             continue
         state = refresh_state(run, now)
@@ -3067,6 +3148,17 @@ async def _refresh_plan(
     return plan
 
 
+def _earliest_unlock(plan: list[PlanLine]) -> datetime | None:
+    """When "Refresh now" may next start something: with a source that can run now, LinkedIn's
+    own cooldown end (as before); with none, the earliest end of any source's cooldown (LinkedIn's when none is cooling)."""
+    if any(p.will_run for p in plan):
+        return plan[0].next_allowed_at
+    return min(
+        (p.next_allowed_at for p in plan if p.reason == COOLDOWN and p.next_allowed_at is not None),
+        default=None,
+    )
+
+
 async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:
     """Read-only: the same checks as :func:`refresh_for_owner` without starting anything (or
     taking the platform lock, so a ``platform_cap`` can be missed until the POST)."""
@@ -3079,7 +3171,7 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
     first = next((r for r in runs if r.status != "refused"), runs[0] if runs else None)
     # May the click start? When any source can; else LinkedIn's reason (the click's refusal).
     blocking = None if any(p.will_run for p in plan) else plan[0].reason
-    lines = _lines(runs, refresh_sources(toggles), now)
+    lines = _lines(runs, await _waiting_sources(session, owner_id, runs, toggles, now), now)
     # A skipped source says when it last ran and when it may again (as the plan reads it now).
     waiting = {p.source: p for p in plan if p.reason in (COOLDOWN, IN_PROGRESS)}
     lines = [
@@ -3092,7 +3184,7 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
         run=first,
         runs=runs,
         blocking_reason=blocking,
-        next_allowed_at=plan[0].next_allowed_at,
+        next_allowed_at=_earliest_unlock(plan),
         plan=plan,
         total_usd=sum((p.usd for p in plan if p.will_run), Decimal("0")),
         budget_left_usd=max(Decimal("0"), caps.monthly_usd - month.committed),
