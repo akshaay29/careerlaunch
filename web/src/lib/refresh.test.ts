@@ -269,7 +269,7 @@ test("the plan says what each source adds and the most it could cost", () => {
   };
   assert.equal(
     planText(plan, NOW),
-    "Starts LinkedIn (about $0.20), Naukri (up to $0.05), Unstop (free). At most $0.25 in total; $1.50 left this month.",
+    "Starts LinkedIn (about $0.20), Naukri (up to $0.05), Unstop (free). About $0.25 in total; $1.50 left this month.",
   );
 });
 
