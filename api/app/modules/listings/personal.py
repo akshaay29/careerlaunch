@@ -36,7 +36,7 @@ from app.core.jobs import enqueue, job_pending
 from app.core.ops import record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
-from app.modules.listings import relevance, repo
+from app.modules.listings import jobtype, relevance, repo
 from app.modules.listings.models import ProviderRun
 from app.modules.listings.tasks import COLLECT_NAUKRI, COLLECT_UNSTOP, COLLECT_WELLFOUND
 from app.ports.source_adapter import (
@@ -60,6 +60,8 @@ CHARGE_BELOW_MINIMUM = "charge_below_minimum"
 BELOW_MINIMUM_BACKOFF = timedelta(days=7)
 # A personal run whose Source the Student turned off.
 SOURCE_OFF = "source_off"
+# Refusals of the run gate that do not use up a slot: the next sweep of the slot tries again.
+GATE_REFUSALS: tuple[str, ...] = ("in_progress", "cooldown")
 # Students handled per Source per sweep (the sweep runs hourly).
 SWEEP_BATCH = 500
 DAYS_PER_MONTH = 30
@@ -162,7 +164,9 @@ def job_key(source: str, owner_id: uuid.UUID, now: datetime) -> str:
 
 
 def unstop_pass_id(now: datetime) -> uuid.UUID:
-    return uuid.uuid5(_NAMESPACE, f"unstop:{slot(UNSTOP_SOURCE, now)}")
+    """One Unstop job per hour at most (a full read, an extra read for Students who just
+    turned it on, or a retry after a failed read)."""
+    return uuid.uuid5(_NAMESPACE, f"unstop:{now:%Y-%m-%dT%H}")
 
 
 _NAMESPACE = uuid.UUID("0193a6c0-0000-7000-8000-000000000027")
@@ -217,14 +221,19 @@ def relevant(
 
 
 def for_job_types(drafts: Iterable[ListingDraft], job_types: Iterable[str]) -> list[ListingDraft]:
-    """The drafts a Student's Preferences job types admit (no preference, or an untyped
-    draft: all; ``full_time`` also takes ``contract``)."""
-    wanted = set(job_types)
+    """The drafts a Student's Preferences job types admit, by the type the Listing will
+    store (:func:`jobtype.infer_job_type`: an "Intern" title is an internship whatever the
+    source said). No preference, or an untyped draft: all; ``full_time`` also takes
+    ``contract``."""
+    wanted = set(jobtype.with_contract(job_types))
     if not wanted:
         return list(drafts)
-    if "full_time" in wanted:
-        wanted.add("contract")
-    return [d for d in drafts if d.job_type is None or d.job_type in wanted]
+    kept = []
+    for draft in drafts:
+        kind = jobtype.infer_job_type(draft.title, draft.job_type)
+        if kind is None or kind in wanted:
+            kept.append(draft)
+    return kept
 
 
 # --------------------------------------------------------------------------- toggles
@@ -247,9 +256,10 @@ TURN_ON_REFUSALS: dict[str, str] = {
 }
 
 
-def _view(source: str, enabled: bool, run: ProviderRun | None, last_pass: datetime | None) -> SourceView:
+def _view(source: str, enabled: bool, run: ProviderRun | None, served: datetime | None) -> SourceView:
     if source == UNSTOP_SOURCE:
-        return SourceView(SPECS[source], enabled, last_pass if enabled else None, None, None)
+        # When a read last served THIS Student (not another pass's time).
+        return SourceView(SPECS[source], enabled, served if enabled else None, None, None)
     return SourceView(
         SPECS[source],
         enabled,
@@ -261,7 +271,7 @@ def _view(source: str, enabled: bool, run: ProviderRun | None, last_pass: dateti
 
 async def list_for_owner(session: AsyncSession, owner_id: uuid.UUID) -> list[SourceView]:
     toggles = await repo.personal_sources(session, owner_id)
-    last_pass = await repo.last_pass_start(session, UNSTOP_SOURCE)
+    served = await repo.served_at(session, owner_id, UNSTOP_SOURCE)
     views = []
     for source in PERSONAL_SOURCES:
         run = (
@@ -269,7 +279,7 @@ async def list_for_owner(session: AsyncSession, owner_id: uuid.UUID) -> list[Sou
             if source in APIFY_PERSONAL_SOURCES
             else None
         )
-        views.append(_view(source, toggles.get(source, False), run, last_pass))
+        views.append(_view(source, toggles.get(source, False), run, served))
     return views
 
 
@@ -306,7 +316,7 @@ async def set_enabled(
         if source in APIFY_PERSONAL_SOURCES
         else None
     )
-    return _view(source, enabled, run, await repo.last_pass_start(session, UNSTOP_SOURCE))
+    return _view(source, enabled, run, await repo.served_at(session, owner_id, UNSTOP_SOURCE))
 
 
 # --------------------------------------------------------------------------- scheduling
@@ -315,10 +325,13 @@ async def set_enabled(
 async def sweep(now: datetime | None = None) -> dict[str, int]:
     """The hourly ``listings.personal_sources_sweep``. For each Apify personal Source
     (enabled in ``sources``): every Student who turned it on and has no run in the current
-    slot (any status: one attempt per slot) and no ``charge_below_minimum`` failure in the
-    last :data:`BELOW_MINIMUM_BACKOFF` gets one collection job, keyed by the slot. Unstop's
-    shared job is enqueued when a Student has it on and its last pass is a slot old.
-    Returns the counts recorded in ``listings.personal_sources_sweep``."""
+    slot gets one collection job, keyed by the slot. "No run" is decided in SQL before the
+    page limit (:func:`repo.due_personal_owners`), so Students already done never crowd out
+    the rest; a gate refusal (``in_progress``, ``cooldown``) does not use up the slot, and a
+    ``charge_below_minimum`` failure rests that Student's Source for
+    :data:`BELOW_MINIMUM_BACKOFF`. Unstop's job is enqueued when its shared read is due or a
+    Student turned it on since (:func:`collection.unstop_due`). Returns the counts recorded
+    in ``listings.personal_sources_sweep``."""
     from app.modules.listings import collection
 
     now = now or utcnow()
@@ -328,35 +341,27 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
         for source in APIFY_PERSONAL_SOURCES:
             if source not in enabled_sources:
                 continue
-            owners = await repo.personal_source_owners(session, source, limit=SWEEP_BATCH)
-            if not owners:
-                continue
-            keys = {owner: run_key(source, owner, now) for owner in owners}
-            done = await repo.existing_run_keys(session, list(keys.values()))
-            resting = await repo.owners_failed_with(
-                session, source, CHARGE_BELOW_MINIMUM, now - BELOW_MINIMUM_BACKOFF
+            owners = await repo.due_personal_owners(
+                session,
+                source,
+                slot=slot(source, now),
+                retry_kinds=GATE_REFUSALS,
+                rest_kind=CHARGE_BELOW_MINIMUM,
+                rest_since=now - BELOW_MINIMUM_BACKOFF,
+                limit=SWEEP_BATCH,
             )
             for owner in owners:
-                if keys[owner] in done:
-                    continue
-                if owner in resting:
-                    counts[f"{source}_resting"] += 1
-                    continue
                 key = job_key(source, owner, now)
                 if await job_pending(session, key):
                     continue
                 await enqueue(session, spec(source).task, key, owner_id=owner)
                 counts[source] += 1
-        if UNSTOP_SOURCE in enabled_sources and await repo.personal_source_owners(
-            session, UNSTOP_SOURCE, limit=1
-        ):
-            last = await repo.last_pass_start(session, UNSTOP_SOURCE)
-            if last is None or now - last >= collection.UNSTOP_MIN_INTERVAL:
-                pass_id = unstop_pass_id(now)
-                key = f"{COLLECT_UNSTOP}:pass:{pass_id}"
-                if not await job_pending(session, key):
-                    await enqueue(session, COLLECT_UNSTOP, key, pass_id=pass_id)
-                    counts[UNSTOP_SOURCE] += 1
+        if UNSTOP_SOURCE in enabled_sources and await collection.unstop_due(session, now):
+            pass_id = unstop_pass_id(now)
+            key = f"{COLLECT_UNSTOP}:pass:{pass_id}"
+            if not await job_pending(session, key):
+                await enqueue(session, COLLECT_UNSTOP, key, pass_id=pass_id)
+                counts[UNSTOP_SOURCE] += 1
         if counts:
             await record_event(session, SWEEP_EVENT, counts=dict(counts))
         await session.commit()
@@ -366,8 +371,9 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
 async def collect_for_owner(owner_id: uuid.UUID, source: str) -> object | None:
     """One Naukri / Wellfound run for the owner (``listings.collect_naukri`` /
     ``listings.collect_wellfound``), scoped to their Preferences: role titles, locations,
-    job types and the experience bucket. Turned off, or no role titles: records
-    ``listings.collect_skipped`` and returns None."""
+    job types and the experience bucket. Turned off: records ``listings.collect_skipped``
+    and returns None. No role titles: the run is stored ``refused`` / ``no_preferences``
+    under the slot's key (the sweep counts the slot done; Settings shows why)."""
     from app.modules.listings import service
     from app.modules.profile import service as profile_service
 
@@ -376,25 +382,21 @@ async def collect_for_owner(owner_id: uuid.UUID, source: str) -> object | None:
     async with get_sessionmaker()() as session:
         on = await repo.personal_source_enabled(session, owner_id, source)
         prefs = await profile_service.get_preferences(session, owner_id)
-        reason = (
-            SOURCE_OFF
-            if not on
-            else "no_preferences"
-            if prefs is None or not prefs.role_titles
-            else None
-        )
-        if reason is not None:
+        if not on:
             await record_event(
-                session, SKIPPED_EVENT, owner_id=owner_id, entity_type=source, counts={reason: 1}
+                session,
+                SKIPPED_EVENT,
+                owner_id=owner_id,
+                entity_type=source,
+                counts={SOURCE_OFF: 1},
             )
             await session.commit()
             return None
-        assert prefs is not None
         params = {
-            "role_titles": list(prefs.role_titles),
-            "locations": list(prefs.locations),
-            "job_types": list(prefs.job_types),
-            "max_experience_years": prefs.experience_max_years,
+            "role_titles": list(prefs.role_titles) if prefs is not None else [],
+            "locations": list(prefs.locations) if prefs is not None else [],
+            "job_types": list(prefs.job_types) if prefs is not None else [],
+            "max_experience_years": prefs.experience_max_years if prefs is not None else None,
         }
     return await service.start_provider_run(
         owner_id, source, params, run_key=run_key(source, owner_id, utcnow())

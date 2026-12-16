@@ -354,6 +354,26 @@ async def test_unstop_fetch_is_small_and_polite() -> None:
     assert len({p.draft.source_job_id for p in postings}) == len(postings)
 
 
+async def test_unstop_keeps_the_pages_read_when_a_later_page_fails() -> None:
+    from app.ports.job_board import is_complete
+
+    page = _load("unstop.json")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.params["page"] == "2":
+            return httpx.Response(503)
+        body = json.loads(json.dumps(page))
+        body["data"]["last_page"] = 3
+        return httpx.Response(200, json=body)
+
+    client = HttpJobBoardClient(transport=httpx.MockTransport(handler), sleep=lambda s: _noop())
+    try:
+        postings = await client.list_unstop()
+    finally:
+        await client.aclose()
+    assert postings and not is_complete(postings)
+
+
 async def test_unstop_bad_payload() -> None:
     from app.ports.job_board import BoardFetchError
 
@@ -447,3 +467,24 @@ def test_unstop_without_a_place_is_not_india() -> None:
 def test_naukri_undisclosed_salary_is_none(text: str) -> None:
     assert ps._salary(text) == ""
     assert ps._salary("3-5 Lacs PA") == "3-5 Lacs PA"
+
+
+def test_job_type_filter_uses_the_type_the_listing_will_store() -> None:
+    from app.modules.listings.personal import for_job_types
+    from app.ports.source_adapter import ListingDraft
+
+    def make(title: str, job_type: Any) -> ListingDraft:
+        return ListingDraft(
+            source="naukri",
+            source_job_id=title.replace(" ", "-"),
+            url="https://www.naukri.com/job-listings-x",
+            title=title,
+            job_type=job_type,
+        )
+
+    intern = make("Backend Intern", "full_time")  # the title wins: an internship
+    job = make("Backend Developer", "full_time")
+    untyped = make("Backend Developer II", None)
+    assert for_job_types([intern, job, untyped], ["internship"]) == [intern, untyped]
+    assert for_job_types([intern, job, untyped], ["full_time"]) == [job, untyped]
+    assert for_job_types([intern, job], []) == [intern, job]

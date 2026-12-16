@@ -78,6 +78,8 @@ class FakeJobBoardClient:
         self.unstop_calls += 1
         if isinstance(self.unstop, Exception):
             raise self.unstop
+        if isinstance(self.unstop, BoardPage):
+            return BoardPage(list(self.unstop), complete=self.unstop.complete)
         return list(self.unstop)
 
     async def list_aggregator(self, source: str) -> list[Posting]:
