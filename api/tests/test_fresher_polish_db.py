@@ -16,11 +16,12 @@ from app.modules.listings import repo as listings_repo
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo as matching_repo
 from app.modules.matching import router as matching_router
+from app.modules.matching import service as matching_service
 from app.modules.matching.scoring import OLD_POSTING_DAYS
 from app.modules.matching.weights import ALGO_VERSION
 from tests.conftest import AccountFactory, TokenFactory, alembic_config
 from tests.listing_fixtures import DESCRIPTION_ONLY_WORD, draft
-from tests.match_fixtures import MatchDb, ingest
+from tests.match_fixtures import MatchDb, ingest, recompute
 
 pytestmark = pytest.mark.usefixtures("clean_jobs")
 
@@ -579,3 +580,48 @@ async def test_another_students_unhide_never_touches_my_hidden_job(
     assert [item["listing_id"] for item in listed] == [str(shared)]
     assert (await client.get(HIDDEN, headers=other_headers)).json()["items"] == []
     assert other != owner
+
+
+@pytest.mark.usefixtures("clean_jobs")
+async def test_an_aged_score_is_rescored_once_and_then_left_alone(
+    engine: AsyncEngine, db: MatchDb, student: Student
+) -> None:
+    """A Listing posted 200 days ago with an algo-4 score lacking ``old_posting``: the sweep
+    marks its Student once, the recompute stores the -10, and the sweep then finds nothing."""
+    owner, _ = student
+    _setup(db, owner)
+    await ingest(engine, [draft(1, title="Backend Intern")])
+    old = db.id_of("job-1")
+    db.execute(
+        "UPDATE app.listings SET posted_at = now() - interval '200 days' WHERE id = %s", (old,)
+    )
+    _put_score(db, owner, old, 70, '{"adjustments": []}')
+    db.clear_outbox()
+    assert await matching_service.rescore_outdated() == 1
+    assert [k for k, _, _ in db.outbox()] == [f"matching.recompute:student:{owner}"]
+    await recompute(owner)
+    (row,) = db.score_rows(owner)
+    adjustments = {a["name"]: a["points"] for a in row[2]["adjustments"]}
+    assert adjustments.get("old_posting") == -10
+    db.clear_outbox()
+    assert await matching_service.rescore_outdated() == 0
+    assert db.outbox() == []
+
+
+@pytest.mark.parametrize(("days", "aged"), [(90, False), (91, True)])
+async def test_the_90_day_edge(
+    engine: AsyncEngine, db: MatchDb, student: Student, days: int, aged: bool
+) -> None:
+    owner, _ = student
+    await ingest(engine, [draft(1)])
+    listing_id = db.id_of("job-1")
+    db.execute(
+        "UPDATE app.listings SET posted_at = now() - make_interval(days => %s) WHERE id = %s",
+        (days, listing_id),
+    )
+    _put_score(db, owner, listing_id, 70, '{"adjustments": []}')
+    async with AsyncSession(engine) as session:
+        found = await matching_repo.owners_with_unaged_scores(
+            session, algo_version=ALGO_VERSION, days=OLD_POSTING_DAYS
+        )
+    assert found == ([owner] if aged else [])
