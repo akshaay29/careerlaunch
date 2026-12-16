@@ -245,6 +245,17 @@ async def test_visit_gap_starts_a_new_session(
     assert last_visit - new_since > timedelta(hours=1)
 
 
+def _set_visit(db: MatchDb, owner: uuid.UUID) -> None:
+    """The last visit was a day ago (baseline two days ago)."""
+    db.execute(
+        "INSERT INTO app.match_state (owner_id, feed_last_visit_at, feed_new_since) "
+        "VALUES (%s, now() - interval '1 day', now() - interval '2 days') "
+        "ON CONFLICT (owner_id) DO UPDATE SET feed_last_visit_at = EXCLUDED.feed_last_visit_at, "
+        "feed_new_since = EXCLUDED.feed_new_since",
+        (owner,),
+    )
+
+
 async def test_a_listing_first_scored_after_the_visit_is_new(
     client: AsyncClient, engine: AsyncEngine, db: MatchDb, student: Student
 ) -> None:
@@ -258,11 +269,7 @@ async def test_a_listing_first_scored_after_the_visit_is_new(
         "UPDATE app.listings SET first_seen_at = now() - interval '5 days' WHERE id = ANY(%s)",
         ([seen, scored_late, old],),
     )
-    db.execute(
-        "INSERT INTO app.match_state (owner_id, feed_last_visit_at, feed_new_since) "
-        "VALUES (%s, now() - interval '1 day', now() - interval '2 days')",
-        (owner,),
-    )
+    _set_visit(db, owner)
     # Pool-old, but first scored for this Student an hour ago (after the baseline).
     db.execute(
         "UPDATE app.match_scores SET first_scored_at = now() - interval '1 hour' "
@@ -314,11 +321,7 @@ async def test_load_more_keeps_the_first_pages_baseline(
     await ingest(engine, [draft(n) for n in range(1, 5)])
     for n in range(1, 5):
         _put_score(db, owner, db.id_of(f"job-{n}"), 90 - n)
-    db.execute(
-        "INSERT INTO app.match_state (owner_id, feed_last_visit_at, feed_new_since) "
-        "VALUES (%s, now() - interval '1 day', now() - interval '2 days')",
-        (owner,),
-    )
+    _set_visit(db, owner)
     first = (
         await client.get(FEED, params={"record_visit": "true", "limit": 2}, headers=headers)
     ).json()
@@ -365,7 +368,10 @@ async def test_a_locked_match_state_skips_the_visit(
     _setup(db, owner)
     await ingest(engine, [draft(1)])
     _put_score(db, owner, db.id_of("job-1"), 80)
-    db.execute("INSERT INTO app.match_state (owner_id) VALUES (%s)", (owner,))
+    db.execute(
+        "INSERT INTO app.match_state (owner_id) VALUES (%s) ON CONFLICT (owner_id) DO NOTHING",
+        (owner,),
+    )
     with psycopg.connect(to_libpq_url(migrated_db)) as holder:
         # A recompute holding the row.
         holder.execute(
@@ -385,9 +391,10 @@ FACET_LISTINGS = (
     (4, "linkedin", "internship", 1, 70, "Data Intern"),
     (5, "linkedin", None, None, 65, "SDE Trainee"),
     (6, "himalayas", "internship", 3, 40, "Frontend Intern"),  # below the threshold
-    # A duplicate pair: the same posting on Greenhouse and LinkedIn.
+    # A duplicate pair: the same posting on Greenhouse and LinkedIn (another title at ingest,
+    # where an equal fingerprint would retire the LinkedIn copy; the fingerprint is set after).
     (7, "greenhouse", "full_time", 0, 80, "Software Engineer I"),
-    (8, "linkedin", "full_time", 0, 78, "Software Engineer I"),
+    (8, "linkedin", "full_time", 0, 78, "Software Engineer One"),
 )
 
 
@@ -409,6 +416,10 @@ async def _facet_feed(
             (years, listing_id),
         )
         _put_score(db, owner, listing_id, value)
+    db.execute(
+        "UPDATE app.listings SET fingerprint = (SELECT fingerprint FROM app.listings "
+        "WHERE source_job_id = 'facet-7') WHERE source_job_id = 'facet-8'"
+    )
 
 
 def _kind_sources() -> dict[str, list[str]]:
