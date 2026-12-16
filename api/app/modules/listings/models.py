@@ -131,6 +131,8 @@ class ProviderRun(Base):
     hit_limit: Mapped[bool] = mapped_column(Boolean, server_default="false")
     window_from: Mapped[date | None] = mapped_column(Date)
     oldest_posted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # spec-apify-key-pool (0029): the key the run was started on (NULL: removed, or none).
+    key_id: Mapped[uuid.UUID | None] = mapped_column()
     error_kind: Mapped[str | None] = mapped_column(Text)
     poll_attempts: Mapped[int] = mapped_column(Integer, server_default="0")
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

@@ -8,6 +8,7 @@ from decimal import Decimal
 
 from sqlalchemy import (
     CHAR,
+    Boolean,
     DateTime,
     ForeignKey,
     LargeBinary,
@@ -86,6 +87,12 @@ class ProviderCredential(Base):
     ``ciphertext`` is ``core.crypto`` output with AAD ``provider_credentials:<id>:<owner_id>``;
     the plaintext token is never stored. ``last4`` is the only plaintext fragment kept. The
     ``__repr__`` never shows the ciphertext.
+
+    spec-apify-key-pool (migration 0029): a Student keeps up to 5 keys (``slot`` 1..5 is the
+    order and the limit; the lowest slot is the primary key). ``enabled`` and ``status`` (``ok``
+    or the reason Apify refused it, with ``exhausted_until`` for credit) decide whether a run may
+    use it; ``monthly_cap_usd`` NULL means the Student's default cap; ``token_updated_at`` is when
+    the secret last changed (``updated_at`` moves on any edit).
     """
 
     __tablename__ = "provider_credentials"
@@ -102,6 +109,17 @@ class ProviderCredential(Base):
         DateTime(timezone=True), server_default=func.now()
     )
     updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    slot: Mapped[int] = mapped_column(SmallInteger, server_default="1")
+    label: Mapped[str] = mapped_column(Text, server_default="Main key")
+    enabled: Mapped[bool] = mapped_column(Boolean, server_default="true")
+    status: Mapped[str] = mapped_column(Text, server_default="ok")
+    exhausted_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    monthly_cap_usd: Mapped[Decimal | None] = mapped_column(Numeric(10, 4), nullable=True)
+    token_updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
 

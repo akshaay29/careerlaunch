@@ -105,7 +105,19 @@ class RunsDb:
     def execute(self, sql: str, params: tuple | dict | None = None) -> list[tuple]:
         with connect(self.url) as conn:
             cur = conn.execute(sql, params)
-            return cur.fetchall() if cur.description else []
+            rows = cur.fetchall() if cur.description else []
+            if sql.lstrip().startswith("INSERT INTO app.provider_runs"):
+                # A hand-written run row stands for a run the owner's first key started (spec-
+                # apify-key-pool: the monthly cap is per key, so spend needs its key).
+                try:
+                    conn.execute(
+                        "UPDATE app.provider_runs r SET key_id = (SELECT c.id FROM "
+                        "app.provider_credentials c WHERE c.owner_id = r.owner_id "
+                        "ORDER BY c.slot LIMIT 1) WHERE r.key_id IS NULL AND r.owner_id IS NOT NULL"
+                    )
+                except psycopg.errors.UndefinedColumn:  # a test that downgraded below 0029
+                    pass
+            return rows
 
     def runs(self, owner_id: uuid.UUID | None = None) -> list[dict[str, Any]]:
         with connect(self.url) as conn:

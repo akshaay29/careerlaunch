@@ -32,6 +32,7 @@ from app.modules.listings.schemas import (
     PersonalSourceUpdate,
     ProviderUsage,
     ProviderUsageCaps,
+    ProviderUsageKey,
     ProviderUsageMonth,
     ProviderUsageRun,
     ProviderUsageStatus,
@@ -114,6 +115,7 @@ async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> Refresh
                 reason=line.reason,
                 ran_at=line.ran_at,
                 next_allowed_at=line.next_allowed_at,
+                key_label=line.key_label,
             )
             for line in view.lines
         ],
@@ -128,11 +130,14 @@ async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> Refresh
                     reason=p.reason,
                     ran_at=p.ran_at,
                     next_allowed_at=p.next_allowed_at,
+                    key_id=p.key_id,
+                    key_label=p.key_label,
                 )
                 for p in view.plan
             ],
             total_usd=float(view.total_usd),
             budget_left_usd=float(view.budget_left_usd),
+            usable_keys=view.usable_keys,
         ),
     )
 
@@ -279,8 +284,24 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
         month=ProviderUsageMonth(
             spent_usd=float(usage.month.spent),
             committed_usd=float(usage.month.committed),
-            monthly_cap_usd=float(usage.caps.monthly_usd),
+            monthly_cap_usd=float(usage.pool.monthly_cap_total),
+            budget_left_usd=float(usage.pool.budget_left),
         ),
+        keys=[
+            ProviderUsageKey(
+                id=k.id,
+                label=k.key.label,
+                slot=k.key.slot,
+                enabled=k.key.enabled,
+                status=k.key.status,  # type: ignore[arg-type]
+                usable=k.usable,
+                monthly_cap_usd=float(k.cap),
+                spent_usd=float(k.spent),
+                committed_usd=float(k.committed),
+                remaining_usd=float(k.remaining),
+            )
+            for k in usage.pool.keys
+        ],
         runs=[
             ProviderUsageRun(
                 created_at=run.created_at,
@@ -291,6 +312,10 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
                 cost_usd=_usd(run.cost_usd),
                 items=run.items,
                 ingested=run.ingested,
+                key_id=run.key_id if usage.pool.get(run.key_id) is not None else None,
+                key_label=(
+                    key.key.label if (key := usage.pool.get(run.key_id)) is not None else None
+                ),
             )
             for run in usage.runs
         ],
