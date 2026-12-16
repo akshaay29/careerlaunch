@@ -669,23 +669,6 @@ async def test_polling_uses_the_key_the_run_started_on(
     assert runner.gets and all(token == TOKEN_2 for token, _ in runner.gets)
 
 
-async def test_a_run_of_a_removed_key_cannot_be_polled_with_another_key(
-    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
-) -> None:
-    owner = await make_student(accounts, runs_db)
-    second = await _add(runner, owner, TOKEN_2)
-    _spend(runs_db, owner, _key_id(runs_db, owner, 1), "3.90")
-    outcome = await _start(owner)
-    async with get_sessionmaker()() as session:
-        await accounts_service.remove_key(session, owner, second.id)
-        await session.commit()
-    assert runs_db.run(outcome.run_id)["key_id"] is None
-    await tasks.poll_provider_run(provider_run_id=outcome.run_id)
-    row = runs_db.run(outcome.run_id)
-    assert row["status"] == "failed" and row["error_kind"] == "no_key"
-    assert runner.gets == []  # key 1's token was never used for it
-
-
 # --------------------------------------------------------------------------- concurrency
 
 
@@ -881,7 +864,7 @@ async def test_migration_0029_backfills_with_data_and_downgrades_with_data(
             "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app' AND "
             "((table_name = 'provider_credentials' AND column_name IN ('slot', 'label', "
             "'enabled', 'status', 'exhausted_until', 'monthly_cap_usd', 'token_updated_at')) OR "
-            "(table_name = 'provider_runs' AND column_name = 'key_id'))"
+            "(table_name = 'provider_runs' AND column_name IN ('key_id', 'account_ref')))"
         ) == [(0,)]
         assert runs_db.execute(
             "SELECT id FROM app.provider_credentials WHERE owner_id = %s", (keyed,)

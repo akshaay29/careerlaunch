@@ -105,16 +105,17 @@ REGISTRY: dict[tuple[str, str], Entry] = {
 
 # Routes with a path parameter that is not a resource id. Every entry carries a reason.
 _KEY_POOL_TESTS = (
-    "needs a working fake Apify and a master key to give A's key a real token, which this "
-    "file's world does not have; B's 404 on it (and on every other key route) is asserted in "
-    "test_key_pool_db.test_nobody_can_list_touch_or_use_another_students_keys"
+    "a request needs A's real token (a master key and a fake Apify) to succeed, which this "
+    "file's world does not have, so it has no positive control here (the PATCH and DELETE "
+    "routes of the same key id prove the fixture id is real); B's 404 and the untouched key "
+    "are asserted in test_b_gets_404_on_the_key_routes_that_need_a_body"
 )
 EXEMPT: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/provider-keys/{key_id}/validate"): (
-        "{key_id} is A's key, but the positive control " + _KEY_POOL_TESTS
+        "{key_id} is A's key, but " + _KEY_POOL_TESTS
     ),
     ("PUT", "/api/v1/provider-keys/{key_id}/token"): (
-        "{key_id} is A's key, but the positive control " + _KEY_POOL_TESTS
+        "{key_id} is A's key, but " + _KEY_POOL_TESTS
     ),
     ("PUT", "/api/v1/consents/{purpose}"): (
         "{purpose} is a fixed consent purpose (an enum), not a resource id: the caller always "
@@ -522,6 +523,10 @@ async def _a_still_has_everything(client: AsyncClient, world: World) -> None:
     assert world.ids["resume"] in resumes
     documents = (await client.get(f"{API_V1}/documents", headers=headers)).text
     assert world.ids["document"] in documents
+    keys = (await client.get(f"{API_V1}/provider-keys", headers=headers)).json()["keys"]
+    mine = next(k for k in keys if k["id"] == world.ids["provider_key"])
+    assert mine["enabled"] is True and mine["label"] == A_KEY_LABEL and mine["last4"] == "wXyZ"
+    assert mine["status"] == "ok" and mine["slot"] == 1
 
 
 def _assert_nothing_of_a(text: str, world: World, where: str) -> None:
@@ -572,6 +577,31 @@ async def test_a_reaches_their_own_ids(
     url = _fill(path, world.ids[entry.resource])
     resp = await client.request(method, url, json=entry.json, headers=world.a[1])
     assert resp.status_code < 400, f"{method} {path}: {resp.status_code} {resp.text}"
+
+
+KEY_BODY_ROUTES = [
+    ("POST", "/api/v1/provider-keys/{key_id}/validate", None),
+    ("PUT", "/api/v1/provider-keys/{key_id}/token", {"token": "apify_api_isolationProbe1234567890abcdef"}),  # ggignore -- fake test token
+]
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"), KEY_BODY_ROUTES, ids=[f"{m} {p}" for m, p, _ in KEY_BODY_ROUTES]
+)
+async def test_b_gets_404_on_the_key_routes_that_need_a_body(
+    client: AsyncClient, world: World, method: str, path: str, body: dict | None
+) -> None:
+    """The two exempt key routes: B gets a problem+json 404 (before consent or Apify is
+    looked at), with nothing of A's in it, and A's key is untouched."""
+    assert (method, path) in EXEMPT
+    resp = await client.request(
+        method, _fill(path, world.ids["provider_key"]), json=body, headers=world.b[1]
+    )
+    assert resp.status_code == 404, f"{method} {path}: {resp.status_code} {resp.text}"
+    assert resp.headers["content-type"].startswith(PROBLEM)
+    _assert_nothing_of_a(resp.text, world, f"{method} {path}")
+    assert A_KEY_LABEL not in resp.text and "wXyZ" not in resp.text
+    await _a_still_has_everything(client, world)
 
 
 LIST_ROUTES = sorted(
