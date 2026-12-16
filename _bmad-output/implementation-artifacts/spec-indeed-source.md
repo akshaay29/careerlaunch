@@ -65,7 +65,7 @@ context:
    - Both notes are neutral and never tell the Student not to apply. A refresh replaces the flags (every Indeed scrape carries the whole text).
 6. **Wiring.** `INDEED_SOURCE = "indeed"`; `PERSONAL_SOURCES = (naukri, wellfound, indeed, unstop)`; `APIFY_PERSONAL_SOURCES = (naukri, wellfound, indeed)` (so the purpose, the sweep, "Refresh now", the plan, the status and age-based expiry all cover it); `PersonalSpec` for Indeed: daily, `max_items` 100, `max_charge_usd` 0.05, `start_usd` 0.001, `item_usd` 0.0001, task `listings.collect_indeed`; the click order is LinkedIn, Naukri, Wellfound, Indeed, Unstop. Dedupe precedence 1.
 7. **Migration 0030_indeed_source** (`down_revision` `0029_apify_key_pool`, K1's): the `sources` row `indeed` "Indeed", the `personal_sources_source_check` and `provider_runs_purpose_check` widened, `listings.flags text[]` (nullable, with its CHECK; metadata-only). The sweep schedule row already exists (0027) and the sweep is generic: nothing else is scheduled and nothing is enqueued or backfilled. Downgrade: refuses while a pinned Indeed Listing exists; clears the Indeed task's outbox and deferred jobs, runs, passes, Listings and the source row; restores the checks and drops the columns.
-8. **Cost copy:** "at most about $0.01 a run, once a day, at most about $0.33 a month" (the shared note), plus a one-line Indeed note: "Indeed's own date filter has no memory, so a run re-reads the last day or three; it is capped at 100 jobs a run."
+8. **Cost copy:** "at most about $0.01 a run, once a day, at most about $0.33 a month" (the shared note, without its "only new jobs are paid for" clause for Indeed, which would contradict the next sentence), plus an Indeed note: "Indeed's date filter has no memory, so each run re-reads the last day or three (repeats are not stored twice). A run reads up to 100 jobs; the first read, and the run after one that reached its limit, read up to 300 (about $0.03)." The estimate line under the toggles drops "only new jobs are paid for" while Indeed is on.
 9. **Web:** the Settings row, the card and job page "via Indeed · only you see this", the pay with the low-pay and bond notes, the link label "Apply on Indeed" or "Apply on company site" (the existing host rule), the Refresh plan copy where it names sources; the generated client is regenerated.
 
 ## Data model
@@ -116,11 +116,11 @@ context:
 
 ## Tasks & Acceptance
 
-- [ ] Spec (this file).
-- [ ] Adapter, fixtures, pure tests (mapping, city, pay, flags, window, query).
-- [ ] Backend wiring, migration 0030, DB tests (toggle 409s, sweep, Refresh now, private rows, isolation, expiry, window rotation, migration round trip).
-- [ ] Web: Settings row, card and job page, helpers, tests, read-only e2e, client regenerated.
-- [ ] CI green.
+- [x] Spec (this file).
+- [x] Adapter, fixtures, pure tests (mapping, city, pay, flags, window, query).
+- [x] Backend wiring, migration 0030, DB tests (toggle 409s, sweep, Refresh now, private rows, isolation, expiry, window rotation, migration round trip).
+- [x] Web: Settings row, card and job page, helpers, tests, read-only e2e, client regenerated.
+- [x] CI green (patch round: see the change log for the run ids).
 
 **Acceptance Criteria:**
 - Given a Student with Indeed on, when the sweep runs, one Apify run starts on their key with `maxTotalChargeUsd` 0.05, its Listings are private to them, and another Student never sees them.
@@ -138,20 +138,36 @@ context:
 - **City**: the description's "Location:" line when it names an Indian city, state or India (own place list: adapters may not import `app.modules`), else the admin3 code table plus the admin1 state ("Hyderabad, Telangana"), else the state ("Maharashtra, India"), else "India". "Remote" and "Hybrid" come first.
 - **Flags**: `listings.flags text[]` with `low_pay` (top of the stated pay, per month, under INR 10,000; DAY x 26, HOUR x 208, YEAR / 12) and `bond` (regex over the description). Shown as two neutral lines under the pay on the card and the job page (`flagNotes` in `web/src/lib/listings.ts`).
 - **Job type** from the `jobTypes` labels; a posting offering both Full-time and Internship is left untyped so the title decides and a job-type preference does not drop it.
-- Migration 0030 is chained after 0028 on this branch so that CI can run; the integrator re-points `down_revision` to `0029_apify_key_pool` after K1's merge (and the migration test `HEAD` is already `0030_indeed_source`).
+- Migration 0030 is chained after `0029_apify_key_pool` (K1's) since the merge of `feat/v1016`; the migration test `HEAD` is `0030_indeed_source`.
 
 ## Spec Change Log
 
 - 2026-12-17: `ListingDraft.flags` and `listings.flags` replaced the planned `salary_monthly_max` / `bond` pair (one column, extensible, no number to keep in step with the pay text).
 - 2026-12-17: the "Location:" line may start with a bullet (found on the live check); stripped.
+- 2026-12-17, patch round for PR 46 (decisions; each has a test in `tests/test_indeed_source.py` or `tests/test_indeed_db.py`):
+  - **Company not shown** has a NULL fingerprint (`fingerprint()` returns None for that label): two unnamed postings with the same title and city stay two cards, and "Not interested" on one leaves the other. Named companies are unchanged.
+  - **Lost jobs when the limit is hit.** The first read of a search, a changed search and the run after one that returned its limit ask for `limit` 300 (USD 0.001 + 300 x 0.0001 = 0.031, under the 0.05 cap; the estimate and the cap check use 0.031 for that run; a Student's per-run cap is never below 0.05 (a database check), so the cap never binds; `PersonalSpec.affordable_items` still cuts a wide run to what a lower cap would pay for, never below 100, as a guard). Any other run keeps 100 (0.011). The next window is anchored at the last succeeded run that did NOT hit its limit (so what a cut-off run left behind is asked for again), never wider than the actor's 14 days. A gap of more than 14 days since the last good run is read as 14 days: older postings cannot be asked for (`datePosted` has no larger bucket). Settings says the next run reads up to 300 and that, if even that is reached, the titles should be narrowed.
+  - **`datePosted` is a string** in the actor's input schema (build 0.0.18: `"datePosted": {"type": "string", "enum": ["", "1", "3", "7", "14"]}`), which is what the adapter sends.
+  - **`bond` flag**: `service|employment|training|compulsory|mandatory bond`, `bond period`, `bond (of|for|:) <n> years|months`, `bond of Rs <n>`, `<n> year(s)/month(s) (service) bond`, `sign a bond`, `lock-in period`, `service agreement of|for <n>`; bare "agreement" and "bond duration" no longer count; a negation shortly before ("no service bond", "without bond", "nil bond", "no lock-in period") cancels the match. The real fixture ("Bond Period: 1 Year (Mandatory)") is still flagged.
+  - **Link out**: a careers-page `jobUrl` loses userinfo and fragment, and is rejected (the Indeed `viewjob` page is used) when its path or query holds an e-mail or phone number (decoded) or it does not parse.
+  - **A hostile item never kills the run**: any exception while mapping one item counts as rejected; pay figures above 1e12, NaN, infinity and non-positive values are not a pay.
+  - **`flags` on a refresh**: a full scrape of Indeed (it has a description) writes its notes, an empty array clearing them; a thin scrape (no description) keeps the stored notes, as it keeps the stored pay text (`COALESCE`).
+  - **Place**: only segments (split on `,` `.` `;` `|` `/`) that are exactly an Indian city, state or India are kept from the text line, so contact data, "USA, with India team support" and "As per company requirement in India" give no place; an unknown locality ("Ameerpet") is left out rather than guessed; the order is text, then the `city` field, then the codes ("Noida / DEL / UP" gives "Noida").
+  - **Experience**: a line that has no valid reading ("Fresher (2024-2025 batch)", years that are batches) is skipped, not the end: the next line, the title and the "Fresher" word are tried (that example gives 0 to 1).
+  - **Eviction**: a Student's own Indeed rows are exempt from pool eviction like Naukri's and Wellfound's (age expiry bounds them).
+  - **Query**: a title's words AND / OR / NOT are no longer removed (every term is searched inside quotes, where they are plain words: "Research and Development Engineer" stays whole); a term is cut at 60 characters at a word boundary.
+  - **Job types**: Indeed's poll path applies the Student's job-type Preferences at ingest (`personal.for_job_types` on the run's stored params; an untyped posting passes; the title's intern/contract words count), the actor having no such input; counted as `job_type` rejections.
+  - **Reposts**: the actor gives no link from a repost to its original (`isRepost` is a bare boolean; `refNum` is the employer's own id and differs between postings of one job), so a repost is dropped only when its original (same title, employer and place, not a repost) is in the same dataset; otherwise it is kept and the feed's own duplicate merge folds it into the original.
+  - **Cosmetic**: yearly ranges up to crore print in lakh / crore ("₹1 - 1.5 crore a year", "₹50 lakh - ₹1.5 crore a year"); amounts round half up in the text and in the low-pay comparison (9,999.5 is shown "₹10,000" and is not low).
+  - **Copy**: the "only new jobs are paid for" clause is left out for Indeed (cost note and the estimate line).
 
 ## Verification
 
-- Pure: `tests/test_indeed_source.py` (136 cases: query shape and hostile titles, the date buckets, every mapping rule on the redacted live fixture and synthetic items, contact data, windows) and the existing adapter tests (281 pass together). `uv run lint-imports`: 9 kept. DB tests (`tests/test_indeed_db.py`: toggles and 409s, sweep, private rows, isolation, windows, Refresh now, expiry, migration 0030 round trip and constraints) run in CI only (no Docker locally).
-- Web: `npm test` 323 pass, `tsc --noEmit`, `npm run lint`, `npm run build`, `npm run e2e:typecheck`; `npm run gen:api` committed. The e2e addition only reads (the Indeed row in the personal-sources API and page; no toggle, no run).
+- Pure: `tests/test_indeed_source.py` (query shape and hostile titles, the date buckets, every mapping rule on the redacted live fixture and synthetic items, contact data, windows, and the patch round's cases) and the existing adapter tests (321 pass together). `uv run lint-imports`: 9 kept. DB tests (`tests/test_indeed_db.py`: toggles and 409s, sweep, private rows, isolation incl. `/feed` and `/matches`, windows incl. the wide run after a capped one and a gap over 14 days, anonymous cards and hiding, notes kept on thin scrapes, eviction, job types, pool-copy dedupe, production wiring, expiry, migration 0030 round trip with data and constraints) run in CI only (no Docker locally).
+- Web: `npm test` 336 pass, `tsc --noEmit`, `npm run lint`, `npm run build`, `npm run e2e:typecheck`; `npm run gen:api` committed. The e2e addition only reads (the Indeed row in the personal-sources API and page; no toggle, no run).
 - Live (SEED token, never printed, about USD 0.007 in all): the OR query returned a mix of the three terms ("fresher" shape returned interns, trainees and juniors); `datePosted` 1 returned only postings of the last day, 3 of the last three; a run built by the adapter itself (limit 10, location Hyderabad, window 1) SUCCEEDED at USD 0.001, 10 items all mapped. Risk seen: with a place set, Indeed pads a thin window with unrelated roles (call centre, data entry); the relevance filter drops them, but a placed search may return fewer useful rows than the unplaced probe.
 
 ## Risks
 
-- Indeed has no state: a run that returns exactly 100 may have missed jobs (flagged in Settings; "Refresh now" or narrower titles).
+- Indeed has no state: a run that returns exactly its limit may have missed jobs (the next run is the 300-job one, anchored before it; if even 300 is reached, Settings says to narrow the titles). A gap over 14 days since the last good run cannot be covered (the actor's widest window).
 - Migration chain: see above.

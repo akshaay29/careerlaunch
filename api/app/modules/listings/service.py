@@ -86,6 +86,7 @@ from app.ports.provider_runner import (
 )
 from app.ports.source_adapter import (
     APIFY_PERSONAL_SOURCES,
+    FLAG_SOURCES,
     MANUAL_SOURCE,
     MAX_COMPANY_CHARS,
     MAX_LOCATION_CHARS,
@@ -256,7 +257,13 @@ async def _upsert(
                 relevance_rules.senior_marker(draft.title, draft.company_raw) is not None
             ),
             salary=draft.salary,
-            flags=draft.flags,
+            # A full scrape of a flag source writes its notes (an empty tuple clears them); a
+            # thin one keeps the stored notes, as it keeps the stored pay text.
+            flags=(
+                draft.flags
+                if draft.source in FLAG_SOURCES and draft.description
+                else (draft.flags or None)
+            ),
         )
         lower = [
             c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
@@ -1644,6 +1651,8 @@ async def start_provider_run(
         raise ValueError("max_charge_usd must be > 0 and <= 50")
     scope = _clean_params(params)
 
+    window = personal.SearchWindow()
+
     # 1. Commit the row before any network call.
     async with get_sessionmaker()() as session:
         await repo.lock_run_key(session, run_key)
@@ -1677,6 +1686,16 @@ async def start_provider_run(
             if personal_spec is not None:
                 # The Source's own cap, never above the Student's per-run cap.
                 charge_usd = min(charge_usd, personal_spec.max_charge_usd)
+            if personal_spec is not None and personal_spec.incremental:
+                # spec-refresh-incremental: only what is new since the last successful run.
+                # (Before the gate: a window may ask for a larger run, whose estimate is the
+                # one the caps are checked against.)
+                window = await personal.search_window(
+                    session, owner_id, purpose, scope["role_titles"], utcnow(), scope
+                )
+                if window.limit is not None:
+                    limit = personal_spec.affordable_items(window.limit, charge_usd)
+                    estimate = personal_spec.estimate_for(limit)
             gate = await _gate(
                 session,
                 owner_id,
@@ -1922,6 +1941,7 @@ async def poll_provider_run(
         key_id = run.key_id
         manual = is_manual(run.run_key)
         purpose = run.purpose
+        run_job_types = list((run.params or {}).get("job_types") or [])
         if token is None:
             if owner_id is None:
                 raise ValueError("the System seed run is polled by its script with its token")
@@ -2049,6 +2069,13 @@ async def poll_provider_run(
             raise RuntimeError("a personal-source run always has its Student")
         kept, rejections = personal.relevant(drafts)
         reasons = dict(rejections)
+        if purpose == INDEED_SOURCE:
+            # Indeed's actor has no job-type input: a Student who asked only for full-time
+            # jobs is not served internships (and the other way round).
+            typed = personal.for_job_types(kept, run_job_types)
+            if len(typed) < len(kept):
+                reasons["job_type"] = len(kept) - len(typed)
+            kept = typed
         keyed = personal.private_drafts(owner_id, kept)
         bad_items += len(drafts) - len(keyed)
         drafts = keyed

@@ -11,8 +11,8 @@ URLs. :func:`fingerprint` is a conservative exact key, ``company|title|bucket``:
   (India, no city) or the first location segment.
 
 There is no synonym folding ("SDE I" is not "Software Development Engineer 1"): a false merge
-would hide a real, different job, which is worse than showing a duplicate. A blank company
-or title gives no fingerprint (no cross-source dedupe for that draft).
+would hide a real, different job, which is worse than showing a duplicate. A blank (or unnamed)
+company or title gives no fingerprint (no cross-source dedupe for that draft).
 
 Precedence decides which copy is kept: the company's own board (ATS) over an aggregator over
 LinkedIn. ``manual`` (a Student's own job) never takes part.
@@ -22,6 +22,7 @@ import re
 import unicodedata
 
 from app.modules.listings import places
+from app.ports.source_adapter import NO_COMPANY_LABEL
 
 ATS_PRECEDENCE = 3
 AGGREGATOR_PRECEDENCE = 2
@@ -100,6 +101,9 @@ def fingerprint(company: str, title: str, location: str) -> str | None:
     normalized_company = normalize_company(company)
     normalized_title = normalize_title(title)
     if not normalized_company or not normalized_title:
+        return None
+    if normalized_company == normalize_company(NO_COMPANY_LABEL):
+        # An unnamed employer: two of them are different companies (spec-indeed-source).
         return None
     key = f"{normalized_company}|{normalized_title}|{location_bucket(location)}"
     return key[:MAX_FINGERPRINT_CHARS]

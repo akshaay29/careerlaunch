@@ -278,7 +278,7 @@ def _free_slot(db: RunsDb, owner: uuid.UUID) -> None:
     """Move the owner's personal runs 13 hours back under other keys (the next collection
     is a new slot past the cooldown)."""
     db.execute(
-        "UPDATE app.provider_runs SET run_key = run_key || ':old', "
+        "UPDATE app.provider_runs SET run_key = split_part(run_key, ':old:', 1) || ':old:' || id::text, "
         "created_at = created_at - interval '13 hours', "
         "finished_at = finished_at - interval '13 hours' "
         "WHERE owner_id = %s AND purpose <> 'jobs'",
