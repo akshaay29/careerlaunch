@@ -7,6 +7,18 @@ import { expect, test } from "./support/fixtures";
 type Source = { source: string; label: string; enabled: boolean; paid: boolean };
 
 test.describe("personal sources", () => {
+  // Guard: this spec must never change a toggle. Any write to the personal-sources API from
+  // the page fails the test before it reaches the server.
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/personal-sources**", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.abort();
+        throw new Error(`personal-sources e2e must not write: ${route.request().method()}`);
+      }
+      await route.continue();
+    });
+  });
+
   test("Settings lists the job sources page", async ({ page }) => {
     await page.goto("/settings");
     await expect(

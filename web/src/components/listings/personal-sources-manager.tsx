@@ -3,7 +3,12 @@
 import { Lock, RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { type PersonalSourceOut, listPersonalSources, setPersonalSource } from "@/api";
+import {
+  type PersonalSourceOut,
+  getProviderUsage,
+  listPersonalSources,
+  setPersonalSource,
+} from "@/api";
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -12,6 +17,7 @@ import { SkeletonList } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import {
   PRIVATE_NOTE,
+  capNote,
   costNote,
   lastRunLine,
   monthlyEstimate,
@@ -46,12 +52,18 @@ export function PersonalSourcesManager() {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [monthlyCap, setMonthlyCap] = useState<number | null>(null);
 
   useEffect(() => {
     let active = true;
     fetchSources().then((next) => {
       if (active) setLoad(next);
     });
+    getProviderUsage()
+      .then(({ data }) => {
+        if (active && data) setMonthlyCap(Number(data.caps.monthly_usd));
+      })
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -172,11 +184,18 @@ export function PersonalSourcesManager() {
           );
         })}
       </ul>
-      <p className="text-sm" data-testid="personal-sources-estimate">
-        Estimated cost of the sources you turned on:{" "}
-        <span className="font-medium">about {usd(estimate)} a month</span>, within your monthly
-        spend cap.
-      </p>
+      <div className="flex flex-col gap-1 text-sm" data-testid="personal-sources-estimate">
+        <p>
+          Estimated cost of the sources you turned on:{" "}
+          <span className="font-medium">about {usd(estimate)} a month</span>.
+        </p>
+        <p
+          className={monthlyCap !== null && estimate > monthlyCap ? "text-warning" : "text-muted-foreground"}
+          data-testid="personal-sources-cap-note"
+        >
+          {capNote(estimate, monthlyCap)}
+        </p>
+      </div>
     </section>
   );
 }

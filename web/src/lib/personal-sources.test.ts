@@ -7,6 +7,7 @@ import {
   cadenceText,
   costNote,
   lastRunLine,
+  capNote,
   monthlyEstimate,
   refusalMessage,
   usd,
@@ -49,6 +50,27 @@ test("personal sources: the estimate counts only paid sources turned on", () => 
   assert.equal(monthlyEstimate([naukri, wellfound, unstop]), 1.26);
   assert.equal(monthlyEstimate([naukri, { ...wellfound, enabled: true }]), 2.27);
   assert.equal(monthlyEstimate([]), 0);
+});
+
+test("personal sources: the estimate is checked against the monthly cap", () => {
+  assert.match(capNote(2.27, 4), /monthly spend cap of \$4\.00/);
+  assert.match(capNote(2.27, 1), /more than your monthly spend cap of \$1\.00/);
+  assert.match(capNote(0, null), /monthly spend cap/);
+});
+
+test("personal sources: every refusal reason reads plainly", () => {
+  for (const reason of [
+    "no_key",
+    "no_consent",
+    "cooldown",
+    "source_disabled",
+    "paused",
+    "disabled",
+    "no_preferences",
+  ]) {
+    const line = lastRunLine({ last_status: "refused", last_error: reason, last_run_at: null }) ?? "";
+    assert.doesNotMatch(line, /did not finish/, reason);
+  }
 });
 
 test("personal sources: one toggle changes in place", () => {
