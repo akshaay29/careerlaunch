@@ -67,7 +67,8 @@ def drains(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
-# key -> description (titles "Backend Developer <n>", full time: no intern zero marker)
+# key -> description (titles "Backend Developer <letter>", full time: no intern zero marker;
+# a letter, as a bare 2-5 after the title reads as a senior level)
 LEVELS = {
     "zero_two": "We need 0-2 years of experience with Python.",
     "one_three": "We need 1-3 years of experience with Python.",
@@ -79,7 +80,7 @@ LEVELS = {
 
 async def _levels_pool(engine: AsyncEngine, db: MatchDb) -> dict[str, uuid.UUID]:
     drafts = [
-        draft(n, title=f"Backend Developer {n}", job_type="full_time", description=text)
+        draft(n, title=f"Backend Developer {chr(64 + n)}", job_type="full_time", description=text)
         for n, text in enumerate(LEVELS.values(), start=1)
     ]
     await ingest(engine, drafts)

@@ -43,6 +43,8 @@ W = current_weights()
         ("Team Lead Intern", "", None),
         ("Lead Trainee", "", None),
         ("Product Manager Intern", "", None),
+        ("Data Analyst Intern 4", "", None),
+        ("SDE Intern II", "", None),
         ("Associate Engineer", "Senior Living Co.", None),
         ("Engineer at LeadSquared", "LeadSquared", None),
         ("Applied AI Engineer", "OpenAI", None),

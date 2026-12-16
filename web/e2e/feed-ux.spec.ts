@@ -26,7 +26,17 @@ type FeedBody = {
 
 const isFirstFeedPage = (r: Response) => {
   const url = new URL(r.url());
-  return url.pathname.endsWith("/api/v1/feed") && !url.searchParams.has("cursor");
+  return (
+    url.pathname.endsWith("/api/v1/feed") &&
+    !url.searchParams.has("cursor") &&
+    url.searchParams.get("include_facets") !== "true"
+  );
+};
+
+/** spec-fresher-polish: the counts come in their own request after the cards. */
+const isFacetsRequest = (r: Response) => {
+  const url = new URL(r.url());
+  return url.pathname.endsWith("/api/v1/feed") && url.searchParams.get("include_facets") === "true";
 };
 
 async function feedReady(page: Page) {
@@ -129,8 +139,12 @@ test.describe("feed UX", () => {
 
   test("chips show counts; the feed reports what is new since the last visit", async ({ page, isMobile }) => {
     test.skip(isMobile, "Desktop bar.");
-    const body = await openFeed(page, "/feed?below=1&exp=any&unstated=show&batch=off");
-    expect(body.facets, "facets on the first page").not.toBeNull();
+    const counted = page.waitForResponse(isFacetsRequest, { timeout: 45_000 });
+    const first = await openFeed(page, "/feed?below=1&exp=any&unstated=show&batch=off");
+    // The cards never wait for the counts: the first page comes without them.
+    expect(first.facets, "no counts on the cards' request").toBeNull();
+    const body = (await (await counted).json()) as FeedBody;
+    expect(body.facets, "counts in their own request").not.toBeNull();
     const facets = body.facets!;
     const approx = body.facets_approximate ? "~" : "";
     await expect(page.getByTestId("feed-type-internship")).toHaveText(`Internship (${approx}${facets.job_types.internship})`);

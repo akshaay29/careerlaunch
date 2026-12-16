@@ -98,8 +98,10 @@ def test_source_must_be_a_source_id(source: str) -> None:
 def test_job_type_values() -> None:
     assert draft(job_type=None).job_type is None
     assert draft(job_type="full_time").job_type == "full_time"
+    # spec-fresher-polish: a stored Listing may be a contract job.
+    assert draft(job_type="contract").job_type == "contract"
     with pytest.raises(ValidationError):
-        draft(job_type="contract")
+        draft(job_type="part_time")
 
 
 def test_unknown_fields_are_rejected() -> None:

@@ -138,7 +138,7 @@ async def test_scores_a_visible_listing_with_breakdown(
     }
     # "backend", "engineer" (stem "engin") and "python" are lexemes of the search_doc.
     assert breakdown["components"][1]["points"] > 15
-    assert breakdown["algo_version"] == 3
+    assert breakdown["algo_version"] == 4
     assert breakdown["weights_version"] == 1
     assert breakdown["vocab_version"] == skills.VOCAB_VERSION
 

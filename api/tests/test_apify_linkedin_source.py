@@ -58,7 +58,8 @@ def test_curious_coder_expiry_and_types() -> None:
             curious_item(3, id=3692563999),  # numeric id
         ],
     )
-    assert [d.job_type for d in drafts] == ["full_time", None, "internship"]
+    # spec-fresher-polish: LinkedIn's "Contract" is a contract job.
+    assert [d.job_type for d in drafts] == ["full_time", "contract", "internship"]
     assert drafts[0].deadline is None  # expireAt is a display expiry, not a deadline
     assert drafts[1].posted_at == datetime.fromtimestamp(1_762_732_800, UTC)
     assert drafts[2].source_job_id == "3692563999"
