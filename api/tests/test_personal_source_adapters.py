@@ -422,7 +422,7 @@ def test_personal_sources_satisfy_the_port() -> None:
         assert isinstance(source, PersonalProviderSource)
         install_personal_source(source)
         assert get_personal_source(source.source) is source
-    assert set(APIFY_PERSONAL_SOURCES) == {"naukri", "wellfound"}
+    assert set(APIFY_PERSONAL_SOURCES) == {"naukri", "wellfound", "indeed"}
 
 
 def test_inputs_never_hold_credentials() -> None:

@@ -80,7 +80,7 @@ const PAGES = [
     href: SETTINGS_JOB_SOURCES_PATH,
     icon: Radar,
     title: "Job sources",
-    description: "Add Naukri, Wellfound or Unstop to your own search. Off until you turn them on.",
+    description: "Add Naukri, Wellfound, Indeed or Unstop to your own search. Off until you turn them on.",
   },
   {
     href: SETTINGS_RESUMES_PATH,

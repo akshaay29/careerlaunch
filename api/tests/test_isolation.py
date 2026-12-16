@@ -125,7 +125,7 @@ EXEMPT: dict[tuple[str, str], str] = {
         "revokes their own consent"
     ),
     ("PUT", "/api/v1/personal-sources/{source}"): (
-        "{source} is a fixed personal source (naukri, wellfound or unstop, an enum), not a "
+        "{source} is a fixed personal source (naukri, wellfound, indeed or unstop, an enum), not a "
         "resource id: the caller always switches their own toggle"
     ),
 }

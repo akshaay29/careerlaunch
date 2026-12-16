@@ -413,6 +413,8 @@ def wellfound_drafts(items: Iterable[Any]) -> tuple[list[ListingDraft], int]:
 class _PersonalSource:
     source: str
     actor: str
+    # How many role titles one run searches (the counts ops records).
+    max_titles: int = 1
     _input: Callable[[SourceQuery], dict[str, Any]]
     _drafts: Callable[[Iterable[Any]], tuple[list[ListingDraft], int]]
 
@@ -426,8 +428,7 @@ class _PersonalSource:
 
     def search_counts(self, actor: str, query: SourceQuery) -> dict[str, int]:
         self._check(actor)
-        limit = NAUKRI_MAX_QUERIES if self.source == NAUKRI_SOURCE else 1
-        titles, dropped = _titles(query, limit)
+        titles, dropped = _titles(query, self.max_titles)
         return {"searches": max(1, len(titles)), "titles_dropped": dropped}
 
     def drafts_from_items(
@@ -448,6 +449,7 @@ class _PersonalSource:
 class ApifyNaukriSource(_PersonalSource):
     source = NAUKRI_SOURCE
     actor = NAUKRI_ACTOR
+    max_titles = NAUKRI_MAX_QUERIES
     _input = staticmethod(naukri_input)
     _drafts = staticmethod(naukri_drafts)
 

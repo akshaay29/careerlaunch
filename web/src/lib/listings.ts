@@ -30,11 +30,12 @@ export const AGGREGATOR_SOURCES: readonly string[] = ["remoteok", "himalayas", "
 
 /** spec-personal-sources: Sources a Student turns on for their own search (Settings, Job
  * sources). Their Listings are private to that Student. */
-export const PERSONAL_SOURCES: readonly string[] = ["naukri", "wellfound", "unstop"];
+export const PERSONAL_SOURCES: readonly string[] = ["naukri", "wellfound", "indeed", "unstop"];
 /** The sites of the personal Sources: an Apply link there says "Apply on Naukri". */
 const PERSONAL_SITES: Record<string, string> = {
   naukri: "naukri.com",
   wellfound: "wellfound.com",
+  indeed: "indeed.com",
   unstop: "unstop.com",
 };
 /** Added to the Source line of a personal Source's Listing. */
@@ -158,6 +159,17 @@ export function applyLabel(listing: Linked): string {
 export function salaryText(listing: { salary?: string | null }): string | null {
   const text = listing.salary?.trim();
   return text ? text : null;
+}
+
+/** spec-indeed-source: neutral notes shown beside the pay (never advice). */
+export const FLAG_NOTES: Record<string, string> = {
+  low_pay: "Low pay: under ₹10,000 a month",
+  bond: "Mentions a service bond: check the terms",
+};
+
+/** The notes for a Listing's `flags`, in the API's order; unknown flags are skipped. */
+export function flagNotes(listing: { flags?: readonly string[] | null }): string[] {
+  return (listing.flags ?? []).flatMap((flag) => (FLAG_NOTES[flag] ? [FLAG_NOTES[flag]] : []));
 }
 
 /** Company · location · job type, skipping the parts the Source did not give. */
