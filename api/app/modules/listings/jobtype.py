@@ -22,11 +22,16 @@ full-time seekers:
 * a Student's own manual Listing is never retyped (:func:`infer_for_source`), and any other
   type the source gave is kept.
 
-spec-fresher-polish: a title naming a contract role ("Contractor", "Contract", "Contractual",
-never "smart contract") is ``contract``, whatever the source said.
+spec-fresher-polish: a title naming a contract role is ``contract``, whatever the source
+said, unless it names an intern role ("Intern - 6 month contract" is an internship). Only
+role phrases count: "Contractor", "Contractual", "(Contract)", "- Contract", "Contract to
+hire", "Contract role / position / basis"; never "Contract Management Analyst" or "Smart
+Contract Developer". A ``contract`` Listing counts as full-time for the job-type filters
+(:func:`with_contract`).
 """
 
 import re
+from collections.abc import Iterable
 
 from app.modules.listings import levels
 from app.ports.source_adapter import MANUAL_SOURCE
@@ -70,10 +75,18 @@ def title_says_internship(title: str) -> bool:
 
 
 CONTRACT = "contract"
-# spec-fresher-polish: "Contract", "Contractor", "Contractual" in a title; never a blockchain
-# "smart contract".
+# spec-fresher-polish: contract role phrases only (module docstring).
+_DURATION = r"(?:\d+\s*[-–]?\s*)?(?:months?|mos?|years?|yrs?|weeks?)"
 _CONTRACT = re.compile(
-    r"(?<!smart )(?<![\w-])(?:contract|contractor|contractors|contractual)(?![\w])",
+    r"\bcontractors?\b"
+    r"|\bcontractual\b"
+    r"|\bcontract[\s-]+to[\s-]+(?:hire|perm|permanent)\b"
+    r"|\b(?:contract)\s+(?:roles?|positions?|basis|jobs?|assignments?|openings?)\b"
+    # "(Contract)", "[Contract, 6 months]", "(6 month contract)"
+    rf"|[(\[]\s*(?:{_DURATION}\s+)?contract(?:\s*[-–:,/]?\s*(?:{_DURATION}|role|basis))?"
+    r"\s*[)\]]"
+    # "Data Engineer - Contract", "Engineer | Contract (6 months)", "Engineer, Contract"
+    r"|(?:^|\s[-–—|]|[,:|])\s*(?:\d+\s*[-–]?\s*months?\s+)?contract\s*(?=$|[-–—|,(\[])",
     re.IGNORECASE,
 )
 
@@ -84,14 +97,24 @@ def title_says_contract(title: str) -> bool:
 
 
 def infer_job_type(title: str, job_type: str | None) -> str | None:
-    """The job type to store: ``contract`` for a contract title, whatever the source said
-    (spec-fresher-polish: never an internship); ``internship`` for an intern title whose
-    source gave none or said full-time; else ``job_type`` unchanged."""
-    if title_says_contract(title):
+    """The job type to store: ``internship`` for an intern title whose source gave none,
+    full-time or contract; ``contract`` for another contract title, whatever the source said;
+    else ``job_type`` unchanged."""
+    intern = title_says_internship(title)
+    if intern and job_type in (None, FULL_TIME, CONTRACT):
+        return INTERNSHIP
+    if title_says_contract(title) and not intern:
         return CONTRACT
-    if job_type is not None and job_type != FULL_TIME:
-        return job_type
-    return INTERNSHIP if title_says_internship(title) else job_type
+    return job_type
+
+
+def with_contract(job_types: Iterable[str]) -> list[str]:
+    """``job_types`` for a filter: ``contract`` rides along with ``full_time`` (a contract role
+    is still a full-time job for a Student who asked for one)."""
+    types = list(dict.fromkeys(job_types))
+    if FULL_TIME in types and CONTRACT not in types:
+        types.append(CONTRACT)
+    return types
 
 
 def infer_for_source(source: str, title: str, job_type: str | None) -> str | None:

@@ -180,10 +180,30 @@ def test_penalties_never_take_the_score_below_zero() -> None:
         ("Smart Contracts Engineer", "full_time", "full_time"),
         ("Software Engineer Intern", None, "internship"),
         ("Apprentice", None, None),
+        ("Intern - 6 month contract", None, "internship"),
+        ("Software Engineer Intern (Contract)", "contract", "internship"),
+        ("Contract Management Analyst", "full_time", "full_time"),
+        ("Analyst - Contract Management", None, None),
+        ("Data Engineer - Contract", "full_time", "contract"),
+        ("Software Engineer, Contract", None, "contract"),
+        ("Engineer | Contract (6 months)", None, "contract"),
+        ("Software Engineer (6 month contract)", None, "contract"),
+        ("Contract to Hire - Java Developer", None, "contract"),
+        ("Java Developer, Contract role", None, "contract"),
+        ("Contracts Engineer", None, None),
     ],
 )
 def test_contract_titles(title: str, given: str | None, expected: str | None) -> None:
     assert jobtype.infer_job_type(title, given) == expected
+
+
+def test_contract_counts_as_full_time_in_filters() -> None:
+    assert jobtype.with_contract(["full_time"]) == ["full_time", "contract"]
+    assert jobtype.with_contract(["internship"]) == ["internship"]
+    assert jobtype.with_contract(["internship", "full_time", "full_time"]) == [
+        "internship", "full_time", "contract",
+    ]
+    assert jobtype.with_contract([]) == []
 
 
 def test_a_manual_listing_keeps_its_type() -> None:

@@ -189,7 +189,7 @@ def test_search_plan_splits_words_cities_and_phrases() -> None:
         ("Internship Program Manager", None, None),
         ("Software Engineer", None, None),
         ("Software Engineer Intern", "part_time", "part_time"),
-        ("Software Engineer Intern", "contract", "contract"),
+        ("Software Engineer Intern", "contract", "internship"),  # an intern title wins
         ("Backend Engineer", "internship", "internship"),
     ],
 )
