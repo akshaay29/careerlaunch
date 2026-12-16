@@ -91,6 +91,17 @@ class ProviderKeyChanged(Event):
 
 
 @dataclass(frozen=True)
+class ProviderKeyRemoving(Event):
+    """One of the owner's Apify keys (``key_id``) is about to be removed (spec-apify-key-pool).
+    Published by ``accounts`` BEFORE it takes the account row lock, so a subscriber may take
+    the owner's spend lock first (the one lock order: spend, account, credential, run). A
+    subscriber that raises refuses the removal (``listings``: a run is in flight on the key)."""
+
+    owner_id: uuid.UUID
+    key_id: uuid.UUID
+
+
+@dataclass(frozen=True)
 class ApplicationClosed(Event):
     """An Application entered Rejected or Withdrawn (FR-16, Story 4.1). Published by
     ``tracker.service.transition`` in the transition's transaction. ``listing_id`` is None

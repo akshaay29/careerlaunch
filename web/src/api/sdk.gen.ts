@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteManualListingData, DeleteManualListingErrors, DeleteManualListingResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, DeleteUnusedManualListingsData, DeleteUnusedManualListingsErrors, DeleteUnusedManualListingsResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedNewCountData, GetFeedNewCountErrors, GetFeedNewCountResponses, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, HideJobData, HideJobErrors, HideJobResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListHiddenJobsData, ListHiddenJobsErrors, ListHiddenJobsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListManualListingsData, ListManualListingsErrors, ListManualListingsResponses, ListPersonalSourcesData, ListPersonalSourcesResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListSourcesData, ListSourcesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SetPersonalSourceData, SetPersonalSourceErrors, SetPersonalSourceResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UnhideJobData, UnhideJobErrors, UnhideJobResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses } from './types.gen';
+import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, AddProviderKeyData, AddProviderKeyErrors, AddProviderKeyResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteManualListingData, DeleteManualListingErrors, DeleteManualListingResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyErrors, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, DeleteUnusedManualListingsData, DeleteUnusedManualListingsErrors, DeleteUnusedManualListingsResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedNewCountData, GetFeedNewCountErrors, GetFeedNewCountResponses, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, HideJobData, HideJobErrors, HideJobResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListHiddenJobsData, ListHiddenJobsErrors, ListHiddenJobsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListManualListingsData, ListManualListingsErrors, ListManualListingsResponses, ListPersonalSourcesData, ListPersonalSourcesResponses, ListProviderKeysData, ListProviderKeysResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListSourcesData, ListSourcesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, RemoveProviderKeyData, RemoveProviderKeyErrors, RemoveProviderKeyResponses, ReplaceProviderKeyTokenData, ReplaceProviderKeyTokenErrors, ReplaceProviderKeyTokenResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SetPersonalSourceData, SetPersonalSourceErrors, SetPersonalSourceResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UnhideJobData, UnhideJobErrors, UnhideJobResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UpdateProviderKeyData, UpdateProviderKeyErrors, UpdateProviderKeyResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses, ValidateProviderKeyData, ValidateProviderKeyErrors, ValidateProviderKeyResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -91,9 +91,11 @@ export const grantConsent = <ThrowOnError extends boolean = false>(options: Opti
 /**
  * Delete Provider Key
  *
- * Delete my Provider Key and pause my collection. Idempotent.
+ * Delete my PRIMARY Provider Key (the first one; any other key stays, see
+ * ``DELETE /provider-keys/{id}``); collection is paused only when no key is left. Idempotent.
+ * Refused with a 409 ``key_in_use`` while a run is in flight on that key.
  */
-export const deleteProviderKey = <ThrowOnError extends boolean = false>(options?: Options<DeleteProviderKeyData, ThrowOnError>): RequestResult<DeleteProviderKeyResponses, unknown, ThrowOnError> => (options?.client ?? client).delete<DeleteProviderKeyResponses, unknown, ThrowOnError>({
+export const deleteProviderKey = <ThrowOnError extends boolean = false>(options?: Options<DeleteProviderKeyData, ThrowOnError>): RequestResult<DeleteProviderKeyResponses, DeleteProviderKeyErrors, ThrowOnError> => (options?.client ?? client).delete<DeleteProviderKeyResponses, DeleteProviderKeyErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/provider-key',
     ...options
@@ -111,8 +113,9 @@ export const getProviderKey = <ThrowOnError extends boolean = false>(options?: O
 /**
  * Put Provider Key
  *
- * Validate the Apify token with Apify, then store it encrypted (replacing any existing
- * key). The token is never returned. Apify is called with no database transaction open.
+ * Validate the Apify token with Apify, then store it encrypted, replacing my PRIMARY key
+ * (the first one; the others are untouched, see ``/provider-keys``). The token is never
+ * returned. Apify is called with no database transaction open.
  */
 export const putProviderKey = <ThrowOnError extends boolean = false>(options: Options<PutProviderKeyData, ThrowOnError>): RequestResult<PutProviderKeyResponses, PutProviderKeyErrors, ThrowOnError> => (options.client ?? client).put<PutProviderKeyResponses, PutProviderKeyErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -383,9 +386,9 @@ export const getRefreshStatus = <ThrowOnError extends boolean = false>(options?:
 /**
  * Refresh Listings
  *
- * Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
- * that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
- * Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+ * Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound, Indeed
+ * and Unstop that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+ * Each source keeps its own cooldown (LinkedIn 6 hours, Naukri, Wellfound and Indeed 2, Unstop 1) and
  * runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
  * does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
  * ``GET /listings/refresh`` for progress.
@@ -460,7 +463,7 @@ export const getProviderUsage = <ThrowOnError extends boolean = false>(options?:
 /**
  * List Personal Sources
  *
- * My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its
+ * My personal job sources (Naukri, Wellfound, Indeed, Unstop): each off until I turn it on, its
  * jobs private to me.
  */
 export const listPersonalSources = <ThrowOnError extends boolean = false>(options?: Options<ListPersonalSourcesData, ThrowOnError>): RequestResult<ListPersonalSourcesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListPersonalSourcesResponses, unknown, ThrowOnError>({
@@ -472,13 +475,94 @@ export const listPersonalSources = <ThrowOnError extends boolean = false>(option
 /**
  * Set Personal Source
  *
- * Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409
+ * Turn one personal source on or off. Naukri, Wellfound and Indeed run on my own Apify key: 409
  * (``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run
  * consent. Off: its jobs leave my feed (saved ones stay).
  */
 export const setPersonalSource = <ThrowOnError extends boolean = false>(options: Options<SetPersonalSourceData, ThrowOnError>): RequestResult<SetPersonalSourceResponses, SetPersonalSourceErrors, ThrowOnError> => (options.client ?? client).put<SetPersonalSourceResponses, SetPersonalSourceErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/personal-sources/{source}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * List Provider Keys
+ *
+ * My Apify keys in slot order with this month's spend, and the pooled budget.
+ */
+export const listProviderKeys = <ThrowOnError extends boolean = false>(options?: Options<ListProviderKeysData, ThrowOnError>): RequestResult<ListProviderKeysResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListProviderKeysResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys',
+    ...options
+});
+
+/**
+ * Add Provider Key
+ *
+ * Validate the token with Apify, then store it encrypted under a label. Never returned.
+ * Apify is called with no database transaction open.
+ */
+export const addProviderKey = <ThrowOnError extends boolean = false>(options: Options<AddProviderKeyData, ThrowOnError>): RequestResult<AddProviderKeyResponses, AddProviderKeyErrors, ThrowOnError> => (options.client ?? client).post<AddProviderKeyResponses, AddProviderKeyErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Remove Provider Key
+ *
+ * Remove a key. Its past runs keep their cost (counted against the Apify account they ran
+ * on, so adding the same account again does not reset its budget). Refused with a 409
+ * ``key_in_use`` while a run is starting or running on it: remove it once the run ends.
+ */
+export const removeProviderKey = <ThrowOnError extends boolean = false>(options: Options<RemoveProviderKeyData, ThrowOnError>): RequestResult<RemoveProviderKeyResponses, RemoveProviderKeyErrors, ThrowOnError> => (options.client ?? client).delete<RemoveProviderKeyResponses, RemoveProviderKeyErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys/{key_id}',
+    ...options
+});
+
+/**
+ * Update Provider Key
+ *
+ * Rename a key, enable or disable it, or set its monthly cap (null: the default).
+ */
+export const updateProviderKey = <ThrowOnError extends boolean = false>(options: Options<UpdateProviderKeyData, ThrowOnError>): RequestResult<UpdateProviderKeyResponses, UpdateProviderKeyErrors, ThrowOnError> => (options.client ?? client).patch<UpdateProviderKeyResponses, UpdateProviderKeyErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys/{key_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Validate Provider Key
+ *
+ * Re-check the stored token with Apify (a rejection is `status: invalid`, not an error).
+ */
+export const validateProviderKey = <ThrowOnError extends boolean = false>(options: Options<ValidateProviderKeyData, ThrowOnError>): RequestResult<ValidateProviderKeyResponses, ValidateProviderKeyErrors, ThrowOnError> => (options.client ?? client).post<ValidateProviderKeyResponses, ValidateProviderKeyErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys/{key_id}/validate',
+    ...options
+});
+
+/**
+ * Replace Provider Key Token
+ *
+ * Validate a new token, then replace the secret of this key in place.
+ */
+export const replaceProviderKeyToken = <ThrowOnError extends boolean = false>(options: Options<ReplaceProviderKeyTokenData, ThrowOnError>): RequestResult<ReplaceProviderKeyTokenResponses, ReplaceProviderKeyTokenErrors, ThrowOnError> => (options.client ?? client).put<ReplaceProviderKeyTokenResponses, ReplaceProviderKeyTokenErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/provider-keys/{key_id}/token',
     ...options,
     headers: {
         'Content-Type': 'application/json',

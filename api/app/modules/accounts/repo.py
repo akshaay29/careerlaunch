@@ -242,15 +242,142 @@ async def has_active_consent(
 # --------------------------------------------------------------------------- provider keys
 
 
+async def list_credentials(
+    session: AsyncSession, owner_id: uuid.UUID, provider: str = "apify", *, for_update: bool = False
+) -> list[ProviderCredential]:
+    """The owner's keys for ``provider`` in slot order (the primary key first)."""
+    stmt = (
+        select(ProviderCredential)
+        .where(ProviderCredential.owner_id == owner_id, ProviderCredential.provider == provider)
+        .order_by(ProviderCredential.slot)
+        .execution_options(populate_existing=True)
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return list((await session.execute(stmt)).scalars())
+
+
 async def get_credential(
     session: AsyncSession, owner_id: uuid.UUID, provider: str
 ) -> ProviderCredential | None:
+    """The owner's PRIMARY key for ``provider`` (the lowest slot), or None."""
     result = await session.execute(
         select(ProviderCredential)
         .where(ProviderCredential.owner_id == owner_id, ProviderCredential.provider == provider)
+        .order_by(ProviderCredential.slot)
+        .limit(1)
         .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
+
+
+async def get_credential_by_id(
+    session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID, *, for_update: bool = False
+) -> ProviderCredential | None:
+    """One of the OWNER's keys by id (another Student's key is None, like a missing one)."""
+    stmt = (
+        select(ProviderCredential)
+        .where(ProviderCredential.id == key_id, ProviderCredential.owner_id == owner_id)
+        .execution_options(populate_existing=True)
+    )
+    if for_update:
+        stmt = stmt.with_for_update()
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def insert_credential(
+    session: AsyncSession,
+    *,
+    credential_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    provider: str,
+    slot: int,
+    label: str,
+    ciphertext: bytes,
+    key_version: int,
+    last4: str,
+    provider_user_id: str | None,
+) -> ProviderCredential:
+    """Insert a key in ``slot`` (callers hold the owner's account lock, so the slot is free)."""
+    stmt = (
+        insert(ProviderCredential)
+        .values(
+            id=credential_id,
+            owner_id=owner_id,
+            provider=provider,
+            slot=slot,
+            label=label,
+            ciphertext=ciphertext,
+            key_version=key_version,
+            last4=last4,
+            provider_user_id=provider_user_id,
+            validated_at=func.now(),
+            created_at=func.now(),
+            updated_at=func.now(),
+            token_updated_at=func.now(),
+        )
+        .returning(ProviderCredential)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def replace_credential_token(
+    session: AsyncSession,
+    *,
+    credential_id: uuid.UUID,
+    owner_id: uuid.UUID,
+    ciphertext: bytes,
+    key_version: int,
+    last4: str,
+    provider_user_id: str | None,
+) -> ProviderCredential:
+    """Replace the secret of one key in place (same id: the AAD binds it): the key is healthy
+    again (``status`` ok) and keeps its label, slot, cap and ``enabled``."""
+    stmt = (
+        update(ProviderCredential)
+        .where(ProviderCredential.id == credential_id, ProviderCredential.owner_id == owner_id)
+        .values(
+            ciphertext=ciphertext,
+            key_version=key_version,
+            last4=last4,
+            provider_user_id=provider_user_id,
+            status="ok",
+            exhausted_until=None,
+            validated_at=func.now(),
+            updated_at=func.now(),
+            token_updated_at=func.now(),
+        )
+        .returning(ProviderCredential)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def update_credential(
+    session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID, **values: object
+) -> ProviderCredential | None:
+    """Update the settings of one of the owner's keys (never the secret); ``updated_at`` moves."""
+    stmt = (
+        update(ProviderCredential)
+        .where(ProviderCredential.id == key_id, ProviderCredential.owner_id == owner_id)
+        .values(**values, updated_at=func.now())
+        .returning(ProviderCredential)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def delete_credential_by_id(
+    session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID
+) -> bool:
+    result = await session.execute(
+        delete(ProviderCredential)
+        .where(ProviderCredential.id == key_id, ProviderCredential.owner_id == owner_id)
+        .returning(ProviderCredential.id)
+        .execution_options(synchronize_session=False)
+    )
+    return result.scalar_one_or_none() is not None
 
 
 async def upsert_credential(
@@ -274,10 +401,11 @@ async def upsert_credential(
         "provider_user_id": provider_user_id,
         "validated_at": func.now(),
         "updated_at": func.now(),
+        "token_updated_at": func.now(),
     }
     stmt = (
         insert(ProviderCredential)
-        .values(id=credential_id, owner_id=owner_id, provider=provider, **values)
+        .values(id=credential_id, owner_id=owner_id, provider=provider, slot=1, **values)
         .on_conflict_do_update(
             constraint="provider_credentials_owner_provider_key",
             set_=values,
@@ -296,13 +424,16 @@ async def upsert_credential(
 async def delete_credential(
     session: AsyncSession, owner_id: uuid.UUID, provider: str
 ) -> uuid.UUID | None:
-    result = await session.execute(
+    """Delete the owner's PRIMARY key for ``provider`` (the lowest slot); its id, or None."""
+    primary = await get_credential(session, owner_id, provider)
+    if primary is None:
+        return None
+    await session.execute(
         delete(ProviderCredential)
-        .where(ProviderCredential.owner_id == owner_id, ProviderCredential.provider == provider)
-        .returning(ProviderCredential.id)
+        .where(ProviderCredential.id == primary.id)
         .execution_options(synchronize_session=False)
     )
-    return result.scalar_one_or_none()
+    return primary.id
 
 
 async def get_provider_status(

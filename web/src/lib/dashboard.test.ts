@@ -302,3 +302,15 @@ test("the refresh count is polled only while scoring, at most NEW_COUNT_MAX_POLL
   assert.equal(shouldPollNewCount(true, NEW_COUNT_MAX_POLLS), false);
   assert.equal(shouldPollNewCount(false, 0), false);
 });
+
+test("keys that all are off, invalid or out of credit get their own wording", () => {
+  const apify = (providerKey: Parameters<typeof setupChecklist>[0]["providerKey"]) =>
+    setupChecklist({ providerKey }).find((i) => i.key === "apify");
+  const stalled = apify({ has_key: true, needs_reentry: false, usable: false });
+  assert.equal(stalled?.state, "todo");
+  assert.equal(stalled?.description, "All your keys are off or out of credit. Open Apify connection.");
+  assert.equal(stalled?.href, "/settings/provider-key");
+  assert.match(apify({ has_key: false, needs_reentry: false, usable: false })?.description ?? "", /^Connect your own/);
+  assert.equal(apify({ has_key: true, needs_reentry: false, usable: true })?.state, "done");
+  assert.equal(apify({ has_key: true, needs_reentry: false })?.state, "done");
+});

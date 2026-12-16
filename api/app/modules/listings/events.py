@@ -7,7 +7,7 @@ is harmless (``core.events.subscribe`` ignores a handler that is already registe
 to it in Epic 3.
 """
 
-from app.core.events import ProviderKeyChanged, subscribe
+from app.core.events import ProviderKeyChanged, ProviderKeyRemoving, subscribe
 from app.modules.listings import service
 
 
@@ -15,3 +15,5 @@ def register() -> None:
     # A saved Provider Key creates or resumes the daily collection schedule and enqueues
     # today's first run (Story 2.3).
     subscribe(ProviderKeyChanged, service.on_provider_key_changed)
+    # A key with a run in flight cannot be removed (spec-apify-key-pool).
+    subscribe(ProviderKeyRemoving, service.on_provider_key_removing)

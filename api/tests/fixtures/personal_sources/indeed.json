@@ -1,0 +1,358 @@
+[
+ {
+  "key": "f800d5abc375c3b1",
+  "url": "https://in.indeed.com/viewjob?jk=f800d5abc375c3b1",
+  "title": "Junior Software Developer",
+  "jobUrl": "http://in.indeed.com/job/junior-software-developer-f800d5abc375c3b1",
+  "datePublished": "2026-12-15T10:20:44.386Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": null,
+   "max": null,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time",
+   "DN85V": "Office",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "MH",
+   "admin3Code": "BOM",
+   "city": ""
+  },
+  "employer": {
+   "name": "Boomlet Media"
+  },
+  "description": {
+   "text": "*We're Hiring! Junior Software Developer - Join the Boomlet Team*\n\n*Location*: Malad West\n*Job Type*: Full - Time\n*Experience*: 6 months\n\n*About the role*\nAt Boomlet, you'll work on our Impact module, which tracks what people are saying about brands across LinkedIn, Instagram, Facebook, Reddit, X and offline channels. You'll build and improve the data pipelines and product features behind it, and work with AI/LLM tools like OpenAI and Gemini. If you want real AI work in your first job, this is it.\n\n*What you'll do*\n\n* Build and maintain features using PHP/MySQL and React\n* Work on Python data pipelines\n* Help integrate AI/LLM APIs into the product\n* Debug, test and improve existing code\n* Wo"
+  }
+ },
+ {
+  "key": "4e0e315422f20507",
+  "url": "https://in.indeed.com/viewjob?jk=4e0e315422f20507",
+  "title": "Software Developer",
+  "jobUrl": "http://in.indeed.com/job/software-developer-4e0e315422f20507",
+  "datePublished": "2026-12-15T14:17:33.850Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": 18000,
+   "max": 25000,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "MH",
+   "admin3Code": "",
+   "city": ""
+  },
+  "employer": {
+   "name": "Platinum Hospitals Pvt Ltd."
+  },
+  "description": {
+   "text": "Key Responsibilities\n\n- Develop, maintain and enhance existing web applications.\n\n- Develop new modules and features as per business requirements.\n\n- Identify, troubleshoot and resolve application bugs.\n\n- Develop responsive and user-friendly interfaces.\n\n- Develop and maintain APIs and third-party integrations.\n\n- Write and optimize database queries and reports.\n\n- Perform application testing and ensure existing functionalities remain unaffected.\n\n- Maintain code quality, application security and data confidentiality.\n\n- Maintain technical documentation and source code version control.\n\n- Complete assigned development tasks within defined timelines.\n\n### Required Technical Skills\n\n- PHP and"
+  }
+ },
+ {
+  "key": "16e3147f0d702228",
+  "url": "https://in.indeed.com/viewjob?jk=16e3147f0d702228",
+  "title": "Full Stack Developer Intern",
+  "jobUrl": "http://in.indeed.com/job/full-stack-developer-intern-16e3147f0d702228",
+  "datePublished": "2026-12-15T09:29:49.105Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "7EQCZ": "Fresher",
+   "VDTG7": "Internship"
+  },
+  "baseSalary": {
+   "min": null,
+   "max": null,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "7EQCZ": "Fresher",
+   "SWG7T": "In-person",
+   "VDTG7": "Internship"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "GJ",
+   "admin3Code": "AMD",
+   "city": ""
+  },
+  "employer": {
+   "name": "DM Websoft LLP"
+  },
+  "description": {
+   "text": "*Job Title: Full Stack Developer*\n\n*Company: DM WebSoft LLP *\n\n*Location: Ahmedabad, Gujarat, India *\n\n*Job Type: Full-time, On-site *\n\n*Experience: Fresher (0 to 1 Year)*\n\n*Company Overview:*\n\n*DM WebSoft LLP* is a dynamic and innovative software development company committed to delivering high-quality web and software solutions to clients. We specialize in modern web technologies and focus on building scalable, user-friendly, and efficient applications.\n\n*Job Description:*\n\nWe are looking for a passionate and motivated Fresher Full Stack Developer to join our development team in Ahmedabad. The ideal candidate should have a basic understanding of frontend and backend technologies, a willing"
+  }
+ },
+ {
+  "key": "5fdfd8e1ebd1c593",
+  "url": "https://in.indeed.com/viewjob?jk=5fdfd8e1ebd1c593",
+  "title": "Full Stack Developer Intern",
+  "jobUrl": "http://in.indeed.com/job/full-stack-developer-intern-5fdfd8e1ebd1c593",
+  "datePublished": "2026-12-15T10:22:45.684Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "5QWDV": "Permanent",
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": 10000,
+   "max": 15000,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "RJ",
+   "admin3Code": "JAI",
+   "city": ""
+  },
+  "employer": {
+   "name": "Logical Infosoft Pvt. Ltd"
+  },
+  "description": {
+   "text": "Job Description: Full Stack Developer\n\n*Company:* Logical InfoSoft Pvt. Ltd.\n*Department:* Software Development\n*Job Type:* Full-Time\n*Experience:* 1–3 Years (Freshers with strong technical knowledge may also apply)\n*Location:* Jaipur, Rajasthan\n*Work Mode:* On-Site\n\nAbout the Company\n\nLogical InfoSoft Pvt. Ltd. is an IT company specializing in software development and digital marketing solutions. We focus on building innovative, scalable, and user-friendly digital products that help businesses improve their operations and grow.\n\nJob Overview\n\nWe are looking for a skilled and motivated Full Stack Developer responsible for developing, maintaining, and optimizing web applications. The ideal ca"
+  }
+ },
+ {
+  "key": "b9463f631f24c2eb",
+  "url": "https://in.indeed.com/viewjob?jk=b9463f631f24c2eb",
+  "title": "Junior Software Developer - 0 to 2 Years",
+  "jobUrl": "https://www.smarther.co/career/",
+  "datePublished": "2026-12-16T06:00:00.000Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "7EQCZ": "Fresher"
+  },
+  "baseSalary": {
+   "min": null,
+   "max": null,
+   "unitOfWork": null,
+   "currencyCode": null
+  },
+  "attributes": {
+   "7EQCZ": "Fresher"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "TN",
+   "admin3Code": "MAA",
+   "city": ""
+  },
+  "employer": {
+   "name": "Smarther solutions"
+  },
+  "description": {
+   "text": "Join our team! Are you passionate about innovation, technology, and creating cutting-edge solutions? Do you thrive in a dynamic and collaborative work environment? If so, you’ve come to the right place. Welcome to Smarther, where we’re redefining the future of mobile app and web development.\n\nAt Smarther, we are committed to delivering exceptional digital experiences that transform ideas into reality. Our team of talented professionals is at the forefront of innovation, working on exciting projects that span a wide range of industries and technologies.\nJunior Software Developer - 0 to 2 Years\n\nJob Role & Responsibility\n\nWeb and Mobile App Development: Build and maintain features for web appl"
+  }
+ },
+ {
+  "key": "15bbe1d9ca3d54c0",
+  "url": "https://in.indeed.com/viewjob?jk=15bbe1d9ca3d54c0",
+  "title": "Dot Net Trainee - .net",
+  "jobUrl": "http://in.indeed.com/job/dot-net-trainee-net-15bbe1d9ca3d54c0",
+  "datePublished": "2026-12-11T11:21:22.984Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": 5000,
+   "max": 7000,
+   "unitOfWork": "DAY",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "KL",
+   "admin3Code": "COK",
+   "city": ""
+  },
+  "employer": {
+   "name": "Noori Business Corporation"
+  },
+  "description": {
+   "text": "*Position:* .NET Trainee\n\n*Location:* Kochi, Kerala\n\n*Experience : *Freshers with arrears/backlogs can also apply\n\n*Employment Type:* Full-Time\n\n*Bond Period:* _*1 Year (Mandatory)*_\n\n*Job Summary*\n\nWe are looking for enthusiastic and motivated .NET Trainees who are passionate about software development and eager to build their careers in the IT industry. Candidates will have the opportunity to learn and work with .NET technologies while supporting the development team in building and maintaining software applications.\n\n*Key Responsibilities*\n\n* Assist in developing and maintaining applications using .NET technologies.\n* Learn and work with C#, ASP.NET, and .NET Core.\n* Work with SQL Server "
+  }
+ },
+ {
+  "key": "681274dc082a2d73",
+  "url": "https://in.indeed.com/viewjob?jk=681274dc082a2d73",
+  "title": "DevOps Engineer",
+  "jobUrl": "http://in.indeed.com/job/devops-engineer-681274dc082a2d73",
+  "datePublished": "2026-12-16T10:59:33.836Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "5QWDV": "Permanent",
+   "7EQCZ": "Fresher",
+   "VDTG7": "Internship"
+  },
+  "baseSalary": {
+   "min": 12000,
+   "max": 20000,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "7EQCZ": "Fresher",
+   "DSQF7": "Remote",
+   "VDTG7": "Internship"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "",
+   "admin3Code": "",
+   "city": "Remote"
+  },
+  "employer": {
+   "name": null
+  },
+  "description": {
+   "text": "DevOps Engineer Intern\n\n*Company:* WeIntern Private Limited\n*Location:* Kharadi, Pune\n*Job Type:* Work From Home\n\nJob Description\n\nWeIntern Private Limited is looking for enthusiastic DevOps Engineer Interns interested in cloud technologies, automation, deployment, and software development operations.\n\nCandidates will get an opportunity to work on practical assignments and real-world projects while developing their technical skills.\n\nKey Responsibilities\n\n* Assist with application deployment and maintenance.\n* Work with cloud platforms and server environments.\n* Learn and implement CI/CD pipelines.\n* Work with Docker and containerization.\n* Assist in monitoring and troubleshooting applicatio"
+  }
+ },
+ {
+  "key": "e14f3f14c26f2336",
+  "url": "https://in.indeed.com/viewjob?jk=e14f3f14c26f2336",
+  "title": "Dot Net Developer Trainee",
+  "jobUrl": "http://in.indeed.com/job/dot-net-developer-trainee-e14f3f14c26f2336",
+  "datePublished": "2026-12-15T13:14:33.933Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": 12595.08984375,
+   "max": 25000,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "GJ",
+   "admin3Code": "AMD",
+   "city": ""
+  },
+  "employer": {
+   "name": "Zobi Web Solutions"
+  },
+  "description": {
+   "text": "*Job description*\n\nWe are seeking a .NET developer responsible for building .NET applications using MVC and JS Frameworks (Angular, React etc...). It would be preferable if the developer could work on front-end, back-end as well as API. Your primary responsibility will be to design and develop some of the most complex and ambitious applications, and to coordinate with the rest of the team working on different layers of the infrastructure. A commitment to collaborative problem solving, sophisticated design, and quality product is essential.\n\n*Responsibilities*\n\n* 0-1 Years of Experience in developing MVC 5 and Web\n* API 2 applications Participate in requirements analysis\n* Collaborate with in"
+  }
+ },
+ {
+  "key": "059f5cd68e281850",
+  "url": "https://in.indeed.com/viewjob?jk=059f5cd68e281850",
+  "title": "Graduate Trainee Engineer",
+  "jobUrl": "http://in.indeed.com/job/graduate-trainee-engineer-059f5cd68e281850",
+  "datePublished": "2026-12-15T11:33:34.388Z",
+  "expired": false,
+  "isRepost": false,
+  "jobTypes": {
+   "5QWDV": "Permanent",
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time",
+   "VDTG7": "Internship"
+  },
+  "baseSalary": {
+   "min": 243000,
+   "max": 809000,
+   "unitOfWork": "YEAR",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person",
+   "VDTG7": "Internship"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "MH",
+   "admin3Code": "THN",
+   "city": ""
+  },
+  "employer": {
+   "name": null
+  },
+  "description": {
+   "text": "We are looking for enthusiastic and motivated Graduate Engineering Trainees to join our organization. This is an excellent opportunity for fresh engineering graduates to gain practical industry experience and develop their technical skills.\n\nPay: ₹243,000.00 - ₹809,000.00 per year\n\nBenefits:\n* Food provided\n* Paid sick time\n* Provident Fund\n\nWork Location: In person"
+  }
+ },
+ {
+  "key": "fb370a8bc0f7f1d9",
+  "url": "https://in.indeed.com/viewjob?jk=fb370a8bc0f7f1d9",
+  "title": "GET (Graduate Engineer Trainee)",
+  "jobUrl": "http://in.indeed.com/job/get-graduate-engineer-trainee-fb370a8bc0f7f1d9",
+  "datePublished": "2026-12-16T05:03:35.013Z",
+  "expired": false,
+  "isRepost": true,
+  "jobTypes": {
+   "5QWDV": "Permanent",
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time"
+  },
+  "baseSalary": {
+   "min": 12000,
+   "max": 15000,
+   "unitOfWork": "MONTH",
+   "currencyCode": "INR"
+  },
+  "attributes": {
+   "7EQCZ": "Fresher",
+   "CF3CP": "Full-time",
+   "SWG7T": "In-person"
+  },
+  "location": {
+   "countryCode": "IN",
+   "admin1Code": "KL",
+   "admin3Code": "COK",
+   "city": ""
+  },
+  "employer": {
+   "name": "Incheon Kia"
+  },
+  "description": {
+   "text": "We are looking for enthusiastic and customer-focused individuals to join our Service Department as Gaduate Engineer trainees. The candidate will be trained to handle customer interactions, understand vehicle service requirements, coordinate with workshop technicians, and ensure a positive customer service experience.\n\n*Key Responsibilities*\n\n* Welcome customers and understand their vehicle service requirements.\n* Assist in preparing job cards and recording customer complaints.\n* Coordinate with workshop technicians to ensure timely vehicle servicing.\n* Explain service requirements, estimates, and repair updates to customers.\n* Maintain regular communication with customers regarding vehicle s"
+  }
+ }
+]

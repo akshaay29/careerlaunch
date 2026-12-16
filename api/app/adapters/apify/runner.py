@@ -41,9 +41,12 @@ Runs (Story 2.3), same headers and the same transport mapping:
 * Status mapping for run calls: 401 :class:`ProviderKeyInvalid`; 402 and 403
   :class:`ProviderRejected`; 429, 5xx, other 4xx and unusable bodies
   :class:`ProviderUnavailable`. The rejection ``kind`` (Story 2.4) comes from the status and
-  Apify's error type: 402, or an error type about usage or credit (e.g.
-  ``not-enough-usage-to-run-paid-actor``), is ``credit``; 403 ``insufficient-permissions``
-  is ``permission``; any other 403 is ``blocked``.
+  Apify's error type: an error type about usage, credit or payment (e.g.
+  ``not-enough-usage-to-run-paid-actor``), or a 402 with no error type, is ``credit``; a 402
+  or 403 about memory, concurrent runs or a rate limit (``actor-memory-limit-exceeded`` is
+  Apify's documented 402 type) is ``limit``: the account is busy, not out of credit, so
+  nothing is paused; 403 ``insufficient-permissions`` is ``permission``; any other 403 is
+  ``blocked``.
 
 Billing cycle (Story 2.4): ``billing_cycle_end`` reads ``data.monthlyUsageCycle.endAt``
 (ISO 8601, UTC) from ``GET /v2/users/me/limits``. It never raises: any failure is logged and
@@ -98,6 +101,7 @@ _MINIMUM_RE = re.compile(r"\$\s?([0-9]+(?:\.[0-9]+)?)")
 # Error types about exhausted usage or credit (Apify uses e.g.
 # ``not-enough-usage-to-run-paid-actor``). Matched on the lower-cased type.
 _CREDIT_TYPE_RE = re.compile(r"usage|credit|payment")
+_LIMIT_TYPE_RE = re.compile(r"memory|concurren|rate-limit|too-many")
 _ID_RE = re.compile(r"^[A-Za-z0-9]{1,64}$")
 _STATUSES: dict[str, RunStatus] = {
     "READY": "READY",
@@ -149,9 +153,18 @@ def _minimum_usd(response: _Reply) -> float | None:
 
 
 def rejection_kind(status: int, error_type: str | None) -> RejectionKind:
-    """Why Apify refused a run call (HTTP 402 or 403)."""
-    if status == 402 or (error_type is not None and _CREDIT_TYPE_RE.search(error_type.lower())):
+    """Why Apify refused a run call (HTTP 402 or 403). Apify documents 402 as "plan limit
+    exceeded, insufficient usage": its only listed type is ``actor-memory-limit-exceeded``,
+    which is NOT out of credit (the account's runs already use all its memory: try later), so
+    only a credit/usage/payment error type, or a 402 with no type at all, is ``credit``; a
+    memory, concurrency or rate limit is ``limit`` (the key is fine: no mark, no pause)."""
+    kind = error_type.lower() if error_type is not None else None
+    if kind is not None and _CREDIT_TYPE_RE.search(kind):
         return "credit"
+    if status == 402:
+        return "credit" if kind is None else "limit"
+    if kind is not None and _LIMIT_TYPE_RE.search(kind):
+        return "limit"
     if error_type == INSUFFICIENT_PERMISSIONS:
         return "permission"
     return "blocked"
