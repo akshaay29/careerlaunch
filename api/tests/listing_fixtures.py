@@ -39,7 +39,7 @@ def draft(n: int = 1, **overrides: Any) -> ListingDraft:
 # Seeded by migrations 0011 and 0022_multi_source.
 SEEDED_SOURCES = (
     "linkedin", "manual", "greenhouse", "lever", "ashby", "smartrecruiters", "workable",
-    "remoteok", "himalayas", "jobicy",
+    "remoteok", "himalayas", "jobicy", "naukri", "wellfound", "unstop",
 )
 
 
