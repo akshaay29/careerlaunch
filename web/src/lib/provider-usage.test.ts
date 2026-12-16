@@ -12,6 +12,7 @@ import {
   formatDateTime,
   formatUsd,
   monthLine,
+  runKeyText,
   MONTHLY_RANGE_MESSAGE,
   pausedBanner,
   PER_RUN_RANGE_MESSAGE,
@@ -108,6 +109,24 @@ test("the month line mentions runs in progress only when they add to the spend",
     monthLine({ spent_usd: 0.1, committed_usd: 0.33, monthly_cap_usd: 4 }),
     "USD 0.10 spent this month (UTC) of your USD 4.00 cap (up to USD 0.33 with runs in progress)",
   );
+});
+
+test("the month line is pooled across more than one key", () => {
+  assert.equal(
+    monthLine({ spent_usd: 0.1, committed_usd: 0.1, monthly_cap_usd: 8, budget_left_usd: 7.9 }, 2),
+    "USD 0.10 spent this month (UTC) across your keys, of USD 8.00 in caps · USD 7.90 left in total",
+  );
+  assert.equal(
+    monthLine({ spent_usd: 0.1, committed_usd: 0.1, monthly_cap_usd: 8 }, 2),
+    "USD 0.10 spent this month (UTC) across your keys, of USD 8.00 in caps",
+  );
+});
+
+test("a run names its key, or a dash", () => {
+  assert.equal(runKeyText({ key_label: "Main key" }), "Main key");
+  assert.equal(runKeyText({ key_label: null }), "—");
+  assert.equal(runKeyText({}), "—");
+  assert.equal(runOutcome({ status: "refused", error_kind: "no_usable_key", ingested: null }), "Skipped: none of your keys can run right now");
 });
 
 test("caps are checked with the API's bounds", () => {
