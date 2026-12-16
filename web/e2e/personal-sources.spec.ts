@@ -1,6 +1,7 @@
 // spec-personal-sources: Settings → Job sources. Read-only: it runs on the owner's real
 // account, so no switch is clicked (a paid source would start Apify runs on their key, and
-// turning one off would expire their jobs from it). The page must match the API.
+// turning one off would expire their jobs from it). The page must match the API, so the API of
+// the release under test (with Indeed in its source list) must be deployed before this runs.
 import { apiFor } from "./support/auth";
 import { expect, test } from "./support/fixtures";
 
@@ -14,13 +15,14 @@ type Source = {
 };
 
 test.describe("personal sources", () => {
-  // Guard: this spec must never change a toggle. Any write to the personal-sources API from
-  // the page fails the test before it reaches the server.
+  // Guard: this spec must never change anything. Any write to any API endpoint from the page
+  // fails the test before it reaches the server.
   test.beforeEach(async ({ page }) => {
-    await page.route("**/personal-sources**", async (route) => {
-      if (route.request().method() !== "GET") {
+    await page.route("**/api/v1/**", async (route) => {
+      const method = route.request().method();
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
         await route.abort();
-        throw new Error(`personal-sources e2e must not write: ${route.request().method()}`);
+        throw new Error(`personal-sources e2e must not write: ${method} ${route.request().url()}`);
       }
       await route.continue();
     });

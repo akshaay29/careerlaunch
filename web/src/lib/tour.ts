@@ -66,13 +66,27 @@ export const APIFY_CONNECTED_STEP = {
   body: "Apify is connected. Open Settings, then Apify connection, to see your usage or change your spend caps. You can replay this tour from this menu.",
 } as const;
 
+/** The last step when keys exist but none can run (all off, invalid or out of credit): it
+ * must neither say "Connect Apify" nor "Apify is connected". */
+export const APIFY_STALLED_STEP = {
+  title: "Your Apify keys need attention",
+  body: "All your keys are off or out of credit. Open Settings, then Apify connection, to turn one on or add another. You can replay this tour from this menu.",
+} as const;
+
+/** `true`/`false` (connected or not) or the three states. */
+export type TourApifyState = boolean | "none" | "connected" | "stalled";
+
 /** The tour's steps for this Student: the settings step reads differently once Apify is
- * connected. */
-export function tourSteps(apifyConnected: boolean): readonly TourStep[] {
-  if (!apifyConnected) return TOUR_STEPS;
-  return TOUR_STEPS.map((step) =>
-    step.id === "settings" ? { ...step, ...APIFY_CONNECTED_STEP } : step,
-  );
+ * connected, or when its keys are stalled. */
+export function tourSteps(apify: TourApifyState): readonly TourStep[] {
+  const copy =
+    apify === true || apify === "connected"
+      ? APIFY_CONNECTED_STEP
+      : apify === "stalled"
+        ? APIFY_STALLED_STEP
+        : null;
+  if (!copy) return TOUR_STEPS;
+  return TOUR_STEPS.map((step) => (step.id === "settings" ? { ...step, ...copy } : step));
 }
 
 /** A step with the selector that matched when it was last resolved (it keeps its whole

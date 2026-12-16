@@ -17,7 +17,7 @@ import { listProviderKeys } from "@/api";
 import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { scrollBehavior } from "@/lib/motion";
-import { hasUsableKey } from "@/lib/provider-keys";
+import { apifyKeyState } from "@/lib/provider-keys";
 import {
   type ResolvedStep,
   TOUR_REPLAY_EVENT,
@@ -32,6 +32,7 @@ import {
   stepCountText,
   tourAnchorBox,
   tourRequest,
+  type TourApifyState,
   tourSteps,
   wantsReplay,
   withStepAnchor,
@@ -133,12 +134,12 @@ export function DashboardTour({ ready, canAutoStart }: { ready: boolean; canAuto
   const virtualAnchor = useRef<VirtualAnchor>(virtualAnchorFor(null, null));
 
   // spec-fresher-polish: whether an Apify key is connected (the last step's wording); read once.
-  const apifyConnected = useRef(false);
+  const apifyConnected = useRef<TourApifyState>("none");
   useEffect(() => {
     let active = true;
     listProviderKeys()
       .then(({ data }) => {
-        if (active && data) apifyConnected.current = hasUsableKey(data);
+        if (active && data) apifyConnected.current = apifyKeyState(data);
       })
       .catch(() => {});
     return () => {
