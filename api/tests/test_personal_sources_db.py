@@ -1284,7 +1284,9 @@ async def test_an_old_wellfound_window_and_other_changes_start_a_new_state(
     # A run lost on our side (it failed after reaching Apify) rotates the key, not the date.
     _set_started(runs_db, run_id, 2)
     _free_slot(runs_db, owner)
-    await _collect(runs_db, runner, owner, "wellfound", [], states=("FAILED",))
+    failed = await _collect(runs_db, runner, owner, "wellfound", [], states=("FAILED",))
+    assert runs_db.run(failed)["status"] == "failed"
+    _set_started(runs_db, failed, 2)  # past Wellfound's daily cooldown
     _free_slot(runs_db, owner)
     run_id = await _collect(runs_db, runner, owner, "wellfound", [wellfound_item(4)])
     assert _from_date(runner) == today - timedelta(days=14)
