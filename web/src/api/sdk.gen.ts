@@ -383,9 +383,9 @@ export const getRefreshStatus = <ThrowOnError extends boolean = false>(options?:
 /**
  * Refresh Listings
  *
- * Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
- * that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
- * Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+ * Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound, Indeed
+ * and Unstop that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+ * Each source keeps its own cooldown (LinkedIn 6 hours, Naukri, Wellfound and Indeed 2, Unstop 1) and
  * runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
  * does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
  * ``GET /listings/refresh`` for progress.
@@ -460,7 +460,7 @@ export const getProviderUsage = <ThrowOnError extends boolean = false>(options?:
 /**
  * List Personal Sources
  *
- * My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its
+ * My personal job sources (Naukri, Wellfound, Indeed, Unstop): each off until I turn it on, its
  * jobs private to me.
  */
 export const listPersonalSources = <ThrowOnError extends boolean = false>(options?: Options<ListPersonalSourcesData, ThrowOnError>): RequestResult<ListPersonalSourcesResponses, unknown, ThrowOnError> => (options?.client ?? client).get<ListPersonalSourcesResponses, unknown, ThrowOnError>({
@@ -472,7 +472,7 @@ export const listPersonalSources = <ThrowOnError extends boolean = false>(option
 /**
  * Set Personal Source
  *
- * Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409
+ * Turn one personal source on or off. Naukri, Wellfound and Indeed run on my own Apify key: 409
  * (``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run
  * consent. Off: its jobs leave my feed (saved ones stay).
  */
