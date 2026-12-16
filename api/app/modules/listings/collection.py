@@ -506,7 +506,8 @@ async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | Non
         return None
     pass_id = pass_id or personal.unstop_pass_id(datetime.now(UTC))
     async with get_sessionmaker()() as session:
-        retry = await repo.pass_exists(session, pass_id, UNSTOP_SOURCE)
+        # A retry of a job that crashed mid-pass joins it; a finished pass is not read again.
+        retry = await repo.pass_exists(session, pass_id, UNSTOP_SOURCE, unfinished=True)
     if not retry and last is not None and datetime.now(UTC) - last < UNSTOP_MIN_INTERVAL:
         await _skip("recent", UNSTOP_SOURCE)
         return None
