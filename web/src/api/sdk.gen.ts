@@ -501,6 +501,7 @@ export const listProviderKeys = <ThrowOnError extends boolean = false>(options?:
  * Add Provider Key
  *
  * Validate the token with Apify, then store it encrypted under a label. Never returned.
+ * Apify is called with no database transaction open.
  */
 export const addProviderKey = <ThrowOnError extends boolean = false>(options: Options<AddProviderKeyData, ThrowOnError>): RequestResult<AddProviderKeyResponses, AddProviderKeyErrors, ThrowOnError> => (options.client ?? client).post<AddProviderKeyResponses, AddProviderKeyErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -513,7 +514,7 @@ export const addProviderKey = <ThrowOnError extends boolean = false>(options: Op
 });
 
 /**
- * Delete Provider Key
+ * Remove Provider Key
  *
  * Remove a key. Its past runs keep their cost, with no key.
  */
