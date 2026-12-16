@@ -166,6 +166,13 @@ class SourceQuery(BaseModel):
     limit: int = Field(default=100, ge=1, le=1000)
     # spec-personal-sources: the Preferences experience bucket (0-3 years; None = Any).
     max_experience_years: int | None = Field(default=None, ge=0, le=10)
+    # spec-refresh-incremental: only what is new since the Student's last successful run.
+    # ``state_salt`` (Naukri) switches the actor to its incremental mode; the adapter hashes
+    # it with the search itself into the actor's state key, so a changed search, a turned-off
+    # and on source, or a run lost on our side starts a fresh state. ``since`` (Wellfound) is
+    # the first posting date to ask for; None = the adapter's default window.
+    state_salt: str | None = Field(default=None, min_length=1, max_length=200)
+    since: date | None = None
 
 
 @runtime_checkable

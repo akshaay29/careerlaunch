@@ -1044,14 +1044,19 @@ def _clean_params(params: dict[str, Any]) -> dict[str, list[str]]:
     return cleaned
 
 
-def _query(params: dict[str, list[str]], limit: int) -> SourceQuery:
+def _query(
+    params: dict[str, list[str]], limit: int, window: personal.SearchWindow | None = None
+) -> SourceQuery:
     experience = params.get("max_experience_years") or []
+    window = window or personal.SearchWindow()
     return SourceQuery(
         role_titles=tuple(params["role_titles"]),
         locations=tuple(params["locations"]),
         job_types=tuple(params["job_types"]),  # type: ignore[arg-type]
         limit=limit,
         max_experience_years=int(experience[0]) if experience else None,
+        state_salt=window.state_salt,
+        since=window.since,
     )
 
 
@@ -1154,6 +1159,14 @@ async def _refusal(
     return None
 
 
+def refresh_cooldown(purpose: str, *, manual: bool = False) -> timedelta:
+    """The least time between two runs of ``purpose`` for one Student."""
+    if purpose == PURPOSE_JOBS:
+        return REFRESH_COOLDOWN
+    spec = personal.spec(purpose)
+    return spec.manual_cooldown if manual else spec.cooldown
+
+
 @dataclass(frozen=True)
 class Gate:
     """Whether a Student run may start now: ``reason`` (None: it may), the ``run_id`` in
@@ -1176,17 +1189,17 @@ async def _gate(
     caps: accounts_service.SpendCapsView,
     lock_platform: bool = True,
     purpose: str = PURPOSE_JOBS,
+    manual: bool = False,
 ) -> Gate:
     """Every Student run's checks, in order: a run already in flight (``in_progress``), then
     :func:`_refusal`, then the cooldown (``cooldown``: a run that may have reached Apify was
     created within :data:`REFRESH_COOLDOWN`). The caller holds the owner's spend lock (a
     read-only status check may not). The run in flight and the cooldown are the
     ``purpose``'s own (spec-personal-sources: a Naukri run never holds back LinkedIn); a
-    personal Source's cooldown is its cadence less 30 minutes."""
+    personal Source's cooldown is its cadence less 30 minutes, or for a ``manual`` run
+    ("Refresh now", spec-refresh-incremental) its shorter ``manual_cooldown``."""
     now = utcnow()
-    cooldown = (
-        REFRESH_COOLDOWN if purpose == PURPOSE_JOBS else personal.spec(purpose).cooldown
-    )
+    cooldown = refresh_cooldown(purpose, manual=manual)
     last = await repo.last_run_start(session, owner_id, now - cooldown, purpose)
     next_allowed = last + cooldown if last is not None else None
     active = await repo.active_run(session, owner_id, now - STARTING_CRASHED_AFTER, purpose)
@@ -1422,10 +1435,10 @@ async def start_provider_run(
     settings = get_settings()
     personal_spec = personal.spec(purpose) if purpose != PURPOSE_JOBS else None
     if personal_spec is not None:
-        # spec-personal-sources: a Student's scheduled run of their own Source, on their key,
-        # with the Source's actor, run size, estimate and cost cap.
-        if owner_id is None or manual or max_items is not None:
-            raise ValueError("a personal-source run is a Student's scheduled run")
+        # spec-personal-sources: a Student's run of their own Source (scheduled, or "Refresh
+        # now"), on their key, with the Source's actor, run size, estimate and cost cap.
+        if owner_id is None or max_items is not None:
+            raise ValueError("a personal-source run is a Student's own run")
         try:
             actor: str | None = get_personal_source(purpose).actor
         except RuntimeError:
@@ -1484,11 +1497,18 @@ async def start_provider_run(
                 charge=charge_usd,
                 caps=caps,
                 purpose=purpose,
+                manual=manual,
             )
             if manual and gate.reason is not None:
                 raise _refresh_error(gate)  # the transaction rolls back: nothing written
             refusal = gate.reason
             next_allowed = gate.next_allowed_at
+        window = personal.SearchWindow()
+        if personal_spec is not None and personal_spec.incremental and not refusal:
+            # spec-refresh-incremental: only what is new since the last successful run.
+            window = await personal.search_window(
+                session, owner_id, purpose, scope["role_titles"], utcnow()
+            )
         values: dict[str, Any] = {
             "status": "refused" if refusal else "starting",
             "error_kind": refusal,
@@ -1497,6 +1517,7 @@ async def start_provider_run(
             "max_items": limit,
             "max_charge_usd": charge_usd,
             "estimated_cost_usd": estimate,
+            "window_from": window.since,
             "finished_at": utcnow() if refusal else None,
         }
         if existing is None:
@@ -1541,11 +1562,11 @@ async def start_provider_run(
                 return await _fail_run(run_id, owner_id, "no_key")
         source = _mapping(purpose)
         try:
-            run_input = source.run_input(actor, _query(scope, limit))
+            run_input = source.run_input(actor, _query(scope, limit, window))
         except ValueError:
             return await _fail_run(run_id, owner_id, "bad_input")
         # What the run searches and what the search budget left out (ops counts only).
-        plan_counts = source.search_counts(actor, _query(scope, limit))
+        plan_counts = source.search_counts(actor, _query(scope, limit, window))
         calling = True
         apify_run_id = await get_provider_runner().start_run(
             token, actor, run_input, max_items=limit, max_charge_usd=charge
@@ -1749,6 +1770,12 @@ async def poll_provider_run(
     del items  # raw provider output is never stored
     duplicates = item_count - len(drafts) - bad_items
     private = purpose != PURPOSE_JOBS
+    # spec-refresh-incremental: exactly max_items back means the run may have been cut off
+    # (Settings says so); the oldest posting date it returned is where a Wellfound window
+    # restarts after a limited run.
+    hit_limit = private and max_items > 0 and item_count >= max_items
+    posted = [d.posted_at for d in drafts if d.posted_at is not None]
+    oldest_posted = min(posted) if private and posted else None
     reasons: dict[str, int] = {}
     if private:
         # spec-personal-sources: the relevance filter, then the Student's own keys; whatever
@@ -1788,6 +1815,8 @@ async def poll_provider_run(
             dataset_id=state.dataset_id,
             cost_usd=Decimal(str(state.usage_usd)) if state.usage_usd is not None else None,
             finished_at=utcnow(),
+            hit_limit=hit_limit,
+            oldest_posted_at=oldest_posted,
             **tallies,
         )
         await record_event(
@@ -1932,7 +1961,8 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
     enough runs an idle pool never empties itself). Board Listings (ATS Sources) expire the
     same way after ``BOARD_UNSEEN_DAYS`` and ``BOARD_UNSEEN_PASSES`` succeeded passes of
     their Source, aggregator Listings after ``LISTING_UNSEEN_DAYS`` and
-    ``LISTING_UNSEEN_RUNS`` succeeded passes; a failed pass never counts. Idempotent; counts only in the
+    ``LISTING_UNSEEN_RUNS`` succeeded passes; a failed pass never counts. Naukri and Wellfound
+    Listings (incremental runs) expire by age, never for not being returned. Idempotent; counts only in the
     ``listings.expired`` event. Returns the number expired."""
     settings = get_settings()
     by_deadline = by_unseen = 0
@@ -1948,10 +1978,13 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
             board_unseen_passes=settings.board_unseen_passes,
             ats_sources=ATS_SOURCES,
             # spec-personal-sources: the shared Unstop fetch keeps pass rows like an
-            # aggregator; Naukri / Wellfound count their own Student's runs.
+            # aggregator.
             pass_sources=(*ATS_SOURCES, *AGGREGATOR_SOURCES, UNSTOP_SOURCE),
-            personal_run_sources=APIFY_PERSONAL_SOURCES,
+            # spec-refresh-incremental: they return only new jobs, so they expire by age.
+            incremental_sources=APIFY_PERSONAL_SOURCES,
             personal_sources=PERSONAL_SOURCES,
+            personal_max_days=personal.UNSEEN_DAYS,
+            incremental_posted_days=personal.INCREMENTAL_POSTED_DAYS,
         )
         by_deadline += deadline
         by_unseen += unseen

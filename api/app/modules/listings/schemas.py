@@ -269,7 +269,9 @@ class PersonalSourceOut(BaseModel):
     ``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are
     private to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or
     ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
-    ``last_run_at`` is the last shared read."""
+    ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
+    since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
+    ``hit_limit``: the last run returned exactly its limit, so there may be more jobs."""
 
     source: PersonalSourceId
     label: str
@@ -282,6 +284,8 @@ class PersonalSourceOut(BaseModel):
     last_run_at: datetime | None
     last_status: str | None
     last_error: str | None
+    incremental: bool
+    hit_limit: bool
 
 
 class PersonalSourceList(BaseModel):

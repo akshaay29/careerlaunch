@@ -14,13 +14,18 @@ session field (the LinkedIn check runs on every input).
   titles), ``location`` (one Indian place, omitted for all of India), ``experienceMin`` /
   ``experienceMax``, ``freshness`` 7, ``sortBy`` date, ``roleCategoryIds`` ["1028"]
   (software development), ``maxResults`` 100, ``fetchDetails`` false, ``descriptionFormat``
-  text, ``descriptionMaxLength`` 500. Never ``compact``.
+  text, ``descriptionMaxLength`` 500. Never ``compact``. With ``query.state_salt`` (spec-
+  refresh-incremental) also ``incremental`` true and a ``stateKey``: the actor then emits only
+  new or changed jobs, its state kept in the Apify account that runs it (the Student's own).
 * Wellfound, ``blackfalcondata/wellfound-scraper`` (USD 0.005 a start, two starts a run, +
   0.00079 a job; about two minutes a run). Input: ``query`` (one role title), ``location``
-  ["india"], ``experienceLevel`` entry, ``fromDate`` (14 days back), ``maxResults`` 30,
-  ``descriptionFormat`` text, ``descriptionMaxLength`` 500. Its description is Markdown.
+  ["india"], ``experienceLevel`` entry, ``fromDate`` (``query.since``, else 14 days back),
+  ``maxResults`` 30, ``descriptionFormat`` text, ``descriptionMaxLength`` 500. Its
+  description is Markdown.
 """
 
+import hashlib
+import json
 import logging
 import math
 import re
@@ -57,6 +62,16 @@ NAUKRI_SOFTWARE_CATEGORY = "1028"
 NAUKRI_FRESHNESS_DAYS = 7
 # The experience asked for when the Preferences say "Any" (a student's search stays junior).
 NAUKRI_DEFAULT_MAX_EXPERIENCE = 2
+# The parts of a Naukri input that define WHICH jobs the actor searches (what a state key is
+# scoped to); the size and format options are not part of it.
+NAUKRI_SEARCH_KEYS = (
+    "searchQueries",
+    "location",
+    "experienceMin",
+    "experienceMax",
+    "freshness",
+    "roleCategoryIds",
+)
 WELLFOUND_MAX_RESULTS = 30
 WELLFOUND_WINDOW_DAYS = 14
 WELLFOUND_DEFAULT_QUERY = "software engineer"
@@ -210,7 +225,23 @@ def naukri_input(query: SourceQuery) -> dict[str, Any]:
     place = _place(query)
     if place is not None:
         run_input["location"] = place
+    if query.state_salt is not None:
+        run_input["incremental"] = True
+        run_input["stateKey"] = naukri_state_key(query.state_salt, run_input)
     return _checked(run_input)
+
+
+def naukri_state_key(salt: str, run_input: dict[str, Any]) -> str:
+    """The actor's incremental state key: ``cl-`` and 32 hex digits of SHA-256 over the
+    caller's ``salt`` (the Student, when the source was turned on, the last lost run) and the
+    search itself (:data:`NAUKRI_SEARCH_KEYS`). Stable while nothing changes; a changed role
+    title, place or experience cap is a new key, so a new search starts a fresh state. Never
+    holds an id, a title or a place in clear."""
+    search = {key: run_input[key] for key in NAUKRI_SEARCH_KEYS if key in run_input}
+    digest = hashlib.sha256(
+        json.dumps([salt, search], sort_keys=True, separators=(",", ":")).encode()
+    ).hexdigest()
+    return f"cl-{digest[:32]}"
 
 
 def _naukri_locations(item: dict[str, Any]) -> list[object]:
@@ -289,7 +320,7 @@ def _utc_today() -> datetime:
 
 def wellfound_input(query: SourceQuery) -> dict[str, Any]:
     titles, _ = _titles(query, 1)
-    since = (_utc_today() - timedelta(days=WELLFOUND_WINDOW_DAYS)).date()
+    since = query.since or (_utc_today() - timedelta(days=WELLFOUND_WINDOW_DAYS)).date()
     return _checked(
         {
             "query": titles[0] if titles else WELLFOUND_DEFAULT_QUERY,
