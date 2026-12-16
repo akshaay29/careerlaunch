@@ -58,6 +58,7 @@ from app.core.jobs import drain_time_left, enqueue, job_active, upsert_owner_sch
 from app.core.ops import record_audit, record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
+from app.modules.listings import description as descriptions
 from app.modules.listings import fingerprint as fingerprints
 from app.modules.listings import jobtype, levels, places, repo
 from app.modules.listings.models import Listing, ProviderRun
@@ -189,6 +190,8 @@ async def _upsert(
     found = levels.extract(
         draft.title, draft.description, seniority=draft.seniority, job_type=job_type
     )
+    # spec-feed-ux: the bounded display text (a LinkedIn excerpt; none for manual Listings).
+    kept = descriptions.bound_description(draft.source, draft.description)
     try:
         if await _draft_blocked(session, draft):
             raise ListingBlockedError
@@ -230,8 +233,10 @@ async def _upsert(
             experience_min_years=found.experience_min_years,
             experience_max_years=found.experience_max_years,
             eligible_batches=found.eligible_batches,
+            kept_description=kept.text if kept is not None else None,
+            description_trimmed=kept.trimmed if kept is not None else None,
         )
-        lower = [c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank]
+        lower =[c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank]
         if lower and result.visibility_owner_id is None:
             # This copy outranks the others: they leave the feed (a pinned one stays).
             await repo.supersede(session, lower)
@@ -264,8 +269,9 @@ async def ingest_draft(
     when the row is visible to the collector. ``collect_and_ingest`` stores its drafts
     without per-draft events and publishes one batched event instead.
 
-    The description is passed to Postgres only as a bind parameter and is never stored or
-    logged.
+    The full description is passed to Postgres only as a bind parameter and is never stored
+    or logged; only its bounded display text is stored (spec-feed-ux,
+    :mod:`app.modules.listings.description`).
     """
     try:
         result = await _upsert(
@@ -654,11 +660,18 @@ async def source_state(session: AsyncSession, source_id: str) -> str:
 
 
 async def get_listing(
-    session: AsyncSession, actor_id: uuid.UUID, listing_id: uuid.UUID
+    session: AsyncSession,
+    actor_id: uuid.UUID,
+    listing_id: uuid.UUID,
+    *,
+    with_description: bool = False,
 ) -> BrowseItem:
     """One visible, unexpired Listing. Another Student's private Listing, an expired one and
-    an unknown id all raise :class:`NotFoundError` (AD-5)."""
-    row = await repo.get_visible(session, actor_id, listing_id)
+    an unknown id all raise :class:`NotFoundError` (AD-5). ``with_description`` also loads
+    its stored display description (spec-feed-ux)."""
+    row = await repo.get_visible(
+        session, actor_id, listing_id, with_description=with_description
+    )
     if row is None:
         raise NotFoundError(NOT_FOUND_DETAIL)
     return BrowseItem(row[0], row[1])

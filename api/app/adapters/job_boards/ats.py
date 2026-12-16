@@ -168,8 +168,13 @@ def map_lever(board: Board, payload: Any) -> list[Posting]:
         all_locations = categories.get("allLocations") or []
         remote = str(job.get("workplaceType") or "").casefold() == "remote"
         description = t.html_to_text(job.get("descriptionPlain") or job.get("description"))
-        extra = " ".join(
-            t.html_to_text(item.get("content"))
+        # Each list keeps its heading ("Requirements") so the stored description can find it.
+        extra = "\n\n".join(
+            "\n".join(
+                part
+                for part in (t.clean(item.get("text"), 200), t.html_to_text(item.get("content")))
+                if part
+            )
             for item in job.get("lists") or []
             if isinstance(item, dict)
         )
@@ -184,7 +189,7 @@ def map_lever(board: Board, payload: Any) -> list[Posting]:
             remote=remote,
             job_type=employment_job_type(categories.get("commitment"), title),
             posted_at=job.get("createdAt"),
-            description=f"{description}\n{extra}".strip()[: t.MAX_DESCRIPTION_CHARS],
+            description=f"{description}\n\n{extra}".strip()[: t.MAX_DESCRIPTION_CHARS],
         )
 
     return _mapped(payload, one)
@@ -312,8 +317,12 @@ def smartrecruiters_detail(payload: Any) -> tuple[str, str | None]:
         return "", None
     job_ad = payload.get("jobAd") if isinstance(payload.get("jobAd"), dict) else {}
     sections = job_ad.get("sections") if isinstance(job_ad.get("sections"), dict) else {}
+    # Each section keeps its title ("Qualifications") for the stored description.
     parts = [
-        t.html_to_text(section.get("text"))
+        "\n".join(
+            p for p in (t.clean(section.get("title"), 200), t.html_to_text(section.get("text")))
+            if p
+        )
         for key in ("jobDescription", "qualifications", "additionalInformation")
         if isinstance(section := sections.get(key), dict)
     ]

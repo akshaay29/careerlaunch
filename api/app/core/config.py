@@ -127,7 +127,9 @@ class Settings(BaseSettings):
     listing_unseen_days: int = Field(default=14, ge=7)
     listing_unseen_runs: int = Field(default=3, ge=1)
     listing_purge_grace_days: int = Field(default=30, ge=1)
-    listing_pool_cap: int = Field(default=30000, ge=1)
+    # spec-feed-ux: 20,000 (was 30,000). Measured 13.6 KB per Listing all in, plus up to
+    # 1.4 KB of stored description: 30k would pass the 80 % quota alert (≈ 470 MB of 500).
+    listing_pool_cap: int = Field(default=20000, ge=1)
     # Multi-source collection (spec-multi-source-collection): the System collects public
     # company career boards (ATS job-board APIs) and remote-job aggregators into the pool.
     # Kill switches: false makes the job record ``listings.collect_skipped`` and stop.
