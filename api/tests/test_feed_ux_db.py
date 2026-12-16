@@ -439,16 +439,22 @@ async def test_each_facet_equals_the_feed_with_that_filter(
         "SELECT fingerprint FROM app.listings WHERE source_job_id IN ('facet-7', 'facet-8')"
     )
     assert fp[0][0] is not None and fp[0][0] == fp[1][0]
-    base: dict[str, Any] = {"limit": 100, "show_below_threshold": str(below).lower()}
+    # The feed's page limit (50) is above the 8 Listings: one page is every card.
+    base: dict[str, Any] = {"limit": 50, "show_below_threshold": str(below).lower()}
+
+    async def facets_of(**params: Any) -> dict[str, Any]:
+        resp = await client.get(
+            FEED, params={**base, "include_facets": "true", **params}, headers=headers
+        )
+        assert resp.status_code == 200, resp.text
+        return resp.json()["facets"]
 
     async def cards(**params: Any) -> int:
         resp = await client.get(FEED, params={**base, **params}, headers=headers)
         assert resp.status_code == 200, resp.text
         return len(resp.json()["items"])
 
-    facets = (
-        await client.get(FEED, params={**base, "include_facets": "true"}, headers=headers)
-    ).json()["facets"]
+    facets = await facets_of()
     assert facets["total"] == await cards()
     kinds = _kind_sources()
     for kind, count in facets["source_kinds"].items():
@@ -462,14 +468,7 @@ async def test_each_facet_equals_the_feed_with_that_filter(
     assert facets["stated"] == await cards(hide_unstated_experience="true")
 
     # Under a selection, an OFF chip counts the selection plus that value.
-    selected = (
-        await client.get(
-            FEED,
-            params={**base, "include_facets": "true", "job_type": "internship",
-                    "source": kinds["linkedin"]},
-            headers=headers,
-        )
-    ).json()["facets"]  # fmt: skip
+    selected = await facets_of(job_type="internship", source=kinds["linkedin"])
     assert selected["job_types"]["full_time"] == await cards(
         job_type=["internship", "full_time"], source=kinds["linkedin"]
     )
