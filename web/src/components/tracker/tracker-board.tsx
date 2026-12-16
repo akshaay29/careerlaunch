@@ -76,6 +76,7 @@ import {
   shouldSettle,
   refreshDelay,
   withPendingMoves,
+  BOARD_COLUMN_MIN_HEIGHT_CLASS,
   BOARD_SCROLLER_CLASS,
   BOARD_TRUNCATED_MESSAGE,
   acceptingColumns,
@@ -446,6 +447,7 @@ function Column({
       aria-labelledby={headingId}
       className={cn(
         "flex w-[min(17.5rem,80vw)] shrink-0 snap-start flex-col gap-3 rounded-xl border bg-muted/40 p-3 transition-[opacity,background-color,border-color,box-shadow] duration-(--duration-base) ease-standard",
+        BOARD_COLUMN_MIN_HEIGHT_CLASS,
         active !== null && !accepting && "opacity-45",
         target && "border-dashed border-primary/50",
         target && isOver && "border-solid border-primary bg-accent ring-3 ring-primary/15",

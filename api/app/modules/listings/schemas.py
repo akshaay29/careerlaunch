@@ -9,7 +9,7 @@ from pydantic import BaseModel
 
 from app.core import skills
 from app.modules.listings import description as descriptions
-from app.ports.source_adapter import JobType
+from app.ports.source_adapter import ListingJobType
 
 if TYPE_CHECKING:
     from app.modules.listings.models import Listing
@@ -52,7 +52,7 @@ class ListingOut(BaseModel):
     title: str
     company: str
     location: str
-    job_type: JobType | None
+    job_type: ListingJobType | None
     posted_at: datetime | None
     deadline: date | None
     url: str | None

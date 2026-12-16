@@ -321,7 +321,7 @@ def _listing(*, source: str = "greenhouse", job_type: str | None = "full_time",
     listing = SimpleNamespace(
         id=uuid.uuid7(), source=source, job_type=job_type, location=location, title=title,
         experience_min_years=low, experience_max_years=None, eligible_batches=batches,
-        first_seen_at=BASE + timedelta(days=seen), fingerprint=fp, pin_count=0,
+        first_seen_at=BASE + timedelta(days=seen), fingerprint=fp, pin_count=0, senior_title=None,
     )
     return listings_service.BrowseItem(listing, "label")  # type: ignore[arg-type]
 

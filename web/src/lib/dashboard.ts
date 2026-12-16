@@ -286,3 +286,24 @@ export function refreshLines(
   } else next = blockInfo(status.blocking_reason, null, now)?.message ?? "A refresh can't start right now.";
   return { lastRun, result, next };
 }
+
+// --------------------------------------------------------------------------- new jobs (fresher polish)
+
+/** Where "N new jobs since your last visit" goes: the feed's "New only" (`/feed?new=1`). */
+export const NEW_JOBS_HREF = `${FEED_PATH}?new=1`;
+/** While scores are being recomputed after a refresh, the count is read again this often, at
+ * most this many times (about a minute). */
+export const NEW_COUNT_POLL_MS = 5000;
+export const NEW_COUNT_MAX_POLLS = 12;
+
+/** "1 new job since your last visit" / "5 new jobs from this refresh". */
+export function newJobsText(count: number, since: "visit" | "refresh"): string {
+  const jobs = count === 1 ? "1 new job" : `${count} new jobs`;
+  return since === "visit" ? `${jobs} since your last visit` : `${jobs} from this refresh`;
+}
+
+/** Whether to read the refresh's count again: its scores are still being computed and the
+ * polls are not used up. */
+export function shouldPollNewCount(scoring: boolean, polls: number): boolean {
+  return scoring && polls < NEW_COUNT_MAX_POLLS;
+}

@@ -504,7 +504,8 @@ async def test_upcoming_deadlines_within_the_window_soonest_first(
     items = resp.json()["items"]
     assert [i["id"] for i in items] == [applied_today, in_3, in_10]
     first = items[0]
-    assert set(first) == {"id", "title", "company", "status", "deadline", "days_left", "in_pool"}
+    assert set(first) == {"id", "title", "company", "status", "deadline", "days_left", "in_pool",
+                          "kind"}
     assert first["days_left"] == 0 and first["status"] == "applied" and first["in_pool"] is True
     assert [i["days_left"] for i in items] == [0, 3, 10]
 

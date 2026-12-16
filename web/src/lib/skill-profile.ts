@@ -22,13 +22,77 @@ const CID = /\(cid:\d+\)/g;
 const INVISIBLE = /[­​-‍⁠﻿]/g;
 const ODD_SPACE = /[^\S\n]+/g;
 
+// spec-fresher-polish: words a PDF glued together ("RelevantCoursework", "DataStructures") are
+// split where a lower-case letter meets a capitalised word, in words of at least this many
+// letters, except these names spelled that way on purpose. An acronym after the boundary
+// ("PostgreSQL", "FastAPI", "iOS", "macOS") is never a split point, so those need no entry; nor
+// is a single letter before it ("eCommerce", "eLearning") or "Js" after it ("NodeJs").
+const GLUED_MIN_LETTERS = 9;
+const CAMEL_BRANDS = new Set(
+  [
+    "JavaScript", "TypeScript", "CoffeeScript", "GitHub", "GitLab", "LinkedIn", "TensorFlow",
+    "WordPress", "PowerPoint", "PowerShell", "HackerRank", "HackerEarth", "LeetCode", "CodeChef",
+    "CodeForces", "GeeksforGeeks", "CloudFormation", "SolidWorks", "ElasticSearch", "SharePoint",
+    "QuickBooks", "OneDrive", "BitBucket", "JetBrains", "PyCharm", "WebStorm", "PhpStorm",
+    "ClickHouse", "SageMaker", "MapReduce", "BigQuery", "LangChain", "LlamaIndex", "HuggingFace",
+    "PlayStation", "YouTube", "DevOps", "PyTorch", "NumPy", "SciPy", "OpenShift", "FireStore",
+    "FireBase", "DataGrip", "PagerDuty", "ServiceNow", "SalesForce", "HubSpot", "MailChimp",
+    "NetBeans", "VirtualBox", "DigitalOcean", "CodeIgniter", "SonarQube", "WebSocket",
+    "WebSockets", "WhatsApp", "MacBook", "DeepMind", "TradingView", "SpringSource",
+    "BrowserStack", "CloudWatch", "PowerApps", "AppDynamics", "InterviewBit", "OpenStreetMap",
+    "FreeCodeCamp", "SnowFlake", "CloudFlare", "BootStrap", "McDonalds",
+  ].map((name) => name.toLowerCase()),
+);
+const LETTER_RUN = /\p{L}+/gu;
+const CAMEL_SPLIT = /(?<=\p{Ll})(?=\p{Lu}\p{Ll})/u;
+
+/** One glued word split into its words (brands kept whole); unchanged when short. */
+function splitGlued(word: string): string {
+  if ([...word].length < GLUED_MIN_LETTERS) return word;
+  const parts: string[] = [];
+  for (const part of word.split(CAMEL_SPLIT)) {
+    const previous = parts.at(-1);
+    // "eCommerce", "eLearning" (one letter before) and "NodeJs" ("Js" after) stay glued.
+    if (previous !== undefined && ([...previous].length === 1 || /^js$/i.test(part))) {
+      parts[parts.length - 1] = previous + part;
+    } else {
+      parts.push(part);
+    }
+  }
+  if (parts.length === 1) return word;
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i += 1) {
+    // Re-join parts that spell a brand ("Learned" + "Java" + "Script" -> "Learned JavaScript").
+    let joined = false;
+    for (let n = 3; n >= 2 && !joined; n -= 1) {
+      const candidate = parts.slice(i, i + n).join("");
+      if (i + n <= parts.length && CAMEL_BRANDS.has(candidate.toLowerCase())) {
+        out.push(candidate);
+        i += n - 1;
+        joined = true;
+      }
+    }
+    if (!joined) out.push(parts[i]);
+  }
+  if (CAMEL_BRANDS.has(word.toLowerCase())) return word;
+  return out.join(" ");
+}
+
+/** Words glued by a PDF ("RelevantCoursework: DataStructures") split back apart. */
+export function splitGluedWords(text: string): string {
+  return text.replace(LETTER_RUN, splitGlued);
+}
+
 /** One Education or Experience entry as shown: glyph codes and invisible characters removed,
- * runs of spaces collapsed, each line trimmed, blank lines dropped. */
+ * glued words split ({@link splitGluedWords}), runs of spaces collapsed, each line trimmed,
+ * blank lines dropped. */
 export function cleanResumeText(entry: string): string {
-  return entry
-    .replace(CID_AT_LINE_START, "• ")
-    .replace(CID, "")
-    .replace(INVISIBLE, "")
+  return splitGluedWords(
+    entry
+      .replace(CID_AT_LINE_START, "• ")
+      .replace(CID, "")
+      .replace(INVISIBLE, ""),
+  )
     .replace(ODD_SPACE, " ")
     .split("\n")
     .map((line) => line.trim())

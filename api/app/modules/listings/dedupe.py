@@ -36,11 +36,42 @@ _applications = table("applications", column("owner_id"), column("listing_id"))
 _NON_WORD = re.compile(r"[^0-9a-z]+")
 
 
+# spec-fresher-polish: pure alternative spellings of one city, rewritten to the canonical name
+# in the same-Source key ("bangalore, India" and "bengaluru, India" are one place). Satellite
+# towns, Secunderabad and NCR are separate places and are never rewritten. Applied in this
+# order, whole words only, by both twins.
+CITY_ALIASES: tuple[tuple[str, str], ...] = (
+    ("bangalore", "bengaluru"),
+    ("bombay", "mumbai"),
+    ("madras", "chennai"),
+    ("calcutta", "kolkata"),
+    ("gurgaon", "gurugram"),
+    ("cochin", "kochi"),
+    ("trivandrum", "thiruvananthapuram"),
+    ("mysore", "mysuru"),
+    ("mangalore", "mangaluru"),
+    ("vizag", "visakhapatnam"),
+    ("baroda", "vadodara"),
+    ("pondicherry", "puducherry"),
+    ("new delhi", "delhi"),
+)
+# Whole words of the folded key (ASCII letters and digits): lookarounds, so two aliases in a
+# row ("bangalore bangalore") both change; the SQL twin uses \m...\M.
+_ALIAS_PATTERNS = tuple(
+    (re.compile(rf"(?<![a-z0-9]){alias}(?![a-z0-9])"), canonical)
+    for alias, canonical in CITY_ALIASES
+)
+
+
 def location_key(location: str) -> str:
     """A location folded for the same-Source rule: lower-cased, every run of characters
-    other than ASCII letters and digits one space, trimmed. ASCII on purpose: its SQL twin
+    other than ASCII letters and digits one space, trimmed, and each city alias of
+    :data:`CITY_ALIASES` rewritten to its canonical name. ASCII on purpose: its SQL twin
     (:func:`_location_sql`) then gives the same key whatever the database's collation."""
-    return _NON_WORD.sub(" ", (location or "").lower()).strip()
+    key = _NON_WORD.sub(" ", (location or "").lower()).strip()
+    for pattern, replacement in _ALIAS_PATTERNS:
+        key = pattern.sub(replacement, key)
+    return key
 
 
 def bucket_of(fingerprint: str | None) -> str:
@@ -67,8 +98,12 @@ def same_posting(
 
 
 def _location_sql(listing: Any) -> Any:
-    # The SQL twin of location_key.
-    return func.btrim(func.regexp_replace(func.lower(listing.location), "[^0-9a-z]+", " ", "g"))
+    # The SQL twin of location_key: the same fold, then the same alias rewrites in order
+    # (Postgres' "g" flag replaces non-overlapping matches left to right, as re.sub does).
+    key = func.btrim(func.regexp_replace(func.lower(listing.location), "[^0-9a-z]+", " ", "g"))
+    for alias, canonical in CITY_ALIASES:
+        key = func.regexp_replace(key, rf"\m{alias}\M", canonical, "g")
+    return key
 
 
 def same_posting_sql(other: Any, listing: Any) -> Any:
@@ -118,6 +153,7 @@ def viewer_pinned_ids_query(viewer_id: uuid.UUID, listing_ids: list[uuid.UUID]) 
 
 
 __all__ = [
+    "CITY_ALIASES",
     "COARSE_BUCKETS",
     "bucket_of",
     "location_key",

@@ -73,6 +73,7 @@ from app.ports.source_adapter import (
     MAX_SENIORITY_CHARS,
     MAX_TITLE_CHARS,
     JobType,
+    ListingJobType,
     ListingDraft,
     SourceQuery,
 )
@@ -314,7 +315,7 @@ def _when(value: Any) -> datetime | None:
     return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
-def _job_type(value: Any) -> JobType | None:
+def _job_type(value: Any) -> ListingJobType | None:
     if isinstance(value, list):
         value = next((v for v in value if isinstance(v, str)), None)
     if not isinstance(value, str):
@@ -324,6 +325,8 @@ def _job_type(value: Any) -> JobType | None:
         return "internship"
     if key in ("full_time", "fulltime"):
         return "full_time"
+    if key in ("contract", "contractor", "temporary_contract"):
+        return "contract"
     return None
 
 

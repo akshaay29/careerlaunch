@@ -1,13 +1,65 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { RefreshCw, Sparkles } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
 
-import type { RefreshStatus } from "@/api";
+import { type RefreshStatus, getFeedNewCount } from "@/api";
+import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
 import { RefreshButton } from "@/components/feed/refresh-button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { COUNTDOWN_TICK_MS } from "@/lib/refresh";
-import { refreshLines } from "@/lib/dashboard";
+import {
+  FEED_PATH,
+  NEW_COUNT_POLL_MS,
+  newJobsText,
+  refreshLines,
+  shouldPollNewCount,
+} from "@/lib/dashboard";
+
+/**
+ * spec-fresher-polish: "N new jobs from this refresh" once a refresh followed here succeeds
+ * (the feed-refresh token moves): the feed's cards first collected or first scored after the
+ * run started. While the scores are still being computed the count is read again every 5 s,
+ * for about a minute.
+ */
+function useRefreshNewCount(status: RefreshStatus | null | undefined): number | null {
+  const { token } = useFeedRefresh();
+  const [count, setCount] = useState<{ token: number; value: number } | null>(null);
+  const since = status?.state === "succeeded" ? (status.started_at ?? null) : null;
+  const sinceRef = useRef(since);
+  useEffect(() => {
+    sinceRef.current = since;
+  }, [since]);
+  useEffect(() => {
+    if (token === 0) return;
+    let active = true;
+    let timer: number | null = null;
+    let polls = 0;
+    async function read() {
+      const at = sinceRef.current;
+      if (!active || !at) return;
+      try {
+        const { data } = await getFeedNewCount({ query: { since: at } });
+        if (!active || !data) return;
+        setCount({ token, value: data.count });
+        polls += 1;
+        if (shouldPollNewCount(data.scoring, polls)) {
+          timer = window.setTimeout(() => void read(), NEW_COUNT_POLL_MS);
+        }
+      } catch {
+        // No count line: the Result row still says how many Listings came in.
+      }
+    }
+    // The status that says "succeeded" lands with the token; read once it is applied.
+    timer = window.setTimeout(() => void read(), 0);
+    return () => {
+      active = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [token]);
+  return count !== null && count.token === token ? count.value : null;
+}
 
 import { DashboardCard } from "./dashboard-card";
 
@@ -33,6 +85,7 @@ export function RefreshCard() {
   }
 
   const lines = status ? refreshLines(status, now) : null;
+  const fresh = useRefreshNewCount(status);
   return (
     <DashboardCard title="Fresh jobs" icon={RefreshCw} testId="dashboard-refresh">
       <p className="text-sm text-muted-foreground">
@@ -58,8 +111,17 @@ export function RefreshCard() {
           <dd>{lines.next}</dd>
         </dl>
       ) : null}
+      {fresh !== null ? (
+        <p role="status" className="flex items-center gap-1.5 text-sm font-medium" data-testid="dashboard-refresh-new">
+          <Sparkles className="size-4 text-primary" aria-hidden="true" />
+          <Link href={`${FEED_PATH}?sort=newest`} className="underline-offset-4 hover:underline">
+            {newJobsText(fresh, "refresh")}
+          </Link>
+        </p>
+      ) : null}
       <div className="mt-auto">
-        <RefreshButton onStatus={onStatus} />
+        {/* The "Next" row says when the next refresh may start: the button does not repeat it. */}
+        <RefreshButton onStatus={onStatus} hideCooldown />
       </div>
     </DashboardCard>
   );

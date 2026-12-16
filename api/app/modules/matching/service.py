@@ -44,12 +44,17 @@ from app.core.events import (
 )
 from app.core.jobs import DEFAULT_QUEUE, PRIORITY_QUEUE, enqueue, job_pending
 from app.core.ops import record_event, record_event_once
-from app.modules.listings import dedupe, places
+from app.modules.listings import dedupe, jobtype, places
 from app.modules.listings import fingerprint as fingerprints
 from app.modules.listings import service as listings_service
 from app.modules.matching import repo
 from app.modules.matching.schemas import MatchSource, ScoreBreakdown
-from app.modules.matching.scoring import ScoringListing, ScoringProfile, score
+from app.modules.matching.scoring import (
+    OLD_POSTING_DAYS,
+    ScoringListing,
+    ScoringProfile,
+    score,
+)
 from app.modules.matching.tasks import RECOMPUTE
 from app.modules.matching.weights import ALGO_VERSION, current_weights
 from app.modules.profile import service as profile_service
@@ -138,6 +143,7 @@ def build_profile(
         batch_year=preferences.batch_year if preferences is not None else None,
         batch_filter=bool(getattr(preferences, "batch_filter", False)),
         inferred_level_years=inferred_level_years(preferences, day),
+        today=day,
     )
 
 
@@ -158,6 +164,8 @@ def _scoring_listing(listing: listings_service.ScoringInput) -> ScoringListing:
         experience_min_years=listing.experience_min_years,
         eligible_batches=frozenset(listing.eligible_batches),
         job_type=listing.job_type,
+        company=listing.company,
+        age_basis=listing.age_basis,
     )
 
 
@@ -375,7 +383,9 @@ async def rescore_outdated() -> int:
     * every Student with a stored score of an older algorithm than :data:`ALGO_VERSION`
       (one ``EXISTS`` probe when there is none);
     * every Student whose stored scores carry the inferred-Fresher bonus that no longer
-      holds (the graduation year fell out of range at the IST year rollover).
+      holds (the graduation year fell out of range at the IST year rollover);
+    * (spec-fresher-polish) every Student with a stored score above 0 of a Listing now
+      posted more than 90 days ago whose breakdown has no old-posting penalty yet.
 
     While the quality backfill still has Listings to refine it does nothing: their job types
     may still change, and scoring now would score everyone twice. A Student whose job is
@@ -386,6 +396,12 @@ async def rescore_outdated() -> int:
         owners = set(await repo.owners_with_older_scores(session, ALGO_VERSION))
         recent_year = inference_today().year - RECENT_GRADUATE_YEARS
         owners.update(await repo.owners_with_lapsed_inference(session, recent_year))
+        # spec-fresher-polish: scores that aged past the old-posting rule since stored.
+        owners.update(
+            await repo.owners_with_unaged_scores(
+                session, algo_version=ALGO_VERSION, days=OLD_POSTING_DAYS
+            )
+        )
         marked = await mark_stale(
             session, owner_ids=sorted(owners), reason=RESCORE_REASON, priority=False
         )
@@ -766,6 +782,8 @@ def location_matches(location: str | None, term: str) -> bool:
 def _level_matches(item: listings_service.BrowseItem, filters: FeedFilters) -> bool:
     """The Python twin of the SQL experience and batch filters."""
     listing = item.listing
+    if repo.hides_senior(filters.max_experience_years) and listing.senior_title is True:
+        return False
     low = listing.experience_min_years
     if low is None and filters.hide_unstated_experience:
         return False
@@ -797,7 +815,7 @@ def matches_filters(
     provisional feed's scored set and the facet counts. ``first_scored``: the score rows'
     ``first_scored_at`` by Listing id (the "new since" filter)."""
     listing = item.listing
-    if filters.job_types and listing.job_type not in filters.job_types:
+    if filters.job_types and listing.job_type not in jobtype.with_contract(filters.job_types):
         return False
     if filters.location and not location_matches(listing.location, filters.location):
         return False
@@ -807,6 +825,11 @@ def matches_filters(
         return False
     if filters.new_since is not None and not new_at(item, first_scored) > filters.new_since:
         return False
+    if filters.keyword:
+        if filters.keyword_ids is None:
+            raise ValueError("keyword_ids must be loaded for the Python twin")
+        if listing.id not in filters.keyword_ids:
+            return False
     return not filters.remote or any(
         _contains(text, word)
         for word in repo.REMOTE_WORDS
@@ -1009,6 +1032,17 @@ async def record_feed_visit(session: AsyncSession, owner_id: uuid.UUID) -> datet
     )
 
 
+async def _with_keyword_ids(
+    session: AsyncSession, filters: FeedFilters, listing_ids: list[uuid.UUID]
+) -> FeedFilters:
+    """``filters`` with the ids of ``listing_ids`` matching its keyword loaded for the
+    Python twin (unchanged without a keyword)."""
+    if not filters.keyword:
+        return filters
+    ids = await repo.keyword_matches(session, listing_ids, filters.keyword)
+    return dataclasses.replace(filters, keyword_ids=ids)
+
+
 async def _sources_by_kind(session: AsyncSession) -> dict[str, tuple[str, ...]]:
     kinds: dict[str, list[str]] = {}
     for source in await listings_service.list_sources(session):
@@ -1157,7 +1191,7 @@ async def feed(
             facets = feed_facets(
                 items,
                 {listing.id: value for listing, _, value, _ in stored},
-                filters,
+                await _with_keyword_ids(session, filters, [i.listing.id for i in items]),
                 min_score=min_score,
                 pinned=await repo.viewer_pinned_ids(
                     session, owner_id, [listing.id for listing, _, _, _ in stored]
@@ -1194,6 +1228,10 @@ async def feed(
         c.listing_id: score(profile, _scoring_listing(c.scoring), weights)[0] for c in candidates
     }
     visible = await listings_service.visible_items(session, owner_id, scored)
+    # spec-fresher-polish: never a Listing the Student marked "Not interested".
+    hidden_ids = await repo.hidden_postings(session, owner_id, [i.listing.id for i in visible])
+    visible = [item for item in visible if item.listing.id not in hidden_ids]
+    filters = await _with_keyword_ids(session, filters, [i.listing.id for i in visible])
     matching = [item for item in visible if matches_filters(item, filters)]
     # One card per duplicate posting (spec-feed-quality), as the stored feed does.
     pinned = await repo.viewer_pinned_ids(
@@ -1258,3 +1296,87 @@ async def feed(
         ),
         facets_approximate=want_facets,
     )
+
+
+# --------------------------------------------------------------------------- spec-fresher-polish
+
+# "Hidden jobs" in Settings lists at most this many (newest first).
+MAX_HIDDEN_LISTED = 200
+
+
+async def hide_listing(session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID) -> None:
+    """Mark a Listing the Student can see "Not interested" (idempotent). The shared Listing
+    is never changed. An unknown, expired or someone else's private Listing is a
+    :class:`NotFoundError`. Never commits."""
+    await listings_service.get_listing(session, owner_id, listing_id)
+    await repo.dismiss(session, owner_id, listing_id)
+
+
+async def unhide_listing(
+    session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID
+) -> None:
+    """Show a hidden Listing again (idempotent for a Listing the Student can see, or one they
+    hid that has since expired). Anything else is a :class:`NotFoundError`, so another
+    Student's private Listing tells nothing. Never commits."""
+    if not await repo.dismissed_ids(session, owner_id, [listing_id]):
+        await listings_service.get_listing(session, owner_id, listing_id)
+        return
+    await repo.undismiss(session, owner_id, listing_id)
+
+
+@dataclass(frozen=True)
+class HiddenListing:
+    listing_id: uuid.UUID
+    title: str
+    company: str
+    hidden_at: datetime
+
+
+async def hidden_listings(session: AsyncSession, owner_id: uuid.UUID) -> list[HiddenListing]:
+    """The Student's hidden Listings, newest first, at most :data:`MAX_HIDDEN_LISTED`."""
+    rows = await repo.dismissed_listings(session, owner_id, limit=MAX_HIDDEN_LISTED)
+    return [HiddenListing(*row) for row in rows]
+
+
+@dataclass(frozen=True)
+class NewCount:
+    """How many cards of the Student's feed (at the threshold, the Preferences' level
+    filters, hidden jobs left out) are new since ``since``; ``scoring``: their scores are
+    being recomputed (a count read now may still grow)."""
+
+    count: int
+    since: datetime | None
+    scoring: bool
+
+
+async def new_count(
+    session: AsyncSession, owner_id: uuid.UUID, *, since: datetime | None = None
+) -> NewCount:
+    """The dashboard's "N new jobs" (spec-fresher-polish). Without ``since``: since the
+    baseline the next feed visit will use (the last visit when it was more than 30 minutes
+    ago, else the current session's baseline), so ``/feed?new=1`` shows the same cards; 0
+    before any visit. With ``since`` (a refresh run's start): the cards new since then. New
+    means ``GREATEST(first_seen_at, first_scored_at)`` after it, as the feed's badges."""
+    skill_profile = await profile_service.get_skill_profile(session, owner_id)
+    preferences = await profile_service.get_preferences(session, owner_id)
+    if not has_scoring_setup(skill_profile, preferences):
+        return NewCount(0, None, False)
+    state = await repo.get_state(session, owner_id)
+    scoring = state is not None and state.scores_stale_since is not None and (
+        state.last_computed_at is None or state.last_computed_at < state.scores_stale_since
+    )
+    if since is None:
+        last, baseline, now = await repo.feed_last_visit(session, owner_id)
+        if last is None:
+            return NewCount(0, None, scoring)
+        since = last if now - last > FEED_VISIT_GAP else (baseline or last)
+    threshold = (
+        int(preferences.threshold)
+        if preferences is not None and preferences.threshold is not None
+        else DEFAULT_THRESHOLD
+    )
+    filters = dataclasses.replace(
+        with_level(NO_FILTERS, level_filter(preferences, NO_OVERRIDES)), new_since=since
+    )
+    count = await repo.count_shown(session, owner_id, min_score=threshold, filters=filters)
+    return NewCount(count, since, scoring)

@@ -327,6 +327,8 @@ async def deadline_candidates(
             or_(
                 Application.listing_id.is_not(None),
                 Application.deadline.between(first, last),
+                Application.personal_deadline.between(first, last),
+                Application.follow_up_on.between(first, last),
             ),
         )
         .order_by(Application.created_at.desc(), Application.id.desc())

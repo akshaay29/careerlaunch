@@ -41,6 +41,9 @@ SOURCE_ID_PATTERN = r"^[a-z][a-z0-9_]{0,31}$"
 MANUAL_SOURCE = "manual"
 
 JobType = Literal["internship", "full_time"]
+# What a stored Listing may be (spec-fresher-polish adds ``contract``; a Student's own job and
+# the Preferences still choose between the first two).
+ListingJobType = Literal["internship", "full_time", "contract"]
 
 # Same rule as the web's ``safeExternalUrl``: no control characters, whitespace or backslash.
 _URL_UNSAFE = re.compile(r"[\x00-\x1f\x7f\s\\]")
@@ -106,7 +109,7 @@ class ListingDraft(BaseModel):
     title: Title
     company_raw: Company = ""
     location_raw: Location = ""
-    job_type: JobType | None = None
+    job_type: ListingJobType | None = None
     description: Description = Field(default="", repr=False)
     posted_at: datetime | None = None
     deadline: date | None = None

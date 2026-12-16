@@ -1,7 +1,9 @@
 // Always runs after the suite: restores the Preferences recorded by auth.setup.ts and deletes
 // every Application the suite created (and any leftover throwaway, matched by its company AND
 // title prefix), then any leftover manual Listing of those throwaways (found in the owner's
-// own list of manual Listings, expired ones too) through DELETE /api/v1/listings/{id}. Logs in afresh (the suite's own session may have been logged out). Writes
+// own list of manual Listings, expired ones too) through DELETE /api/v1/listings/{id}, and shows
+// again every job the suite marked "Not interested" (DELETE /api/v1/feed/hidden/{id}), checking
+// none is still hidden. Logs in afresh (the suite's own session may have been logged out). Writes
 // what it did to CLEANUP_REPORT_FILE.
 import fs from "node:fs";
 
@@ -10,12 +12,13 @@ import { type APIRequestContext, type FullConfig, chromium } from "@playwright/t
 import { accessTokenFrom, apiWithToken, uiLogin } from "./support/auth";
 import {
   CLEANUP_REPORT_FILE,
+  HIDDEN_JOBS_FILE,
   PREFS_BEFORE_FILE,
   SAVED_LISTINGS_FILE,
   THROWAWAY_COMPANY,
   THROWAWAY_TITLE_PREFIX,
 } from "./support/paths";
-import { readCreated, readSavedListings } from "./support/throwaway";
+import { readCreated, readHiddenJobs, readSavedListings } from "./support/throwaway";
 
 const PREF_FIELDS = [
   "role_titles",
@@ -165,6 +168,23 @@ export default async function globalTeardown(config: FullConfig) {
       }
       report.createdStillPresent = stillThere;
       report.createdApplications = readCreated();
+
+      // ---- Jobs the suite marked "Not interested": shown again, then checked.
+      const hiddenJobs = readHiddenJobs();
+      const unhidden: Record<string, number> = {};
+      for (const id of hiddenJobs) {
+        unhidden[id] = (await api.delete(`/api/v1/feed/hidden/${id}`)).status();
+      }
+      report.hiddenJobsUnhidden = unhidden;
+      const hiddenNow = await api.get("/api/v1/feed/hidden");
+      if (hiddenNow.ok()) {
+        const items = ((await hiddenNow.json()) as { items: { listing_id: string }[] }).items;
+        const left = items.map((i) => i.listing_id).filter((id) => hiddenJobs.includes(id));
+        report.hiddenJobsStillHidden = left;
+        if (left.length === 0) fs.rmSync(HIDDEN_JOBS_FILE, { force: true });
+      } else {
+        report.hiddenJobsStillHidden = `list ${hiddenNow.status()}`;
+      }
 
       // ---- Leftover manual Listings ("Add external job" entries with no Application left).
       // Deleting an Application deletes its manual Listing, so this normally finds nothing.

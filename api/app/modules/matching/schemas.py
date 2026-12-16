@@ -42,11 +42,19 @@ class ScoreAdjustment(BaseModel):
     * ``batch``: the Listing is open to ``eligible_batches`` only, which leave out my
       graduation year ``batch_year`` (15 points with my batch filter on; with it off an
       ``info`` line worth 0 points).
+    * ``seniority`` (algo 4): the title says ``title_marker`` ("Senior", "Lead", "II"...) and
+      my level ``student_max_years`` is Fresher or up to 1 year (15 points).
+    * ``unstated_experience`` (algo 4): my experience is Fresher or up to 1 year
+      (``student_max_years``) and the Listing states none and is not an internship (5 points).
+    * ``old_posting`` (algo 4): posted (or first seen) ``age_days`` days ago, more than 90
+      (10 points): it may be closed.
 
     A penalty (``points`` 0 or negative) never takes the score below 0, so it may be smaller
     than the rule says; one cut to nothing is left out. Only ``info`` lines have 0 points."""
 
-    name: Literal["level_fit", "experience", "batch"]
+    name: Literal[
+        "level_fit", "experience", "batch", "seniority", "unstated_experience", "old_posting"
+    ]
     points: int = Field(ge=-100, le=100)
     info: bool = False
     listing_min_years: int | None = None
@@ -55,6 +63,8 @@ class ScoreAdjustment(BaseModel):
     batch_year: int | None = None
     inferred: bool = False
     internship: bool = False
+    title_marker: str | None = None
+    age_days: int | None = None
 
     @model_validator(mode="after")
     def _only_level_fit_adds(self) -> "ScoreAdjustment":
@@ -230,3 +240,30 @@ class Feed(BaseModel):
     new_since: datetime | None = None
     facets: FeedFacets | None = None
     facets_approximate: bool = False
+
+
+class FeedNewCount(BaseModel):
+    """How many jobs of my feed are new (spec-fresher-polish): cards at my threshold, with
+    my Preferences' level filters, not hidden, first collected or first scored for me after
+    ``since`` (null: no feed visit yet, ``count`` 0). ``scoring``: my scores are being
+    recomputed, so the count may still grow."""
+
+    count: int = Field(ge=0)
+    since: datetime | None
+    scoring: bool
+
+
+class HiddenJob(BaseModel):
+    """A job I marked "Not interested". ``title`` and ``company`` are scraped text: render
+    them as plain text."""
+
+    listing_id: uuid.UUID
+    title: str
+    company: str
+    hidden_at: datetime
+
+
+class HiddenJobs(BaseModel):
+    """My hidden jobs, most recently hidden first (at most 200)."""
+
+    items: list[HiddenJob]

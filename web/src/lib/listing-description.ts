@@ -12,7 +12,9 @@ export type DescriptionBlock =
   | { kind: "paragraph"; lines: string[] }
   | { kind: "list"; items: string[] };
 
-const BULLET = /^[•\-*·▪●◦‣∙]\s+/;
+// spec-fresher-polish: Lever's ". " and a nested list's "o " are bullets too (text stored
+// before the API cleaned them).
+const BULLET = /^(?:[•\-*·▪●◦‣∙.]|o)\s+/;
 const HEADING_MAX_CHARS = 70;
 
 function isBullet(line: string): boolean {
