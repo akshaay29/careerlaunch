@@ -339,3 +339,61 @@ export function mergeTrackerPages<T extends { id: string }>(shown: T[], next: T[
   const seen = new Set(shown.map((item) => item.id));
   return [...shown, ...next.filter((item) => !seen.has(item.id))];
 }
+
+// --------------------------------------------------------------------------- spec-fresher-polish
+
+export const BACK_TO_TRACKER_LABEL = "Back to Tracker";
+export const PERSONAL_DEADLINE_LABEL = "Your deadline";
+export const FOLLOW_UP_LABEL = "Follow up on";
+/** The API's limit for my own dates: at most this many years ahead. */
+export const PERSONAL_DATE_MAX_YEARS = 5;
+
+/** The latest personal date the API takes ("YYYY-MM-DD"): `today` plus 5 years (the API
+ * counts 5 × 366 days; the calendar 5 years is never past that). */
+export function maxPersonalDate(today: string): string {
+  if (!ISO_DATE.test(today)) return "";
+  const [y, m, d] = today.split("-");
+  return `${Number(y) + PERSONAL_DATE_MAX_YEARS}-${m}-${d === "29" && m === "02" ? "28" : d}`;
+}
+
+/** What the editor sends: an empty box clears the date (null). */
+export function personalDatesPayload(
+  deadline: string,
+  followUp: string,
+): { personal_deadline: string | null; follow_up_on: string | null } {
+  return { personal_deadline: deadline || null, follow_up_on: followUp || null };
+}
+
+/** Whether the boxes differ from what is saved. */
+export function personalDatesChanged(
+  saved: Pick<ApplicationOut, "personal_deadline" | "follow_up_on">,
+  deadline: string,
+  followUp: string,
+): boolean {
+  return (saved.personal_deadline ?? "") !== deadline || (saved.follow_up_on ?? "") !== followUp;
+}
+
+export type DeadlineKind = "listing" | "personal" | "follow_up";
+
+/** How an upcoming date is named on the dashboard: the job's own deadline, mine, or a
+ * follow-up. */
+export function deadlineKindLabel(kind: DeadlineKind): string {
+  if (kind === "personal") return "Your deadline";
+  if (kind === "follow_up") return "Follow up";
+  return "Apply by";
+}
+
+/** "Your deadline 20 Dec · Follow up 18 Dec" for a Tracker row (null with neither). */
+export function personalDatesLine(
+  application: Pick<ApplicationOut, "personal_deadline" | "follow_up_on">,
+  format: (value: string) => string | null,
+): string | null {
+  const parts: string[] = [];
+  if (application.personal_deadline) {
+    parts.push(`Your deadline ${format(application.personal_deadline) ?? application.personal_deadline}`);
+  }
+  if (application.follow_up_on) {
+    parts.push(`Follow up ${format(application.follow_up_on) ?? application.follow_up_on}`);
+  }
+  return parts.length ? parts.join(" · ") : null;
+}

@@ -51,7 +51,6 @@ import {
   type ApplicationStatus,
   type StatusAction,
   deleteConfirmText,
-  LISTINGS_PATH,
   MIN_APPLIED_ON,
   NOTES_MAX,
   NOT_AVAILABLE_NOTICE,
@@ -62,8 +61,10 @@ import {
   notesError,
   statusActions,
   statusLabel,
+  TRACKER_PATH,
 } from "@/lib/tracker";
 
+import { PersonalDates } from "./personal-dates";
 import { StatusBadge } from "./status-badge";
 
 const RESUME_PAGE = 50;
@@ -307,7 +308,8 @@ export function ApplicationView({ id }: { id: string }) {
       const { response } = await deleteApplication({ path: { application_id: id } });
       if (!mounted.current) return;
       if (response?.ok || response?.status === 404) {
-        router.push(LISTINGS_PATH);
+        // spec-fresher-polish: back to the Tracker, where the Application was.
+        router.push(TRACKER_PATH);
         return;
       }
       setMessage("Could not delete. Try again.");
@@ -561,6 +563,20 @@ export function ApplicationView({ id }: { id: string }) {
               </Select>
             </section>
           </div>
+          <section className="flex flex-col gap-2 border-t pt-5" aria-label="Your dates">
+            <PersonalDates
+              key={`${application.personal_deadline}|${application.follow_up_on}`}
+              application={application}
+              onSaved={(data) =>
+                setLoaded((prev) =>
+                  prev && prev.load.kind === "ok"
+                    ? { ...prev, load: { ...prev.load, application: data } }
+                    : prev,
+                )
+              }
+              onSignedOut={() => setLoad(failure(401))}
+            />
+          </section>
         </CardContent>
       </Card>
 
