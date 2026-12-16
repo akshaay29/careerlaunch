@@ -1,12 +1,21 @@
 // spec-fresher-polish (v1.0.13): two quick chip clicks both land, the keyword box, "Not
-// interested" with Undo (restored at once, and again in afterAll if a step failed), personal
-// dates on a throwaway Application, and the Tracker's back link. Nothing else is saved; no
-// feed visit is recorded (the suite's fixture strips `record_visit`).
+// interested" with Undo and Settings → Hidden jobs → Unhide (each hidden job is recorded before
+// the click, shown again by the test, by afterAll if a step failed, and by the global
+// teardown), personal dates on a throwaway Application (Tracker and dashboard), and the
+// Tracker's back link. Nothing else is saved; no feed visit is recorded (the suite's fixture
+// strips `record_visit`).
 import type { Page } from "@playwright/test";
 
 import { apiFor } from "./support/auth";
 import { expect, test } from "./support/fixtures";
-import { type Created, cleanupApp, createThrowaway } from "./support/throwaway";
+import {
+  type Created,
+  cleanupApp,
+  createThrowaway,
+  forgetHiddenJob,
+  readHiddenJobs,
+  recordHiddenJob,
+} from "./support/throwaway";
 import { isoDateIn } from "./support/ui";
 
 const API_PREFIX = "/api/v1";
@@ -25,17 +34,31 @@ async function feedReady(page: Page) {
   });
 }
 
+/** The first card of the feed (skips the test when there is none): its test id and id. */
+async function firstCard(page: Page): Promise<{ testId: string; id: string }> {
+  const card = page.locator('article[data-testid^="listing-"]').first();
+  await expect(card.or(page.getByTestId("feed-empty"))).toBeVisible({ timeout: 30_000 });
+  test.skip((await card.count()) === 0, "No card in the feed.");
+  const testId = (await card.getAttribute("data-testid"))!;
+  return { testId, id: testId.replace(/^listing-/, "") };
+}
+
 test.describe("feed", () => {
-  // A job hidden by a test whose Undo did not run is shown again here.
-  let hidden: string | null = null;
+  // Jobs a test hid and did not show again (a failed step) are shown again here; the global
+  // teardown tries again and checks.
   test.afterAll(async ({ browser }) => {
-    if (!hidden) return;
+    const left = readHiddenJobs();
+    if (left.length === 0) return;
     const context = await browser.newContext({ storageState: test.info().project.use.storageState });
     const page = await context.newPage();
     await page.goto("/dashboard");
     const api = await apiFor(context);
     try {
-      await api.delete(`${API_PREFIX}/feed/hidden/${hidden}`);
+      for (const id of left) {
+        const res = await api.delete(`${API_PREFIX}/feed/hidden/${id}`);
+        expect(res.status(), `unhide ${id}`).toBe(204);
+        forgetHiddenJob(id);
+      }
     } finally {
       await api.dispose();
       await context.close();
@@ -68,9 +91,14 @@ test.describe("feed", () => {
     await expect(box).toBeVisible();
     await box.fill("engineer");
     await expect(page).toHaveURL(/[?&]q=engineer/, { timeout: 15_000 });
-    await expect(
-      page.locator('article[data-testid^="listing-"]').first().or(page.getByTestId("feed-empty")),
-    ).toBeVisible({ timeout: 30_000 });
+    const cards = page.locator('article[data-testid^="listing-"]');
+    await expect(cards.first().or(page.getByTestId("feed-empty"))).toBeVisible({ timeout: 30_000 });
+    // The results match: "engineer" (a word prefix) is in each card's title, company or skills.
+    await expect(page.getByTestId("feed-refresh-error")).toHaveCount(0);
+    const shown = Math.min(await cards.count(), 5);
+    for (let i = 0; i < shown; i += 1) {
+      await expect(cards.nth(i)).toContainText(/engineer/i);
+    }
     // A reload keeps it.
     await page.reload();
     await expect(page.getByTestId("feed-query")).toHaveValue("engineer", { timeout: 30_000 });
@@ -79,18 +107,35 @@ test.describe("feed", () => {
   test("Not interested hides a card and Undo brings it back", async ({ page }) => {
     await page.goto("/feed?below=1&exp=any&unstated=show&batch=off");
     await feedReady(page);
-    const card = page.locator('article[data-testid^="listing-"]').first();
-    test.skip((await card.count()) === 0, "No card in the feed.");
-    const testId = (await card.getAttribute("data-testid"))!;
-    const id = testId.replace(/^listing-/, "");
-    hidden = id;
-    await card.getByTestId("not-interested").click();
+    const { testId, id } = await firstCard(page);
+    recordHiddenJob(id);
+    await page.getByTestId(testId).getByTestId("not-interested").click();
     await expect(page.getByTestId(testId)).toBeHidden({ timeout: 20_000 });
     const undo = page.getByTestId("not-interested-undo");
     await expect(undo).toBeVisible();
     await undo.click();
     await expect(page.getByTestId(testId)).toBeVisible({ timeout: 30_000 });
-    hidden = null;
+    forgetHiddenJob(id);
+  });
+
+  test("a hidden job is listed in Settings and Unhide brings it back", async ({ page }) => {
+    await page.goto("/feed?below=1&exp=any&unstated=show&batch=off");
+    await feedReady(page);
+    const { testId, id } = await firstCard(page);
+    recordHiddenJob(id);
+    await page.getByTestId(testId).getByTestId("not-interested").click();
+    await expect(page.getByTestId(testId)).toBeHidden({ timeout: 20_000 });
+
+    await page.goto("/settings/hidden-jobs");
+    const row = page.getByTestId(`hidden-job-${id}`);
+    await expect(row).toBeVisible({ timeout: 30_000 });
+    await row.getByTestId("hidden-job-unhide").click();
+    await expect(row).toBeHidden({ timeout: 20_000 });
+    await expect(page.getByText("is back in your feed")).toBeVisible();
+    forgetHiddenJob(id);
+
+    await page.goto("/feed?below=1&exp=any&unstated=show&batch=off");
+    await expect(page.getByTestId(testId)).toBeVisible({ timeout: 45_000 });
   });
 });
 
@@ -111,8 +156,9 @@ test.describe("tracker", () => {
     app = await createThrowaway(page, "dates");
     await expect(page.getByRole("link", { name: "Back to Tracker" })).toHaveAttribute("href", "/tracker");
     const dates = page.getByTestId(`personal-dates-${app.id}`);
-    await dates.getByTestId("personal-deadline").fill(isoDateIn(5));
-    await dates.getByTestId("follow-up-on").fill(isoDateIn(2));
+    // Today: first in the dashboard's short list.
+    await dates.getByTestId("personal-deadline").fill(isoDateIn(0));
+    await dates.getByTestId("follow-up-on").fill(isoDateIn(0));
     await dates.getByTestId("personal-dates-save").click();
     await expect(dates.getByTestId("personal-dates-save")).toBeDisabled({ timeout: 20_000 });
 
@@ -126,5 +172,14 @@ test.describe("tracker", () => {
     );
     const row = page.getByTestId(`application-${app.id}`);
     await expect(row.getByTestId("personal-dates-line")).toContainText("Your deadline");
+
+    await page.goto("/dashboard");
+    const card = page.getByTestId("dashboard-deadlines");
+    await expect(
+      card.getByTestId("dashboard-deadline-personal").filter({ hasText: app.title }),
+    ).toContainText("Your deadline", { timeout: 30_000 });
+    await expect(
+      card.getByTestId("dashboard-deadline-follow_up").filter({ hasText: app.title }),
+    ).toContainText("Follow up");
   });
 });
