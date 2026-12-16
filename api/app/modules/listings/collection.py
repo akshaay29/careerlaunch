@@ -17,6 +17,12 @@ System (``collected_by`` None).
   aggregator once, with its own pass row; an aggregator read less than
   ``AGGREGATOR_MIN_INTERVAL`` ago is skipped (a retried job does not hit it again).
 
+* :func:`collect_unstop` (``listings.collect_unstop``, spec-personal-sources): ONE read of
+  Unstop's public search per 12-hour slot, for every Student who turned Unstop on. The kept
+  postings (tech, open to freshers, not senior) are ingested PRIVATELY for each of those
+  Students (``service.ingest_drafts(..., private=True)``), filtered by their Preferences job
+  types, while the drain has time; the read keeps an ``unstop`` pass row (unseen expiry).
+
 Ops counts: ``listings.boards_collected`` per board job, ``listings.board_pass_finished`` per
 pass, and ``listings.aggregators_collected`` per aggregator. They hold boards ok/failed/
 disabled, postings fetched and kept, rejections by reason (``not_tech``, ``too_senior``,
@@ -52,7 +58,7 @@ from app.ports.job_board import (
     get_job_board_client,
     is_complete,
 )
-from app.ports.source_adapter import ListingDraft
+from app.ports.source_adapter import UNSTOP_SOURCE, ListingDraft
 
 logger = logging.getLogger("app.listings.collection")
 
@@ -60,6 +66,7 @@ SKIPPED_EVENT = "listings.collect_skipped"
 BOARDS_EVENT = "listings.boards_collected"
 PASS_FINISHED_EVENT = "listings.board_pass_finished"
 AGGREGATORS_EVENT = "listings.aggregators_collected"
+UNSTOP_EVENT = "listings.unstop_collected"
 
 # One board read, its detail calls included, never takes longer than this.
 BOARD_READ_TIMEOUT_SECONDS = 40.0
@@ -69,6 +76,11 @@ DETAIL_MARGIN_SECONDS = 5.0
 DRAIN_MARGIN_SECONDS = 15.0
 # An aggregator read more recently than this is skipped (the job runs every 12 h).
 AGGREGATOR_MIN_INTERVAL = timedelta(hours=11, minutes=30)
+# spec-personal-sources: Unstop is read at most once per 12-hour slot.
+UNSTOP_MIN_INTERVAL = timedelta(hours=11, minutes=30)
+# Students served by one Unstop job, and the drain time kept back for the last one.
+UNSTOP_MAX_OWNERS = 1000
+UNSTOP_OWNER_MARGIN_SECONDS = 20.0
 _PASS_NAMESPACE = uuid.UUID("0193a6c0-0000-7000-8000-000000000022")
 
 
@@ -461,3 +473,112 @@ async def collect_aggregators() -> list[AggregatorResult] | None:
                 await repo.finish_pass(session, pass_id)
                 await session.commit()
     return results
+
+
+@dataclass(frozen=True)
+class UnstopResult:
+    ok: bool
+    fetched: int = 0
+    kept: int = 0
+    owners: int = 0
+    ingested: int = 0
+
+
+async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | None:
+    """The ``listings.collect_unstop`` job (see the module docstring). Skipped (recorded in
+    ``listings.collect_skipped``) when the ``unstop`` Source is disabled, nobody has it on,
+    or its last read is under :data:`UNSTOP_MIN_INTERVAL` old. A failed read keeps a failed
+    pass row and ingests nothing. Students left when the drain runs short are counted
+    (``owners_deferred``) and served by the next slot."""
+    from app.modules.listings import personal, service
+    from app.modules.profile import service as profile_service
+
+    if UNSTOP_SOURCE not in await _enabled_sources((UNSTOP_SOURCE,)):
+        await _skip("source_disabled", UNSTOP_SOURCE)
+        return None
+    async with get_sessionmaker()() as session:
+        owners = await repo.personal_source_owners(
+            session, UNSTOP_SOURCE, limit=UNSTOP_MAX_OWNERS
+        )
+        last = await repo.last_pass_start(session, UNSTOP_SOURCE)
+    if not owners:
+        await _skip("no_students", UNSTOP_SOURCE)
+        return None
+    pass_id = pass_id or personal.unstop_pass_id(datetime.now(UTC))
+    async with get_sessionmaker()() as session:
+        retry = await repo.pass_exists(session, pass_id, UNSTOP_SOURCE)
+    if not retry and last is not None and datetime.now(UTC) - last < UNSTOP_MIN_INTERVAL:
+        await _skip("recent", UNSTOP_SOURCE)
+        return None
+    started = time.monotonic()
+    error: str | None = None
+    client = get_job_board_client()
+    try:
+        postings = await client.list_unstop()
+    except BoardFetchError as exc:
+        error, postings = exc.kind, []
+    except Exception:
+        logger.exception("unstop_read_crashed")
+        error, postings = "bad_payload", []
+    finally:
+        await client.aclose()
+    fetched = len(postings)
+    open_to_freshers = [p.draft for p in postings if p.entry_level]
+    postings.clear()
+    kept, rejected = personal.relevant(open_to_freshers, entry_level=True)
+    rejected["not_fresher"] = fetched - len(open_to_freshers)
+    async with get_sessionmaker()() as session:
+        await repo.pass_add(
+            session,
+            pass_id=pass_id,
+            source=UNSTOP_SOURCE,
+            ok_ids=[1] if error is None else [],
+            failed_ids=[1] if error is not None else [],
+        )
+        await session.commit()
+    served = ingested = deferred = 0
+    if error is None:
+        for index, owner_id in enumerate(owners):
+            left = drain_time_left()
+            if left is not None and left < UNSTOP_OWNER_MARGIN_SECONDS:
+                deferred = len(owners) - index
+                break
+            async with get_sessionmaker()() as session:
+                if not await repo.personal_source_enabled(session, owner_id, UNSTOP_SOURCE):
+                    continue
+                prefs = await profile_service.get_preferences(session, owner_id)
+                job_types = list(prefs.job_types) if prefs is not None else []
+                drafts = personal.private_drafts(
+                    owner_id, personal.for_job_types(kept, job_types)
+                )
+                counts = await service.ingest_drafts(
+                    session, drafts, collected_by=owner_id, private=True
+                )
+                await session.commit()
+            served += 1
+            ingested += counts.listings
+    async with get_sessionmaker()() as session:
+        await repo.finish_pass(session, pass_id)
+        await record_event(
+            session,
+            UNSTOP_EVENT,
+            entity_type=UNSTOP_SOURCE,
+            entity_id=pass_id,
+            counts={
+                "ok": int(error is None),
+                "fetched": fetched,
+                "kept": len(kept),
+                "not_fresher": rejected["not_fresher"],
+                "not_tech": rejected["not_tech"],
+                "too_senior": rejected["too_senior"],
+                "location": rejected["location"],
+                "owners": served,
+                "owners_deferred": deferred,
+                "ingested": ingested,
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            },
+        )
+        await session.commit()
+    if error is not None:
+        logger.warning("unstop_failed", extra={"kind": error})
+    return UnstopResult(error is None, fetched, len(kept), served, ingested)

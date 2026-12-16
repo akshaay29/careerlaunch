@@ -4,8 +4,9 @@ Browsing the shared Listing pool (FR-6, FR-7): a page of Listings visible to the
 (the pool plus their own private Listings), not expired, newest first; and one Listing by id
 (404 for anything not visible). Also the Student's collection usage (Story 2.4), and "Refresh
 now": ``POST /listings/refresh`` starts a collection run on the Student's own key now (the
-service commits its own short transactions), ``GET /listings/refresh`` is its status. Nothing
-else here commits.
+service commits its own short transactions), ``GET /listings/refresh`` is its status.
+``PUT /personal-sources/{source}`` (spec-personal-sources) commits the Student's toggle.
+Nothing else here commits.
 """
 
 import uuid
@@ -17,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import Actor, current_actor
 from app.core.clock import utcnow
 from app.core.db import get_session
-from app.modules.listings import service
+from app.modules.listings import personal, service
 from app.modules.listings.schemas import (
     ListingDetail,
     ListingList,
@@ -25,6 +26,10 @@ from app.modules.listings.schemas import (
     ListingSearchResults,
     ManualListingList,
     ManualListingOut,
+    PersonalSourceId,
+    PersonalSourceList,
+    PersonalSourceOut,
+    PersonalSourceUpdate,
     ProviderUsage,
     ProviderUsageCaps,
     ProviderUsageMonth,
@@ -240,6 +245,7 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
         runs=[
             ProviderUsageRun(
                 created_at=run.created_at,
+                source="linkedin" if run.purpose == service.PURPOSE_JOBS else run.purpose,
                 status=run.status,  # type: ignore[arg-type]
                 error_kind=run.error_kind,
                 estimated_cost_usd=_usd(run.estimated_cost_usd),
@@ -250,3 +256,53 @@ async def get_provider_usage(actor: CurrentActor, session: Session) -> ProviderU
             for run in usage.runs
         ],
     )
+
+
+# --------------------------------------------------------------------------- personal sources
+
+
+def _personal_out(view: personal.SourceView) -> PersonalSourceOut:
+    spec = view.spec
+    return PersonalSourceOut(
+        source=spec.source,  # type: ignore[arg-type]
+        label=spec.label,
+        enabled=view.enabled,
+        paid=spec.paid,
+        cadence_hours=int(spec.cadence.total_seconds() // 3600),
+        max_results=spec.max_items,
+        estimated_run_usd=float(spec.estimated_run_usd),
+        estimated_monthly_usd=float(spec.estimated_monthly_usd),
+        last_run_at=view.last_run_at,
+        last_status=view.last_status,
+        last_error=view.last_error,
+    )
+
+
+@router.get(
+    "/personal-sources", response_model=PersonalSourceList, operation_id="listPersonalSources"
+)
+async def list_personal_sources(actor: CurrentActor, session: Session) -> PersonalSourceList:
+    """My personal job sources (Naukri, Wellfound, Unstop): each off until I turn it on, its
+    jobs private to me."""
+    views = await personal.list_for_owner(session, actor.id)
+    return PersonalSourceList(sources=[_personal_out(v) for v in views])
+
+
+@router.put(
+    "/personal-sources/{source}",
+    response_model=PersonalSourceOut,
+    operation_id="setPersonalSource",
+    responses={status.HTTP_409_CONFLICT: _PROBLEM},
+)
+async def set_personal_source(
+    source: PersonalSourceId,
+    body: PersonalSourceUpdate,
+    actor: CurrentActor,
+    session: Session,
+) -> PersonalSourceOut:
+    """Turn one personal source on or off. Naukri and Wellfound run on my own Apify key: 409
+    (``reason`` ``no_key`` or ``no_consent``) without a connected key or provider-run
+    consent. Off: its jobs leave my feed (saved ones stay)."""
+    view = await personal.set_enabled(session, actor.id, source, body.enabled)
+    await session.commit()
+    return _personal_out(view)

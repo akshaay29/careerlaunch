@@ -110,6 +110,10 @@ EXEMPT: dict[tuple[str, str], str] = {
         "{purpose} is a fixed consent purpose (an enum), not a resource id: the caller always "
         "revokes their own consent"
     ),
+    ("PUT", "/api/v1/personal-sources/{source}"): (
+        "{source} is a fixed personal source (naukri, wellfound or unstop, an enum), not a "
+        "resource id: the caller always switches their own toggle"
+    ),
 }
 
 # Student routes that change state and take no path parameter. Each acts only on the

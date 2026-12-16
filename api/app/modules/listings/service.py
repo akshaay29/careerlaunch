@@ -60,7 +60,7 @@ from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import description as descriptions
 from app.modules.listings import fingerprint as fingerprints
-from app.modules.listings import jobtype, levels, places, repo
+from app.modules.listings import jobtype, levels, personal, places, repo
 from app.modules.listings import relevance as relevance_rules
 from app.modules.listings.models import Listing, ProviderRun
 from app.modules.listings.tasks import (
@@ -73,6 +73,7 @@ from app.modules.profile import service as profile_service
 from app.ports.job_board import AGGREGATOR_SOURCES, ATS_SOURCES
 from app.ports.provider_runner import (
     TERMINAL_FAILURES,
+    ProviderChargeBelowMinimum,
     ProviderKeyInvalid,
     ProviderRejected,
     ProviderResponseTooLarge,
@@ -82,16 +83,20 @@ from app.ports.provider_runner import (
     get_provider_runner,
 )
 from app.ports.source_adapter import (
+    APIFY_PERSONAL_SOURCES,
     MANUAL_SOURCE,
     MAX_COMPANY_CHARS,
     MAX_LOCATION_CHARS,
     MAX_TITLE_CHARS,
     MAX_URL_CHARS,
     SOURCE_ID_PATTERN,
+    UNSTOP_SOURCE,
     JobType,
     ListingDraft,
+    ProviderSource,
     SourceAdapter,
     SourceQuery,
+    get_personal_source,
     get_provider_source,
 )
 
@@ -191,6 +196,11 @@ async def _upsert(
     found = levels.extract(
         draft.title, draft.description, seniority=draft.seniority, job_type=job_type
     )
+    if draft.experience_min_years is not None:
+        # spec-personal-sources: the range the source states wins over the text's reading.
+        found = levels.Levels(
+            draft.experience_min_years, draft.experience_max_years, found.eligible_batches
+        )
     # spec-feed-ux: the bounded display text (a LinkedIn excerpt; none for manual Listings).
     kept = descriptions.bound_description(draft.source, draft.description)
     try:
@@ -239,6 +249,7 @@ async def _upsert(
             senior_title=(
                 relevance_rules.senior_marker(draft.title, draft.company_raw) is not None
             ),
+            salary=draft.salary,
         )
         lower = [
             c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
@@ -312,6 +323,7 @@ async def ingest_drafts(
     drafts: Iterable[ListingDraft],
     *,
     collected_by: uuid.UUID | None,
+    private: bool = False,
 ) -> IngestCounts:
     """Ingest a batch of drafts in the caller's transaction (used by ``collect_and_ingest``
     and by the provider-run poll).
@@ -323,9 +335,16 @@ async def ingest_drafts(
     Student's private Listing) are left out of the count and the event. When there was at
     least one draft, one ``listings.ingested`` ops event (counts only) is written and, when anything
     visible was ingested, one ``ListingsIngested``.
+
+    ``private`` (spec-personal-sources) stores every draft private to ``collected_by``
+    whatever their ``pool_contribution`` consent: a personal Source never feeds the pool.
     """
+    if private and collected_by is None:
+        raise ValueError("a private ingest needs the Student it is private to")
     contributes = (
-        True
+        False
+        if private
+        else True
         if collected_by is None
         else await accounts_service.has_consent(
             session, collected_by, ConsentPurpose.POOL_CONTRIBUTION
@@ -921,7 +940,8 @@ async def has_pool_listing(session: AsyncSession, listing_ids: Iterable[uuid.UUI
 # step commits before Apify is called, and the result is written in a new transaction.
 
 PURPOSE_JOBS = "jobs"
-PURPOSES = (PURPOSE_JOBS,)
+# spec-personal-sources: a Naukri / Wellfound run's purpose is its Source id.
+PURPOSES = (PURPOSE_JOBS, *APIFY_PERSONAL_SOURCES)
 LINKEDIN = "linkedin"
 
 RUN_STARTED_EVENT = "listings.provider_run_started"
@@ -1011,20 +1031,37 @@ def _clean_params(params: dict[str, Any]) -> dict[str, list[str]]:
             values = [values]
         return [v.strip() for v in values if isinstance(v, str) and v.strip()]
 
-    return {
+    experience = params.get("max_experience_years")
+    cleaned = {
         "role_titles": strings("role_titles"),
         "locations": strings("locations"),
         "job_types": [t for t in strings("job_types") if t in ("internship", "full_time")],
     }
+    # spec-personal-sources: the experience bucket (0-10 years), for the personal actors.
+    if isinstance(experience, int) and not isinstance(experience, bool) and 0 <= experience <= 10:
+        cleaned["max_experience_years"] = [str(experience)]
+    return cleaned
 
 
 def _query(params: dict[str, list[str]], limit: int) -> SourceQuery:
+    experience = params.get("max_experience_years") or []
     return SourceQuery(
         role_titles=tuple(params["role_titles"]),
         locations=tuple(params["locations"]),
         job_types=tuple(params["job_types"]),  # type: ignore[arg-type]
         limit=limit,
+        max_experience_years=int(experience[0]) if experience else None,
     )
+
+
+def _mapping(purpose: str) -> ProviderSource:
+    """The ProviderSource that builds a run's input and maps its items: LinkedIn's for a
+    ``jobs`` run, the personal Source's otherwise."""
+    return get_provider_source() if purpose == PURPOSE_JOBS else get_personal_source(purpose)
+
+
+def _source_of(purpose: str) -> str:
+    return LINKEDIN if purpose == PURPOSE_JOBS else purpose
 
 
 def month_start(now: datetime) -> datetime:
@@ -1057,8 +1094,11 @@ async def _refusal(
     charge: Decimal,
     caps: accounts_service.SpendCapsView | None,
     lock_platform: bool = True,
+    purpose: str = PURPOSE_JOBS,
 ) -> str | None:
-    """Why a run may not start now, or None. Checked in order: role titles to search for,
+    """Why a run may not start now, or None. A personal run (``purpose`` a personal Source,
+    spec-personal-sources) checks that Source and is refused ``source_off`` while the
+    Student has it turned off. Checked in order: role titles to search for,
     ``provider_runs`` consent, ``provider_status`` (paused, credit exhausted), the platform
     kill switch, the Source, the Provider Key, the actor allowlist, then the caps (Story
     2.4): ``run_cap`` (the ``estimate`` is above the per-run cap), ``monthly_cap`` (this
@@ -1080,13 +1120,17 @@ async def _refusal(
             return blocked
     if not get_settings().provider_runs_enabled:
         return "disabled"
-    source = await repo.get_source(session, LINKEDIN)
+    source = await repo.get_source(session, _source_of(purpose))
     if source is None or not source.enabled:
         return "source_disabled"
     if owner_id is not None:
         meta = await accounts_service.get_credential_meta(session, owner_id)
         if not meta.has_key:
             return "no_key"
+        if purpose != PURPOSE_JOBS and not await repo.personal_source_enabled(
+            session, owner_id, purpose
+        ):
+            return personal.SOURCE_OFF
     if actor is None:
         return "no_actor"
     if owner_id is None or caps is None:
@@ -1130,15 +1174,21 @@ async def _gate(
     charge: Decimal,
     caps: accounts_service.SpendCapsView,
     lock_platform: bool = True,
+    purpose: str = PURPOSE_JOBS,
 ) -> Gate:
     """Every Student run's checks, in order: a run already in flight (``in_progress``), then
     :func:`_refusal`, then the cooldown (``cooldown``: a run that may have reached Apify was
     created within :data:`REFRESH_COOLDOWN`). The caller holds the owner's spend lock (a
-    read-only status check may not)."""
+    read-only status check may not). The run in flight and the cooldown are the
+    ``purpose``'s own (spec-personal-sources: a Naukri run never holds back LinkedIn); a
+    personal Source's cooldown is its cadence less 30 minutes."""
     now = utcnow()
-    last = await repo.last_run_start(session, owner_id, now - REFRESH_COOLDOWN)
-    next_allowed = last + REFRESH_COOLDOWN if last is not None else None
-    active = await repo.active_run(session, owner_id, now - STARTING_CRASHED_AFTER)
+    cooldown = (
+        REFRESH_COOLDOWN if purpose == PURPOSE_JOBS else personal.spec(purpose).cooldown
+    )
+    last = await repo.last_run_start(session, owner_id, now - cooldown, purpose)
+    next_allowed = last + cooldown if last is not None else None
+    active = await repo.active_run(session, owner_id, now - STARTING_CRASHED_AFTER, purpose)
     if active is not None:
         return Gate(IN_PROGRESS, active.id, next_allowed)
     refusal = await _refusal(
@@ -1150,6 +1200,7 @@ async def _gate(
         charge=charge,
         caps=caps,
         lock_platform=lock_platform,
+        purpose=purpose,
     )
     if refusal is not None:
         return Gate(refusal, None, next_allowed)
@@ -1368,15 +1419,28 @@ async def start_provider_run(
     if manual and (owner_id is None or not is_manual(run_key)):
         raise ValueError("a manual run is a Student's, with a refresh run key")
     settings = get_settings()
-    actors = settings.apify_actors
-    actor = actors[0] if actors else None
-    limit = max_items if max_items is not None else settings.collect_max_items
+    personal_spec = personal.spec(purpose) if purpose != PURPOSE_JOBS else None
+    if personal_spec is not None:
+        # spec-personal-sources: a Student's scheduled run of their own Source, on their key,
+        # with the Source's actor, run size, estimate and cost cap.
+        if owner_id is None or manual or max_items is not None:
+            raise ValueError("a personal-source run is a Student's scheduled run")
+        try:
+            actor: str | None = get_personal_source(purpose).actor
+        except RuntimeError:
+            actor = None
+        limit = personal_spec.max_items
+        estimate = personal_spec.estimated_run_usd
+    else:
+        actors = settings.apify_actors
+        actor = actors[0] if actors else None
+        limit = max_items if max_items is not None else settings.collect_max_items
+        estimate = estimate_usd(limit)
     if not 1 <= limit <= 1000:
         raise ValueError("max_items must be 1..1000")
     if max_charge_usd is not None and not 0 < max_charge_usd <= 50:
         raise ValueError("max_charge_usd must be > 0 and <= 50")
     scope = _clean_params(params)
-    estimate = estimate_usd(limit)
 
     # 1. Commit the row before any network call.
     async with get_sessionmaker()() as session:
@@ -1407,8 +1471,18 @@ async def start_provider_run(
             await repo.lock_spend(session, f"owner:{owner_id}")
             caps = await accounts_service.get_spend_caps(session, owner_id)
             charge_usd = caps.per_run_usd
+            if personal_spec is not None:
+                # The Source's own cap, never above the Student's per-run cap.
+                charge_usd = min(charge_usd, personal_spec.max_charge_usd)
             gate = await _gate(
-                session, owner_id, actor, scope, estimate=estimate, charge=charge_usd, caps=caps
+                session,
+                owner_id,
+                actor,
+                scope,
+                estimate=estimate,
+                charge=charge_usd,
+                caps=caps,
+                purpose=purpose,
             )
             if manual and gate.reason is not None:
                 raise _refresh_error(gate)  # the transaction rolls back: nothing written
@@ -1464,7 +1538,7 @@ async def start_provider_run(
                 return await _fail_run(run_id, owner_id, "credentials_unavailable")
             if token is None:
                 return await _fail_run(run_id, owner_id, "no_key")
-        source = get_provider_source()
+        source = _mapping(purpose)
         try:
             run_input = source.run_input(actor, _query(scope, limit))
         except ValueError:
@@ -1481,6 +1555,10 @@ async def start_provider_run(
     except ProviderRejected as exc:
         pause = await _pause_for(owner_id, exc, token)
         return await _fail_run(run_id, owner_id, "rejected", pause=pause)
+    except ProviderChargeBelowMinimum:
+        # spec-personal-sources: the actor's own minimum is above this run's cap; no run
+        # started. Never retried: the sweep rests the Source for this Student for a week.
+        return await _fail_run(run_id, owner_id, personal.CHARGE_BELOW_MINIMUM)
     except (ProviderStartUnknown, ProviderResponseTooLarge):
         # The start may have reached Apify but its answer is unusable (e.g. a read timeout
         # after sending, a 5xx, a 2xx without a run id): the run may be live and billing,
@@ -1577,6 +1655,7 @@ async def poll_provider_run(
         owner_id, actor, apify_run_id = run.owner_id, run.actor, run.apify_run_id
         max_items, started_at = run.max_items, run.started_at
         manual = is_manual(run.run_key)
+        purpose = run.purpose
         if token is None:
             if owner_id is None:
                 raise ValueError("the System seed run is polled by its script with its token")
@@ -1665,15 +1744,32 @@ async def poll_provider_run(
         return await _fail_run(run_id, owner_id, OVERSIZED, cost_usd=state.usage_usd)
     items = items[:max_items]
     item_count = len(items)
-    drafts, bad_items = get_provider_source().drafts_from_items(actor, items)
+    drafts, bad_items = _mapping(purpose).drafts_from_items(actor, items)
     del items  # raw provider output is never stored
     duplicates = item_count - len(drafts) - bad_items
+    private = purpose != PURPOSE_JOBS
+    reasons: dict[str, int] = {}
+    if private:
+        # spec-personal-sources: the relevance filter, then the Student's own keys; whatever
+        # they drop counts as rejected.
+        if owner_id is None:
+            raise RuntimeError("a personal-source run always has its Student")
+        kept, rejections = personal.relevant(drafts)
+        reasons = dict(rejections)
+        keyed = personal.private_drafts(owner_id, kept)
+        bad_items += len(drafts) - len(keyed)
+        drafts = keyed
 
     async with get_sessionmaker()() as session:
         locked = await repo.get_run(session, run_id, for_update=True)
         if locked is None or locked.status != "running":
             return _outcome(run_id, locked)
-        counts = await ingest_drafts(session, drafts, collected_by=owner_id)
+        if private and not await repo.personal_source_enabled(session, owner_id, purpose):
+            # Turned off while the run was out: nothing of it is kept.
+            reasons[personal.SOURCE_OFF] = len(drafts)
+            bad_items += len(drafts)
+            drafts = []
+        counts = await ingest_drafts(session, drafts, collected_by=owner_id, private=private)
         tallies = {
             "items": item_count,
             "ingested": counts.listings,
@@ -1696,7 +1792,7 @@ async def poll_provider_run(
             owner_id=owner_id,
             entity_type=RUN_ENTITY,
             entity_id=run_id,
-            counts=tallies,
+            counts={**tallies, **reasons},
         )
         await session.commit()
     return RunOutcome(run_id, "succeeded")
@@ -1847,7 +1943,10 @@ async def expire_listings(*, batch: int = MAINTENANCE_BATCH) -> int:
             board_unseen_days=settings.board_unseen_days,
             board_unseen_passes=settings.board_unseen_passes,
             ats_sources=ATS_SOURCES,
-            pass_sources=(*ATS_SOURCES, *AGGREGATOR_SOURCES),
+            # spec-personal-sources: the shared Unstop fetch keeps pass rows like an
+            # aggregator; Naukri / Wellfound count their own Student's runs.
+            pass_sources=(*ATS_SOURCES, *AGGREGATOR_SOURCES, UNSTOP_SOURCE),
+            personal_run_sources=APIFY_PERSONAL_SOURCES,
         )
         by_deadline += deadline
         by_unseen += unseen
@@ -2514,7 +2613,8 @@ async def refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshS
         caps=caps,
         lock_platform=False,
     )
-    run = await repo.latest_shown_run(session, owner_id, GATE_REFUSALS)
+    # LinkedIn runs only (spec-personal-sources: personal-source runs are not refreshes).
+    run = await repo.latest_shown_run(session, owner_id, GATE_REFUSALS, PURPOSE_JOBS)
     return RefreshStatus(run, gate.reason, gate.next_allowed_at)
 
 
