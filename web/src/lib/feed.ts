@@ -32,6 +32,8 @@ export const SORT_PARAM = "sort";
 export const EXPERIENCE_PARAM = "exp";
 export const UNSTATED_PARAM = "unstated";
 export const BATCH_PARAM = "batch";
+/** spec-feed-ux: "New only" (`new=1`). */
+export const NEW_PARAM = "new";
 
 /** The API's location filter limit, and how long the location input waits before searching. */
 export const LOCATION_MAX_CHARS = 100;
@@ -77,6 +79,8 @@ export type FeedControls = {
   experience: ExperienceChoice | null;
   unstated: "hide" | "show" | null;
   batch: "on" | "off" | null;
+  /** spec-feed-ux: only Listings new since my last visit (`new=1`). */
+  newOnly: boolean;
 };
 
 export const DEFAULT_FEED_CONTROLS: FeedControls = {
@@ -89,6 +93,7 @@ export const DEFAULT_FEED_CONTROLS: FeedControls = {
   experience: null,
   unstated: null,
   batch: null,
+  newOnly: false,
 };
 
 export const SHOW_BELOW_LABEL = "Show below my threshold";
@@ -153,6 +158,7 @@ export function controlsFromParams(params: Record<string, ParamValue>): FeedCont
     experience: isExperienceChoice(experience) ? experience : null,
     unstated: unstated === "hide" || unstated === "show" ? unstated : null,
     batch: batch === "on" || batch === "off" ? batch : null,
+    newOnly: first(params[NEW_PARAM]) === "1",
   };
 }
 
@@ -177,6 +183,7 @@ export function feedSearch(controls: FeedControls): string {
   if (controls.experience !== null) params.set(EXPERIENCE_PARAM, controls.experience);
   if (controls.unstated !== null) params.set(UNSTATED_PARAM, controls.unstated);
   if (controls.batch !== null) params.set(BATCH_PARAM, controls.batch);
+  if (controls.newOnly) params.set(NEW_PARAM, "1");
   return params.toString();
 }
 
@@ -202,6 +209,7 @@ export function hasActiveFilters(controls: FeedControls): boolean {
     controls.remote ||
     cleanLocation(controls.location) !== "" ||
     controls.sort !== "score" ||
+    controls.newOnly ||
     hasLevelOverrides(controls)
   );
 }
@@ -215,6 +223,7 @@ export function isFiltered(controls: FeedControls, level?: FeedLevelFilter | nul
     controls.sources.length > 0 ||
     controls.remote ||
     cleanLocation(controls.location) !== "" ||
+    controls.newOnly ||
     levelFilterActive(level)
   );
 }
@@ -309,7 +318,19 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
   if (full.experience !== null) query.experience = full.experience;
   if (full.unstated !== null) query.hide_unstated_experience = full.unstated === "hide";
   if (full.batch !== null) query.batch_filter = full.batch === "on";
+  if (full.newOnly) query.new_only = true;
   if (cursor) query.cursor = cursor;
+  return query;
+}
+
+/** The feed page's own first-page query: also records the visit ("new since your last
+ * visit") and asks for the filter counts. Pages after the first are plain `feedQuery`. */
+export function feedPageQuery(controls: FeedControls, cursor?: string | null): FeedApiQuery {
+  const query = feedQuery(controls, cursor);
+  if (!cursor) {
+    query.include_facets = true;
+    query.record_visit = true;
+  }
   return query;
 }
 
