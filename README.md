@@ -1,7 +1,56 @@
 # CareerLaunch
 
-Monorepo for CareerLaunch: a FastAPI modular monolith (`api/`), a Next.js UI (`web/`) and
-Supabase CLI config (`supabase/`). The architecture rules live in
+A job feed and application tracker for Indian students and freshers looking for internships and
+entry-level tech roles. It collects jobs from LinkedIn and hundreds of company career sites,
+keeps only relevant ones, ranks them against your resume, and tracks your applications.
+
+**Live:** [getcareerlaunch.vercel.app](https://getcareerlaunch.vercel.app) · API on Render ·
+[Releases](https://github.com/akshaay29/careerlaunch/releases)
+
+## Features
+
+- **Matched feed:** every job gets a Match Score (0–100) from your resume skills, preferences
+  and experience level, with a "Why this score" breakdown. A threshold slider hides weak matches.
+- **Many sources, one feed:** LinkedIn (through Apify, on your own key) plus 639 company career
+  boards (Greenhouse, Lever, Ashby, SmartRecruiters, Workable) and remote-job boards (Remote OK,
+  Himalayas, Jobicy). Each job shows where it came from; the same job from two sources shows once.
+- **Fresher filters:** experience (Fresher, up to 1/2/3 years), "hide jobs that don't state
+  experience", graduation batch, job type, remote, location (Bengaluru = Bangalore, Gurugram =
+  Gurgaon and other aliases) and source, with live counts on every filter.
+- **Job page:** description with your skills highlighted, the requirements first, job age and a
+  warning on old postings, and a link to apply on the original site.
+- **New since your last visit:** a badge, a count and a "New only" filter.
+- **Refresh now:** start a LinkedIn collection on demand (with a cooldown and a monthly spend cap).
+- **Tracker:** save jobs, move them across a kanban board or list, keep notes, the resume used
+  and dates.
+- **Dashboard:** setup progress, top matches, upcoming deadlines and the tracker summary.
+- **Account:** email/password (with forgot password) or Google sign-in, consent controls,
+  resume and document storage, and full account deletion.
+- **Phone friendly:** every page fits a phone; feed filters fold into a panel.
+
+## Release history
+
+| Version | Date | What changed |
+| --- | --- | --- |
+| v1.0.12 | 2026-12-16 | Job descriptions on the job page, phone filter panel, counts on filters, "new since your last visit", job age |
+| v1.0.11 | 2026-12-15 | City aliases, fairer Match Score for freshers, internships from titles, duplicate jobs merged, Skills page fixes |
+| v1.0.10 | 2026-12-15 | Experience and graduation-batch filters and badges |
+| v1.0.9 | 2026-12-14 | Forgot password |
+| v1.0.8 | 2026-12-14 | Company career boards and remote-job boards as sources |
+| v1.0.7 | 2026-12-08 | Fixes from the first browser test run |
+| v1.0.6 | 2026-12-08 | Apify fallback actor fix |
+| v1.0.5 | 2026-12-08 | Motion, polish and first-run tour |
+| v1.0.4 | 2026-12-08 | Dashboard home and kanban Tracker |
+| v1.0.3 | 2026-12-08 | Refresh now and worldwide-remote search |
+| v1.0.2 | 2026-12-07 | Feed controls and Apify connection |
+| v1.0.0–1 | 2026-12-06 | First release |
+
+Browser test logs are in `_bmad-output/test-reports/`.
+
+## Repository layout
+
+Monorepo: a FastAPI modular monolith (`api/`), a Next.js UI (`web/`) and Supabase CLI config
+(`supabase/`). The architecture rules live in
 `_bmad-output/planning-artifacts/architecture/.../ARCHITECTURE-SPINE.md`.
 
 | Path | What |
@@ -708,7 +757,10 @@ pytest → `lint-imports` → exposed-schema check; web lint, typecheck and buil
 `npm run gen:api` and `git diff --exit-code web/openapi.json web/src/api` (fails if an API
 change was not regenerated and committed).
 
-## Hosting setup (not provisioned yet)
+## Hosting setup
+
+Production runs on Supabase (Free), Render (Free, Singapore) and Vercel (Hobby). The steps below
+are how it was provisioned, and how to set up a new environment.
 
 Releases deploy with `.github/workflows/migrate-deploy.yml` (on `release: published` or manual
 dispatch): **migrate → deploy-api → deploy-web**. Deploy jobs `need` the migrate job, so a
