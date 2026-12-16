@@ -3150,12 +3150,13 @@ async def _refresh_plan(
 
 def _earliest_unlock(plan: list[PlanLine]) -> datetime | None:
     """When "Refresh now" may next start something: with a source that can run now, LinkedIn's
-    own cooldown end (as before); with none, the earliest end of any source's cooldown (LinkedIn's when none is cooling)."""
+    own cooldown end (as before); with none, the earliest end of any source's cooldown
+    (LinkedIn's own when none is cooling)."""
     if any(p.will_run for p in plan):
         return plan[0].next_allowed_at
     return min(
         (p.next_allowed_at for p in plan if p.reason == COOLDOWN and p.next_allowed_at is not None),
-        default=None,
+        default=plan[0].next_allowed_at,
     )
 
 
