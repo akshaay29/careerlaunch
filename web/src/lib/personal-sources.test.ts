@@ -5,7 +5,10 @@ import { test } from "node:test";
 import {
   SETTINGS_JOB_SOURCES_PATH,
   cadenceText,
+  HIT_LIMIT_NOTE,
+  PARTIAL_READ_NOTE,
   costNote,
+  hitLimitNote,
   lastRunLine,
   capNote,
   monthlyEstimate,
@@ -40,6 +43,8 @@ test("personal sources: a paid source says it costs money on your key; Unstop is
   const paid = costNote(naukri);
   assert.match(paid, /your own Apify key/);
   assert.match(paid, /costs money/);
+  assert.match(paid, /at most about \$0\.02 a run/);
+  assert.match(paid, /only new jobs are paid for/);
   assert.match(paid, /\$0\.02 a run/);
   assert.match(paid, /\$1\.26 a month/);
   assert.match(costNote(unstop), /^Free/);
@@ -94,4 +99,19 @@ test("personal sources: refusals and the last run explain themselves", () => {
     lastRunLine({ last_status: "succeeded", last_error: null, last_run_at: "2026-12-16T06:30:00Z" }),
     "Last checked 16 Dec, 12:00.",
   );
+});
+
+test("personal sources: a run that reached its limit says the next one continues", () => {
+  assert.equal(hitLimitNote({ source: "naukri", enabled: true, hit_limit: true }), HIT_LIMIT_NOTE);
+  assert.match(HIT_LIMIT_NOTE, /reached its limit; the next run continues with the rest/);
+  assert.equal(hitLimitNote({ enabled: true, hit_limit: true }), HIT_LIMIT_NOTE);
+  assert.equal(hitLimitNote({ source: "naukri", enabled: true, hit_limit: false }), null);
+  assert.equal(hitLimitNote({ source: "naukri", enabled: false, hit_limit: true }), null);
+  assert.equal(hitLimitNote({ enabled: true }), null);
+});
+
+test("personal sources: a partial Unstop read says jobs may be missing", () => {
+  assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: true }), PARTIAL_READ_NOTE);
+  assert.doesNotMatch(PARTIAL_READ_NOTE, /next run continues/);
+  assert.equal(hitLimitNote({ source: "unstop", enabled: true, hit_limit: false }), null);
 });

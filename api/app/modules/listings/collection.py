@@ -517,6 +517,27 @@ async def unstop_due(session: AsyncSession, now: datetime) -> bool:
     return await _unstop_mode(session, now) is not None
 
 
+async def _serve_owner(
+    owner_id: uuid.UUID, kept: list[ListingDraft]
+) -> "service.IngestCounts | None":
+    """Ingest the Unstop postings ``kept`` privately for one Student, filtered by their
+    Preferences job types, and mark them served; None when they have Unstop off (their toggle
+    is re-checked under its row lock)."""
+    from app.modules.listings import personal, service
+    from app.modules.profile import service as profile_service
+
+    async with get_sessionmaker()() as session:
+        if not await repo.personal_source_enabled(session, owner_id, UNSTOP_SOURCE, lock=True):
+            return None
+        prefs = await profile_service.get_preferences(session, owner_id)
+        job_types = list(prefs.job_types) if prefs is not None else []
+        drafts = personal.private_drafts(owner_id, personal.for_job_types(kept, job_types))
+        counts = await service.ingest_drafts(session, drafts, collected_by=owner_id, private=True)
+        await repo.mark_served(session, owner_id, UNSTOP_SOURCE)
+        await session.commit()
+    return counts
+
+
 async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | None:
     """The ``listings.collect_unstop`` job (see the module docstring). Skipped (recorded in
     ``listings.collect_skipped``) when the ``unstop`` Source is disabled, nothing is due
@@ -529,8 +550,7 @@ async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | Non
     they turned Unstop on, and keeps no pass row. Students are served least recently served
     first; those left when the drain runs short are counted (``owners_deferred``) and come
     first next time. Each Student's ingest re-checks their toggle under its row lock."""
-    from app.modules.listings import personal, service
-    from app.modules.profile import service as profile_service
+    from app.modules.listings import personal
 
     if UNSTOP_SOURCE not in await _enabled_sources((UNSTOP_SOURCE,)):
         await _skip("source_disabled", UNSTOP_SOURCE)
@@ -587,21 +607,9 @@ async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | Non
             if left is not None and left < UNSTOP_OWNER_MARGIN_SECONDS:
                 deferred = len(owners) - index
                 break
-            async with get_sessionmaker()() as session:
-                if not await repo.personal_source_enabled(
-                    session, owner_id, UNSTOP_SOURCE, lock=True
-                ):
-                    continue
-                prefs = await profile_service.get_preferences(session, owner_id)
-                job_types = list(prefs.job_types) if prefs is not None else []
-                drafts = personal.private_drafts(
-                    owner_id, personal.for_job_types(kept, job_types)
-                )
-                counts = await service.ingest_drafts(
-                    session, drafts, collected_by=owner_id, private=True
-                )
-                await repo.mark_served(session, owner_id, UNSTOP_SOURCE)
-                await session.commit()
+            counts = await _serve_owner(owner_id, kept)
+            if counts is None:
+                continue
             served += 1
             ingested += counts.listings
     async with get_sessionmaker()() as session:
@@ -631,3 +639,102 @@ async def collect_unstop(pass_id: uuid.UUID | None = None) -> UnstopResult | Non
     if not complete:
         logger.warning("unstop_failed", extra={"kind": error or "partial"})
     return UnstopResult(complete, fetched, len(kept), served, ingested)
+
+
+UNSTOP_REFRESH_EVENT = "listings.unstop_refreshed"
+# The error kinds of an Unstop refresh row that did not finish (the web maps them to text).
+UNSTOP_READ_FAILED = "read_failed"
+
+
+async def refresh_unstop_for_owner(owner_id: uuid.UUID, run_id: uuid.UUID) -> UnstopResult | None:
+    """The ``listings.refresh_unstop`` job ("Refresh now", spec-refresh-incremental): one read
+    of Unstop's public search for one Student, who has Unstop on. Their ``provider_runs`` row
+    (purpose ``unstop``, made by ``service.start_unstop_refresh``) goes ``starting`` to
+    ``running`` to ``succeeded`` / ``failed``. The postings kept are the shared read's (open
+    to freshers, tech, not senior, in India or open remote), ingested privately for this
+    Student with their job types and counted on the row. No pass row is kept (it is not the
+    shared slot's read). A row that is no longer ``starting`` is left alone (a repeat)."""
+    from app.modules.listings import service
+
+    # The admin kill switch (``sources.enabled``) is checked again here: it may have been
+    # thrown since the click.
+    if UNSTOP_SOURCE not in await _enabled_sources((UNSTOP_SOURCE,)):
+        async with get_sessionmaker()() as session:
+            run = await repo.get_run(session, run_id)
+        if run is not None and run.owner_id == owner_id and run.status == "starting":
+            await service.fail_run(run_id, owner_id, "source_disabled")
+        return None
+    async with get_sessionmaker()() as session:
+        run = await repo.get_run(session, run_id, for_update=True)
+        if run is None or run.owner_id != owner_id or run.status != "starting":
+            return None
+        await repo.update_run(session, run_id, status="running", started_at=datetime.now(UTC))
+        await session.commit()
+    # From here the row is ``running``: whatever goes wrong, it must end (a retry of the job
+    # would leave it alone, and it would block the next click until the reaper).
+    try:
+        return await _unstop_refresh_read(owner_id, run_id)
+    except Exception:
+        logger.exception("unstop_refresh_crashed")
+        await service.fail_run(run_id, owner_id, UNSTOP_READ_FAILED)
+        return UnstopResult(False)
+
+
+async def _unstop_refresh_read(owner_id: uuid.UUID, run_id: uuid.UUID) -> UnstopResult:
+    """The body of :func:`refresh_unstop_for_owner` once its row is ``running``."""
+    from app.modules.listings import personal, service
+
+    started = time.monotonic()
+    error: str | None = None
+    client = get_job_board_client()
+    try:
+        postings = await client.list_unstop()
+    except BoardFetchError as exc:
+        error, postings = exc.kind, []
+    except Exception:
+        logger.exception("unstop_refresh_crashed")
+        error, postings = "bad_payload", []
+    finally:
+        await client.aclose()
+    if error is not None:
+        await service.fail_run(run_id, owner_id, error)
+        return UnstopResult(False)
+    complete = is_complete(postings)
+    open_to_freshers = [p.draft for p in postings if p.entry_level]
+    kept, _ = personal.relevant(open_to_freshers, entry_level=True)
+    counts = await _serve_owner(owner_id, kept)
+    if counts is None:  # turned off while it ran: nothing of it is kept
+        await service.fail_run(run_id, owner_id, personal.SOURCE_OFF)
+        return UnstopResult(False, len(postings), len(kept))
+    tallies = {
+        "items": len(postings),
+        "ingested": counts.listings,
+        "rejected": counts.rejected,
+        "duplicates": counts.duplicates,
+        "not_visible": counts.not_visible,
+    }
+    async with get_sessionmaker()() as session:
+        await repo.update_run(
+            session,
+            run_id,
+            status="succeeded",
+            finished_at=datetime.now(UTC),
+            # A partial read (a page failed after others were read) may have missed postings.
+            hit_limit=not complete,
+            **tallies,
+        )
+        await record_event(
+            session,
+            UNSTOP_REFRESH_EVENT,
+            owner_id=owner_id,
+            entity_type=UNSTOP_SOURCE,
+            entity_id=run_id,
+            counts={
+                **tallies,
+                "ok": int(complete),
+                "kept": len(kept),
+                "elapsed_ms": int((time.monotonic() - started) * 1000),
+            },
+        )
+        await session.commit()
+    return UnstopResult(complete, len(postings), len(kept), 1, counts.listings)

@@ -5,6 +5,19 @@ import { expectCardsSettled } from "./support/ui";
 const STATUSES = ["saved", "applied", "interview", "offer", "rejected", "withdrawn"] as const;
 
 test.describe("dashboard", () => {
+  // Guard: these specs run on the owner's real account and never press "Refresh now" (it
+  // starts paid Apify runs). Any write to the refresh endpoint fails the test before it
+  // reaches the server, so a regression is loud.
+  test.beforeEach(async ({ page }) => {
+    await page.route("**/listings/refresh", async (route) => {
+      if (route.request().method() !== "GET") {
+        await route.abort();
+        throw new Error(`e2e must not start a refresh: ${route.request().method()}`);
+      }
+      await route.continue();
+    });
+  });
+
   test("cards render and none stays loading or errored @mobile", async ({ page }) => {
     await page.goto("/dashboard");
     await expect(page).toHaveURL(/\/dashboard/);

@@ -225,7 +225,9 @@ def map_item(raw: Any) -> Posting | None:
             description=clip(
                 t.html_to_text(details[:MAX_DETAILS_HTML_CHARS] if isinstance(details, str) else None)
             ),
-            posted_at=parse_when(item.get("approved_date")) or parse_when(item.get("updated_at")),
+            posted_at=t.sane_posted_at(
+                parse_when(item.get("approved_date")) or parse_when(item.get("updated_at"))
+            ),
             deadline=deadline_day(regn.get("end_regn_dt")) or deadline_day(item.get("end_date")),
             salary=salary_text(detail),
             experience_min_years=low,

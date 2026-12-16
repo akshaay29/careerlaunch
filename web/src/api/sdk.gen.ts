@@ -369,9 +369,10 @@ export const listSources = <ThrowOnError extends boolean = false>(options?: Opti
 /**
  * Get Refresh Status
  *
- * My latest collection run (manual or scheduled) and whether "Refresh now" may start
- * (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while a run is in
- * flight.
+ * My latest refresh (manual, covering every source I have on, or the scheduled LinkedIn
+ * run), one line per source, what a new "Refresh now" would cost and do (``plan``), and
+ * whether it may start (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while
+ * a run is in flight.
  */
 export const getRefreshStatus = <ThrowOnError extends boolean = false>(options?: Options<GetRefreshStatusData, ThrowOnError>): RequestResult<GetRefreshStatusResponses, unknown, ThrowOnError> => (options?.client ?? client).get<GetRefreshStatusResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -382,9 +383,12 @@ export const getRefreshStatus = <ThrowOnError extends boolean = false>(options?:
 /**
  * Refresh Listings
  *
- * Refresh now: start a collection on my own Apify key, within my spend caps, scoped to
- * my Preferences (at most once every 6 hours, one run at a time). Answers with the status;
- * poll ``GET /listings/refresh`` for progress.
+ * Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
+ * that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+ * Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+ * runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
+ * does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
+ * ``GET /listings/refresh`` for progress.
  */
 export const refreshListings = <ThrowOnError extends boolean = false>(options?: Options<RefreshListingsData, ThrowOnError>): RequestResult<RefreshListingsResponses, RefreshListingsErrors, ThrowOnError> => (options?.client ?? client).post<RefreshListingsResponses, RefreshListingsErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

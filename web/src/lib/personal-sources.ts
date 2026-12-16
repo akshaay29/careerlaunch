@@ -38,10 +38,28 @@ export function costNote(source: SourceCost & { label: string }): string {
     return `Free: reads ${source.label}'s public listings ${cadenceText(source.cadence_hours)}. No Apify key needed.`;
   }
   return (
-    `Runs on your own Apify key and costs money: about ${usd(source.estimated_run_usd)} a run, ` +
-    `${cadenceText(source.cadence_hours)}, up to about ${usd(source.estimated_monthly_usd)} a month. ` +
+    `Runs on your own Apify key and costs money: at most about ${usd(source.estimated_run_usd)} a run ` +
+    "(usually much less: only new jobs are paid for), " +
+    `${cadenceText(source.cadence_hours)}, at most about ${usd(source.estimated_monthly_usd)} a month. ` +
     "It counts toward your monthly spend cap."
   );
+}
+
+export const HIT_LIMIT_NOTE =
+  "The last run reached its limit; the next run continues with the rest.";
+export const PARTIAL_READ_NOTE =
+  "The last read was partial; some jobs may be missing until the next read.";
+
+/** The note when a source's last run returned as many jobs as it was allowed to (Naukri and
+ * Wellfound pick up where it stopped: their actors remember what they returned), or Unstop's
+ * last read did not reach every page. */
+export function hitLimitNote(source: {
+  source?: string;
+  enabled: boolean;
+  hit_limit?: boolean | null;
+}): string | null {
+  if (!source.enabled || !source.hit_limit) return null;
+  return source.source === "unstop" ? PARTIAL_READ_NOTE : HIT_LIMIT_NOTE;
 }
 
 /** The line under the estimate: how it sits against the Student's monthly spend cap

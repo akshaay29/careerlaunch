@@ -487,7 +487,10 @@ async def test_status_without_runs(
     owner = await make_student(accounts, runs_db)
     res = await client.get(URL, headers=_headers(accounts, tokens, owner))
     assert res.status_code == 200
-    assert res.json() == {
+    body = res.json()
+    plan = body.pop("plan")
+    assert body.pop("sources") == []
+    assert body == {
         "state": "none",
         "trigger": None,
         "run_id": None,
@@ -500,6 +503,11 @@ async def test_status_without_runs(
         "blocking_reason": None,
         "next_allowed_at": None,
     }
+    # With no personal source on, a click is LinkedIn's alone.
+    assert [(p["source"], p["will_run"], p["up_to"]) for p in plan["sources"]] == [
+        ("linkedin", True, False)
+    ]
+    assert plan["total_usd"] == plan["sources"][0]["usd"] > 0
 
 
 async def test_status_follows_a_refresh_to_the_end(

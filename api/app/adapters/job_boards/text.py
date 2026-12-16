@@ -2,7 +2,7 @@
 
 import html
 import re
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from app.ports.source_adapter import (
     MAX_COMPANY_CHARS,
@@ -96,3 +96,18 @@ def parse_datetime(value: object) -> datetime | None:
     except (ValueError, OverflowError, OSError):
         return None
     return None
+
+
+MIN_POSTED_YEAR = 2000
+POSTED_SKEW = timedelta(days=1)
+
+
+def sane_posted_at(value: datetime | None, *, now: datetime | None = None) -> datetime | None:
+    """A posting date a Listing can trust: not before 2000 (a digit-only string such as
+    "20261216" reads as epoch seconds, 1970) and not more than a day ahead of ``now``; else
+    None (no posting date)."""
+    if value is None:
+        return None
+    if value.year < MIN_POSTED_YEAR or value > (now or datetime.now(UTC)) + POSTED_SKEW:
+        return None
+    return value

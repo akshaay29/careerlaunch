@@ -24,11 +24,14 @@ import {
   blockInfo,
   doneMessage,
   failureMessage,
+  hasSourceLines,
   inFlightPollDelay,
   isInFlight,
   msUntil,
+  planText,
   progressLabel,
   refusalMessage,
+  sourceLine,
   statusFailure,
   trackState,
 } from "@/lib/refresh";
@@ -273,6 +276,9 @@ export function RefreshButton({
       followUp = () => void poll(); // shows why (and follows a run already in flight)
     } catch {
       if (mounted.current) toast(REFRESH_START_FAILED_MESSAGE, "error");
+      // A timeout or a dropped connection may come after some sources have started: read the
+      // status again so the page follows (or shows) what did.
+      followUp = () => void poll();
     } finally {
       startingRef.current = false;
       if (mounted.current) {
@@ -291,7 +297,19 @@ export function RefreshButton({
       ? blockInfo(status.blocking_reason, status.next_allowed_at, now)
       : null;
   // A run in flight shows its progress; once it ends here, how it ended.
-  const progress = inFlight ? progressLabel(status) : (finished?.text ?? null);
+  const several = hasSourceLines(status);
+  const progress = inFlight
+    ? several
+      ? "Collecting from your sources…"
+      : progressLabel(status)
+    : (finished?.text ?? null);
+  // One line per source while the click runs and once it ends here; before a click, what it
+  // would start and the most it could cost.
+  const lines = status !== null && several && (inFlight || finished !== null) ? status.sources : [];
+  const plan =
+    status !== null && !inFlight && status.can_refresh && !starting
+      ? planText(status.plan, now)
+      : null;
   const succeeded = !inFlight && finished?.ok === true;
   const running = starting || inFlight;
   const disabled =
@@ -381,6 +399,36 @@ export function RefreshButton({
           </>
         ) : null}
       </p>
+      {/* One polite region for what a refresh does: the plan before the click, a line per
+          source while it runs and once it ends. */}
+      <div
+        role="region"
+        aria-live="polite"
+        aria-label="Refresh details"
+        className="flex flex-col items-start gap-1 sm:items-end"
+        data-testid="feed-refresh-details"
+      >
+        {lines.length > 0 ? (
+          <ul
+            className="space-y-0.5 text-xs text-muted-foreground sm:text-right"
+            data-testid="feed-refresh-sources"
+          >
+            {lines.map((line) => (
+              <li key={line.source} data-testid={`feed-refresh-source-${line.source}`}>
+                {sourceLine(line, now)}
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {plan ? (
+          <p
+            className="max-w-xs text-xs text-muted-foreground sm:text-right"
+            data-testid="feed-refresh-plan"
+          >
+            {plan}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }
