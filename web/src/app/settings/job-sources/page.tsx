@@ -16,7 +16,7 @@ export default function JobSourcesSettingsPage() {
         title="Job sources"
         description={
           <>
-            Add Naukri, Wellfound or Unstop to your own job search. Each is off until you turn
+            Add Naukri, Wellfound, Indeed or Unstop to your own job search. Each is off until you turn
             it on; we link out to the original posting.
           </>
         }

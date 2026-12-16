@@ -41,7 +41,7 @@ test.describe("personal sources", () => {
     const res = await api.get("/api/v1/personal-sources");
     expect(res.status()).toBe(200);
     const { sources } = (await res.json()) as { sources: Source[] };
-    expect(sources.map((s) => s.source)).toEqual(["naukri", "wellfound", "unstop"]);
+    expect(sources.map((s) => s.source)).toEqual(["naukri", "wellfound", "indeed", "unstop"]);
 
     await page.goto("/settings/job-sources");
     await expect(page.getByRole("heading", { level: 1, name: "Job sources" })).toBeVisible();
@@ -55,7 +55,7 @@ test.describe("personal sources", () => {
       await expect(toggle).toHaveAttribute("aria-checked", String(source.enabled));
       await expect(row.getByText(source.paid ? /costs money/ : /^Free:/)).toBeVisible();
     }
-    // Only new jobs are paid for: Naukri and Wellfound are incremental, Unstop is not.
+    // Only new jobs are paid for: Naukri, Wellfound and Indeed are incremental, Unstop is not.
     for (const source of sources) {
       expect(source.incremental).toBe(source.source !== "unstop");
       const note = page.getByTestId(`personal-source-${source.source}-hit-limit`);
