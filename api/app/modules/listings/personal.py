@@ -32,7 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.clock import utcnow
 from app.core.db import get_sessionmaker
 from app.core.errors import ConflictError
-from app.core.jobs import enqueue
+from app.core.jobs import enqueue, job_pending
 from app.core.ops import record_event
 from app.modules.accounts import service as accounts_service
 from app.modules.accounts.consent_text import ConsentPurpose
@@ -342,9 +342,10 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
                 if owner in resting:
                     counts[f"{source}_resting"] += 1
                     continue
-                await enqueue(
-                    session, spec(source).task, job_key(source, owner, now), owner_id=owner
-                )
+                key = job_key(source, owner, now)
+                if await job_pending(session, key):
+                    continue
+                await enqueue(session, spec(source).task, key, owner_id=owner)
                 counts[source] += 1
         if UNSTOP_SOURCE in enabled_sources and await repo.personal_source_owners(
             session, UNSTOP_SOURCE, limit=1
@@ -352,10 +353,10 @@ async def sweep(now: datetime | None = None) -> dict[str, int]:
             last = await repo.last_pass_start(session, UNSTOP_SOURCE)
             if last is None or now - last >= collection.UNSTOP_MIN_INTERVAL:
                 pass_id = unstop_pass_id(now)
-                await enqueue(
-                    session, COLLECT_UNSTOP, f"{COLLECT_UNSTOP}:pass:{pass_id}", pass_id=pass_id
-                )
-                counts[UNSTOP_SOURCE] += 1
+                key = f"{COLLECT_UNSTOP}:pass:{pass_id}"
+                if not await job_pending(session, key):
+                    await enqueue(session, COLLECT_UNSTOP, key, pass_id=pass_id)
+                    counts[UNSTOP_SOURCE] += 1
         if counts:
             await record_event(session, SWEEP_EVENT, counts=dict(counts))
         await session.commit()
