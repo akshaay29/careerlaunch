@@ -193,12 +193,12 @@ The downgrade refuses while a personal-source Listing is pinned, then removes th
 
 ## Tasks & Acceptance
 
-- [ ] Spec (this file).
-- [ ] C: entry-level hints with tests. B: boards and the seed migration with tests.
-- [ ] A: ports, adapters and fixtures (contact stripping, mapping, inputs) with tests.
-- [ ] A: migration 0027, the toggle API, the run plumbing, the sweep, the Unstop job and expiry, with isolation tests.
-- [ ] Web: the Settings page, source and salary on the card and the job page, helper tests, e2e (read-only).
-- [ ] CI green.
+- [x] Spec (this file).
+- [x] C: entry-level hints with tests. B: boards and the seed migration with tests.
+- [x] A: ports, adapters and fixtures (contact stripping, mapping, inputs) with tests.
+- [x] A: migration 0027, the toggle API, the run plumbing, the sweep, the Unstop job and expiry, with isolation tests.
+- [x] Web: the Settings page, source and salary on the card and the job page, helper tests, e2e (read-only).
+- [x] CI green.
 
 **Acceptance Criteria:**
 - Given a Student with Naukri on, when the sweep runs, then one Apify run starts on their key with `maxTotalChargeUsd` 0.05, its Listings are private to them, and another Student never sees them.
@@ -212,6 +212,59 @@ The downgrade refuses while a personal-source Listing is pinned, then removes th
 
 ## Implementation Notes
 
+- **Contact data** is dropped at the adapter boundary: `app/adapters/privacy.py` strips the
+  named fields (Naukri `contactEmail`/`contactPhone`/`contactName`/`extractedEmails`/
+  `extractedPhones`, Wellfound `companyEmails`/`extractedEmails`, any `recruiter*` key) from
+  every item recursively before mapping, then scrubs e-mail addresses and phone numbers out of
+  the excerpt. Tests cover both the adapter (fixtures with synthetic `example.test` data) and
+  the stored row.
+- **Privacy** reuses the manual-Listing mechanism: `visibility_owner_id` is the Student and
+  `source_job_id` is `<owner hex>:<job id>`, so two Students' copies never share a row.
+  `ingest_drafts(private=True)` never contributes to the pool.
+- **Runs**: `provider_runs.purpose` is `naukri` / `wellfound` (check widened). The gate's
+  in-flight check and cooldown are per purpose, so a personal run never blocks "Refresh now";
+  the monthly cap is shared across purposes. Each run's `maxTotalChargeUsd` is
+  `min(Student per-run cap, 0.05 Naukri / 0.06 Wellfound)`. Personal actors are fixed per
+  source, not read from `APIFY_ACTOR_ALLOWLIST`.
+- **Below minimum**: the runner maps HTTP 400 `max-total-charge-usd-below-minimum` to
+  `ProviderChargeBelowMinimum`; the run fails `charge_below_minimum`, is never retried, and the
+  sweep skips that Student's source for 7 days.
+- **Sweep**: one hourly global schedule (`listings.personal_sources_sweep`, id …027, first due
+  2 h after deploy). Naukri and Unstop run in 12-hour slots, Wellfound daily; job and run keys
+  carry the slot, so a repeat sweep is a no-op. Wellfound runs asynchronously (start, then the
+  usual poll jobs), so the 240 s drain is not a limit.
+- **Unstop**: one shared read per slot (jobs and internships, 3 pages of 30 each, 1 s apart,
+  generic UA), Fresher-eligible and relevant postings only, then a private copy per opted-in
+  Student filtered by their job types. Students left when the drain runs short are counted
+  `owners_deferred` and served next slot.
+- **Salary**: new nullable `listings.salary` (≤120 chars), shown as given on the card and the
+  job page; never parsed.
+- **Dedupe**: personal sources rank with LinkedIn (precedence 1).
+
 ## Spec Change Log
 
+- Unstop has no `registrationDeadline` field; the deadline is
+  `regnRequirements.end_regn_dt` (falling back to `end_date`), as an IST calendar day.
+- Naukri with `fetchDetails: false` gives no `jobType` or `wfhType`; the job type then comes
+  from the title, and work mode from the location text.
+- Added the `listings.salary` column (Naukri, Wellfound and Unstop all state pay).
+- A consultant's Naukri post is labelled "<company> (consultant)"; it will not fingerprint-
+  match the real employer's posting.
+
 ## Verification
+
+- CI run 49779331690 green (api pytest incl. `test_personal_sources_db.py`,
+  `test_personal_source_adapters.py`, `test_entry_level_hints.py`; import-linter 9 kept;
+  exposed-schema check; web lint, typecheck, build; OpenAPI client up to date).
+- Web: `npm test` 310 pass (incl. `personal-sources.test.ts`, personal cases in
+  `listings.test.ts`), `tsc`, `npm run lint`, `npm run build`, `npm run e2e:typecheck`.
+  `e2e/personal-sources.spec.ts` is read-only (no switch is clicked).
+- Unstop live probe (one request, `opportunity=jobs&per_page=5&page=1&oppstatus=open`): HTTP
+  200, 34 KB JSON, `data.{current_page,data[],last_page,total}`, 1070 open jobs; items carry
+  `filters[]` ("Fresher"), `regnRequirements.end_regn_dt`, no contact fields. Trimmed,
+  redacted fixture in `api/tests/fixtures/personal_sources/unstop.json`.
+- Live Apify check on the seed token (total about $0.016): Wellfound 3 items, cap 0.06,
+  SUCCEEDED in 147 s for $0.01; Naukri 5 items, cap 0.05, SUCCEEDED for $0.002. Neither cap
+  was refused as below the minimum.
+- Board spot-check: Triomics, Reacher, Arcana, SuperApp, Prodigal all live and correct; none
+  dropped.
