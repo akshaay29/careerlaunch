@@ -179,7 +179,7 @@ def text_place(body: str) -> str | None:
     Maharashtra"). Labels and sentences ("In person", "Remote", "locations, as required") are
     not places."""
     for match in _LOCATION_LINE.finditer(body):
-        place = " ".join(_PARENS.sub("", match.group(1)).replace("*", " ").split()).strip(" ,.;-")
+        place = " ".join(_PARENS.sub("", match.group(1)).replace("*", " ").replace("\u2022", " ").split()).strip(" ,.;-")
         if place and len(place.split()) <= _MAX_PLACE_WORDS and _PLACE_RE.search(place):
             return place
     return None

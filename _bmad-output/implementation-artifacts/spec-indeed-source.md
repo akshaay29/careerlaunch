@@ -133,10 +133,25 @@ context:
 
 ## Implementation Notes
 
-(written during implementation)
+- The adapter is `app/adapters/apify/indeed_source.py` (input, mapping, place, pay, notes); `_PersonalSource` takes its title limit from `max_titles`. Everything else rides the generic `APIFY_PERSONAL_SOURCES` plumbing: purpose, sweep, Refresh now plan and status, age-based expiry, `charge_below_minimum`.
+- **Window** (`personal.indeed_since`, `indeed_signature`): the smallest `datePosted` bucket reaching back to the start of the last SUCCEEDED run plus one hour of overlap, rounded up to whole days (a run 23 hours after the last asks for 1 day, 25 hours after asks for 3); a week when there is no earlier run since `enabled_since` or the search (first three titles, places, experience bucket, job types, folded) changed. It is stored as `provider_runs.window_from`.
+- **City**: the description's "Location:" line when it names an Indian city, state or India (own place list: adapters may not import `app.modules`), else the admin3 code table plus the admin1 state ("Hyderabad, Telangana"), else the state ("Maharashtra, India"), else "India". "Remote" and "Hybrid" come first.
+- **Flags**: `listings.flags text[]` with `low_pay` (top of the stated pay, per month, under INR 10,000; DAY x 26, HOUR x 208, YEAR / 12) and `bond` (regex over the description). Shown as two neutral lines under the pay on the card and the job page (`flagNotes` in `web/src/lib/listings.ts`).
+- **Job type** from the `jobTypes` labels; a posting offering both Full-time and Internship is left untyped so the title decides and a job-type preference does not drop it.
+- Migration 0030 is chained after 0028 on this branch so that CI can run; the integrator re-points `down_revision` to `0029_apify_key_pool` after K1's merge (and the migration test `HEAD` is already `0030_indeed_source`).
 
 ## Spec Change Log
 
+- 2026-12-17: `ListingDraft.flags` and `listings.flags` replaced the planned `salary_monthly_max` / `bond` pair (one column, extensible, no number to keep in step with the pay text).
+- 2026-12-17: the "Location:" line may start with a bullet (found on the live check); stripped.
+
 ## Verification
 
-(filled in at the end)
+- Pure: `tests/test_indeed_source.py` (136 cases: query shape and hostile titles, the date buckets, every mapping rule on the redacted live fixture and synthetic items, contact data, windows) and the existing adapter tests (281 pass together). `uv run lint-imports`: 9 kept. DB tests (`tests/test_indeed_db.py`: toggles and 409s, sweep, private rows, isolation, windows, Refresh now, expiry, migration 0030 round trip and constraints) run in CI only (no Docker locally).
+- Web: `npm test` 323 pass, `tsc --noEmit`, `npm run lint`, `npm run build`, `npm run e2e:typecheck`; `npm run gen:api` committed. The e2e addition only reads (the Indeed row in the personal-sources API and page; no toggle, no run).
+- Live (SEED token, never printed, about USD 0.007 in all): the OR query returned a mix of the three terms ("fresher" shape returned interns, trainees and juniors); `datePosted` 1 returned only postings of the last day, 3 of the last three; a run built by the adapter itself (limit 10, location Hyderabad, window 1) SUCCEEDED at USD 0.001, 10 items all mapped. Risk seen: with a place set, Indeed pads a thin window with unrelated roles (call centre, data entry); the relevance filter drops them, but a placed search may return fewer useful rows than the unplaced probe.
+
+## Risks
+
+- Indeed has no state: a run that returns exactly 100 may have missed jobs (flagged in Settings; "Refresh now" or narrower titles).
+- Migration chain: see above.

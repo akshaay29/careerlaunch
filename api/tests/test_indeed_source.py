@@ -242,6 +242,7 @@ def test_the_empty_city_is_read_from_the_description() -> None:
 def test_a_place_with_a_work_mode_in_brackets_is_cleaned() -> None:
     body = "Location:* Pune, Maharashtra (On-site)"
     assert ind.text_place(body) == "Pune, Maharashtra"
+    assert ind.text_place("Location: \u2022 Ameerpet, Hyderabad, Telangana") == "Ameerpet, Hyderabad, Telangana"
     assert ind.text_place("Location: In person") is None
     assert ind.text_place("Location: Remote") is None
     assert ind.text_place("locations, as required.") is None
