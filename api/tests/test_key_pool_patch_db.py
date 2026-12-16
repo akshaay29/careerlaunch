@@ -587,10 +587,12 @@ async def test_a_key_turned_on_with_consent_resumes_the_schedule(
     headers = _headers(accounts, tokens, owner)
     second = await _add(runner, owner, TOKEN_2)
     assert (await client.patch(f"{URL}/{second.id}", json={"enabled": False}, headers=headers)).status_code == 200
-    runs_db.execute("DELETE FROM app.job_outbox")
+    runs_db.execute("UPDATE app.schedules SET paused = true WHERE owner_id = %s", (owner,))
     on = await client.patch(f"{URL}/{second.id}", json={"enabled": True}, headers=headers)
     assert on.status_code == 200
-    assert runs_db.outbox(tasks.COLLECT) != []
+    assert runs_db.execute(
+        "SELECT count(*) FROM app.schedules WHERE owner_id = %s AND NOT paused", (owner,)
+    ) != [(0,)]
 
 
 # --------------------------------------------------------------------------- 9: old endpoints
@@ -646,7 +648,14 @@ async def test_the_per_run_cap_cannot_rise_above_an_enabled_keys_own_cap(
     )
     assert exact.status_code == 200  # the boundary: equal to the key's cap is fine
     # A disabled key with a lower cap does not hold the per-run cap down.
-    assert (await client.patch(f"{URL}/{second.id}", json={"enabled": False, "monthly_cap_usd": 0.3}, headers=headers)).status_code == 200
+    back = await client.put(
+        "/api/v1/spend-caps", json={"per_run_usd": 0.25, "monthly_usd": 4.0}, headers=headers
+    )
+    assert back.status_code == 200
+    off = await client.patch(
+        f"{URL}/{second.id}", json={"enabled": False, "monthly_cap_usd": 0.3}, headers=headers
+    )
+    assert off.status_code == 200, off.text
     again = await client.put(
         "/api/v1/spend-caps", json={"per_run_usd": 1.0, "monthly_usd": 4.0}, headers=headers
     )
@@ -885,8 +894,8 @@ def personal_mappings() -> Any:
 def _free_slot(db: RunsDb, owner: uuid.UUID) -> None:
     db.execute(
         "UPDATE app.provider_runs SET run_key = run_key || ':old', "
-        "created_at = created_at - interval '13 hours', "
-        "finished_at = finished_at - interval '13 hours' "
+        "created_at = created_at - interval '25 hours', "
+        "finished_at = finished_at - interval '25 hours' "
         "WHERE owner_id = %s AND purpose <> 'jobs'",
         (owner,),
     )
