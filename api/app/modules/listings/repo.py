@@ -35,7 +35,14 @@ from sqlalchemy.sql.functions import Function
 
 from app.core.clock import local_day
 from app.modules.listings import dedupe, jobtype, places
-from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
+from app.modules.listings.models import (
+    CompanyBoard,
+    Listing,
+    PersonalSource,
+    ProviderRun,
+    Source,
+    SourcePass,
+)
 from app.ports.source_adapter import MANUAL_SOURCE
 
 
@@ -90,7 +97,7 @@ _UPSERT = text(
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
         experience_min_years, experience_max_years, eligible_batches, levels_source,
-        quality_version, description, description_trimmed, senior_title
+        quality_version, description, description_trimmed, senior_title, salary
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -112,7 +119,8 @@ _UPSERT = text(
         {QUALITY_VERSION},
         CAST(:kept_description AS text),
         CAST(:description_trimmed AS boolean),
-        CAST(:senior_title AS boolean)
+        CAST(:senior_title AS boolean),
+        NULLIF(CAST(:salary AS text), '')
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -162,6 +170,8 @@ _UPSERT = text(
         quality_version = CASE WHEN {_AUTH} THEN {QUALITY_VERSION} ELSE l.quality_version END,
         -- spec-fresher-polish: read from the title just written.
         senior_title = CASE WHEN {_AUTH} THEN EXCLUDED.senior_title ELSE l.senior_title END,
+        -- spec-personal-sources: a thinner scrape (no pay text) keeps the stored one.
+        salary = CASE WHEN {_AUTH} THEN COALESCE(EXCLUDED.salary, l.salary) ELSE l.salary END,
         -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
         description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
                            THEN EXCLUDED.description ELSE l.description END,
@@ -217,6 +227,7 @@ async def upsert_listing(
     kept_description: str | None = None,
     description_trimmed: bool | None = None,
     senior_title: bool | None = None,
+    salary: str = "",
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write. ``eligible_batches`` empty is stored as NULL.
@@ -251,6 +262,7 @@ async def upsert_listing(
                     None if kept_description is None else bool(description_trimmed)
                 ),
                 "senior_title": senior_title,
+                "salary": salary,
                 # A deadline is a day in India (spec-feed-ux): compare with today in IST.
                 "today": local_day(None),
             },
@@ -855,15 +867,25 @@ async def ingesting_runs(
     return [(r.id, r.owner_id, r.apify_run_id) for r in (await session.execute(stmt)).all()]
 
 
+def _of_purpose(purpose: str | None) -> Any:
+    """A WHERE clause for one provider-run purpose (None: every purpose)."""
+    return true() if purpose is None else ProviderRun.purpose == purpose
+
+
 async def active_run(
-    session: AsyncSession, owner_id: uuid.UUID, starting_since: datetime
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    starting_since: datetime,
+    purpose: str | None = None,
 ) -> ProviderRun | None:
     """The owner's newest run in flight: ``running``, or ``starting`` and created at or after
-    ``starting_since`` (an older ``starting`` row crashed mid-start)."""
+    ``starting_since`` (an older ``starting`` row crashed mid-start); of one ``purpose``
+    when given (spec-personal-sources: each Source has its own run in flight)."""
     stmt = (
         select(ProviderRun)
         .where(
             ProviderRun.owner_id == owner_id,
+            _of_purpose(purpose),
             or_(
                 ProviderRun.status == "running",
                 (ProviderRun.status == "starting") & (ProviderRun.created_at >= starting_since),
@@ -886,24 +908,33 @@ _MAY_HAVE_RUN = or_(
 
 
 async def last_run_start(
-    session: AsyncSession, owner_id: uuid.UUID, since: datetime
+    session: AsyncSession, owner_id: uuid.UUID, since: datetime, purpose: str | None = None
 ) -> datetime | None:
     """The newest ``created_at`` at or after ``since`` of the owner's runs that may have
-    reached Apify (refused rows and failures before any Apify run never count)."""
+    reached Apify (refused rows and failures before any Apify run never count); of one
+    ``purpose`` when given."""
     stmt = select(func.max(ProviderRun.created_at)).where(
-        ProviderRun.owner_id == owner_id, ProviderRun.created_at >= since, _MAY_HAVE_RUN
+        ProviderRun.owner_id == owner_id,
+        ProviderRun.created_at >= since,
+        _MAY_HAVE_RUN,
+        _of_purpose(purpose),
     )
     return (await session.execute(stmt)).scalar_one_or_none()
 
 
 async def latest_shown_run(
-    session: AsyncSession, owner_id: uuid.UUID, hidden_refusals: tuple[str, ...]
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    hidden_refusals: tuple[str, ...],
+    purpose: str | None = None,
 ) -> ProviderRun | None:
-    """The owner's newest run, leaving out rows refused for one of ``hidden_refusals``."""
+    """The owner's newest run (of one ``purpose`` when given), leaving out rows refused for
+    one of ``hidden_refusals``."""
     stmt = (
         select(ProviderRun)
         .where(
             ProviderRun.owner_id == owner_id,
+            _of_purpose(purpose),
             ~(
                 (ProviderRun.status == "refused")
                 & func.coalesce(ProviderRun.error_kind, "").in_(hidden_refusals)
@@ -1054,7 +1085,18 @@ _EXPIRE_BATCH = text(
                               SELECT 1 FROM company_boards b
                               WHERE b.ats = l.source
                                 AND b.slug = split_part(l.source_job_id, ':', 1)
-                                AND b.last_ok_at > c.cutoff))))
+                                AND b.last_ok_at > c.cutoff)))
+               -- spec-personal-sources: a Naukri / Wellfound Listing is private to the
+               -- Student whose runs collect it, so ITS owner's succeeded runs of that Source
+               -- count (a failing run never does).
+               OR (l.source = ANY(CAST(:personal_run_sources AS text[]))
+                   AND l.visibility_owner_id IS NOT NULL
+                   AND l.last_seen_at < now() - make_interval(days => :days)
+                   AND (SELECT count(*) FROM provider_runs r
+                        WHERE r.owner_id = l.visibility_owner_id
+                          AND r.purpose = l.source
+                          AND r.status = 'succeeded'
+                          AND r.finished_at > l.last_seen_at) > :runs_before))
         ORDER BY l.id
         LIMIT :batch
         FOR UPDATE OF l SKIP LOCKED
@@ -1108,10 +1150,13 @@ async def expire_batch(
     board_unseen_passes: int = 2,
     ats_sources: Sequence[str] = (),
     pass_sources: Sequence[str] = (),
+    personal_run_sources: Sequence[str] = (),
 ) -> tuple[int, int]:
     """Mark up to ``batch`` due Listings expired; returns ``(by_deadline, by_unseen)``.
     ``pass_sources`` are the Sources whose unseen rule counts ``source_passes`` (boards and
-    aggregators); ``ats_sources`` among them use the board window and pass count."""
+    aggregators); ``ats_sources`` among them use the board window and pass count.
+    ``personal_run_sources`` (spec-personal-sources) expire after the unseen window and as
+    many succeeded runs of the Listing's own Student."""
     rows = (
         await session.execute(
             _EXPIRE_BATCH,
@@ -1123,6 +1168,7 @@ async def expire_batch(
                 "board_passes_before": board_unseen_passes - 1,
                 "ats_sources": list(ats_sources),
                 "pass_sources": list(pass_sources),
+                "personal_run_sources": list(personal_run_sources),
                 # A deadline is a day in India: it passes at IST midnight, not UTC's.
                 "today": local_day(None),
             },
@@ -1591,6 +1637,14 @@ async def pass_add(
     )
 
 
+async def pass_exists(session: AsyncSession, pass_id: uuid.UUID, source: str) -> bool:
+    """Whether ``source`` already has a row in pass ``pass_id`` (a repeated job)."""
+    stmt = select(SourcePass.id).where(
+        SourcePass.pass_id == pass_id, SourcePass.source == source
+    )
+    return (await session.execute(stmt.limit(1))).first() is not None
+
+
 async def last_pass_start(session: AsyncSession, source: str) -> datetime | None:
     """When the most recent pass of ``source`` started (any outcome), or None."""
     return (
@@ -1895,3 +1949,121 @@ _PENDING_QUALITY = text(
 async def has_pending_quality(session: AsyncSession) -> bool:
     """Whether any Listing is not refined by today's rules (the quality sweep's question)."""
     return bool((await session.execute(_PENDING_QUALITY)).scalar_one())
+
+
+# --------------------------------------------------------------------------- personal sources
+
+
+async def personal_sources(session: AsyncSession, owner_id: uuid.UUID) -> dict[str, bool]:
+    """The owner's toggles (spec-personal-sources): Source id -> enabled (no row = off)."""
+    rows = await session.execute(
+        select(PersonalSource.source, PersonalSource.enabled).where(
+            PersonalSource.owner_id == owner_id
+        )
+    )
+    return {r.source: bool(r.enabled) for r in rows}
+
+
+async def personal_source_enabled(
+    session: AsyncSession, owner_id: uuid.UUID, source: str
+) -> bool:
+    row = await session.execute(
+        select(PersonalSource.enabled).where(
+            PersonalSource.owner_id == owner_id, PersonalSource.source == source
+        )
+    )
+    return bool(row.scalar_one_or_none())
+
+
+async def set_personal_source(
+    session: AsyncSession, owner_id: uuid.UUID, source: str, enabled: bool
+) -> None:
+    stmt = insert(PersonalSource).values(owner_id=owner_id, source=source, enabled=enabled)
+    await session.execute(
+        stmt.on_conflict_do_update(
+            index_elements=[PersonalSource.owner_id, PersonalSource.source],
+            set_={"enabled": stmt.excluded.enabled, "updated_at": func.now()},
+        )
+    )
+
+
+async def personal_source_owners(
+    session: AsyncSession, source: str, *, limit: int
+) -> list[uuid.UUID]:
+    """Students with ``source`` turned on, oldest choice first (at most ``limit``)."""
+    stmt = (
+        select(PersonalSource.owner_id)
+        .where(PersonalSource.source == source, PersonalSource.enabled.is_(True))
+        .order_by(PersonalSource.updated_at, PersonalSource.owner_id)
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars().all())
+
+
+async def existing_run_keys(session: AsyncSession, keys: Sequence[str]) -> set[str]:
+    if not keys:
+        return set()
+    stmt = select(ProviderRun.run_key).where(ProviderRun.run_key.in_(list(keys)))
+    return set((await session.execute(stmt)).scalars().all())
+
+
+async def owners_failed_with(
+    session: AsyncSession, purpose: str, error_kind: str, since: datetime
+) -> set[uuid.UUID]:
+    """Owners whose latest run of ``purpose`` created since ``since`` failed with
+    ``error_kind`` (e.g. ``charge_below_minimum``: the actor is not tried again for a
+    while)."""
+    latest = (
+        select(
+            ProviderRun.owner_id,
+            ProviderRun.status,
+            ProviderRun.error_kind,
+            func.row_number()
+            .over(
+                partition_by=ProviderRun.owner_id,
+                order_by=(ProviderRun.created_at.desc(), ProviderRun.id.desc()),
+            )
+            .label("n"),
+        )
+        .where(
+            ProviderRun.purpose == purpose,
+            ProviderRun.created_at >= since,
+            ProviderRun.owner_id.is_not(None),
+        )
+        .subquery()
+    )
+    stmt = select(latest.c.owner_id).where(
+        latest.c.n == 1, latest.c.status == "failed", latest.c.error_kind == error_kind
+    )
+    return set((await session.execute(stmt)).scalars().all())
+
+
+async def latest_purpose_run(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str
+) -> ProviderRun | None:
+    stmt = (
+        select(ProviderRun)
+        .where(ProviderRun.owner_id == owner_id, ProviderRun.purpose == purpose)
+        .order_by(ProviderRun.created_at.desc(), ProviderRun.id.desc())
+        .limit(1)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def expire_private_of_source(
+    session: AsyncSession, owner_id: uuid.UUID, source: str
+) -> int:
+    """Expire the owner's private, unpinned, active Listings of ``source`` (a personal Source
+    turned off). Returns how many."""
+    result = await session.execute(
+        update(Listing)
+        .where(
+            Listing.source == source,
+            Listing.visibility_owner_id == owner_id,
+            Listing.pin_count == 0,
+            Listing.expired_at.is_(None),
+        )
+        .values(expired_at=func.now())
+        .returning(Listing.id)
+    )
+    return len(result.all())

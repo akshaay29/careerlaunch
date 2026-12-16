@@ -36,6 +36,9 @@ SOURCE_PRECEDENCE: dict[str, int] = {
     "himalayas": AGGREGATOR_PRECEDENCE,
     "jobicy": AGGREGATOR_PRECEDENCE,
     "linkedin": LINKEDIN_PRECEDENCE,
+    "naukri": LINKEDIN_PRECEDENCE,
+    "wellfound": LINKEDIN_PRECEDENCE,
+    "unstop": LINKEDIN_PRECEDENCE,
 }
 MAX_FINGERPRINT_CHARS = 400
 

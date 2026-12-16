@@ -70,6 +70,9 @@ class ListingOut(BaseModel):
     experience_min_years: int | None = None
     experience_max_years: int | None = None
     eligible_batches: list[int] = []
+    # spec-personal-sources: the source's own pay text, as written ("3-8 Lacs PA",
+    # "₹4,000–7,000/month"); null = not stated. Only personal sources state it today.
+    salary: str | None = None
 
     @classmethod
     def from_listing(cls, listing: "Listing", source_label: str, **extra: Any) -> Self:
@@ -92,6 +95,7 @@ class ListingOut(BaseModel):
             experience_min_years=listing.experience_min_years,
             experience_max_years=listing.experience_max_years,
             eligible_batches=sorted(b for b in listing.eligible_batches or [] if b is not None),
+            salary=listing.salary,
             **extra,
         )
 
@@ -207,6 +211,9 @@ class ProviderUsageRun(BaseModel):
     or ``refused``; ``error_kind`` says why it failed or was refused."""
 
     created_at: datetime
+    # Which Source the run collected (spec-personal-sources): ``linkedin``, ``naukri`` or
+    # ``wellfound``.
+    source: str = "linkedin"
     status: Literal["starting", "running", "succeeded", "failed", "refused"]
     error_kind: str | None
     estimated_cost_usd: float | None
@@ -251,3 +258,39 @@ class RefreshStatus(BaseModel):
     can_refresh: bool
     blocking_reason: str | None
     next_allowed_at: datetime | None
+
+
+PersonalSourceId = Literal["naukri", "wellfound", "unstop"]
+
+
+class PersonalSourceOut(BaseModel):
+    """One personal Source (spec-personal-sources) as I set it. ``paid``: it runs on my own
+    Apify key and costs money (``estimated_run_usd`` a run, at most about
+    ``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are
+    private to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or
+    ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
+    ``last_run_at`` is the last shared read."""
+
+    source: PersonalSourceId
+    label: str
+    enabled: bool
+    paid: bool
+    cadence_hours: int
+    max_results: int
+    estimated_run_usd: float
+    estimated_monthly_usd: float
+    last_run_at: datetime | None
+    last_status: str | None
+    last_error: str | None
+
+
+class PersonalSourceList(BaseModel):
+    sources: list[PersonalSourceOut]
+
+
+class PersonalSourceUpdate(BaseModel):
+    """Turn a personal Source on or off."""
+
+    model_config = {"extra": "forbid"}
+
+    enabled: bool
