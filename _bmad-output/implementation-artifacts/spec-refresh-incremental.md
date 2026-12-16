@@ -72,12 +72,75 @@ context:
 
 ## Implementation Notes
 
-(filled in as the work lands)
+Part A (commit ef799ea)
+- Naukri sends `incremental: true` and a `stateKey` = `cl-` + the first 32 hex of SHA-256 over
+  the Student's salt and the search-defining keys (titles, locations, experience, job types). The
+  salt is `owner | enabled_since | last lost run id`, hashed, never a raw id. A changed role title
+  or location, a toggle off and on (`enabled_since` moves), or a run whose result was lost all
+  produce a new key, so nothing new is ever skipped. Apify keeps the state per account, so the
+  key must be unique per Student.
+- Wellfound sends `fromDate` = the last succeeded run's start minus one day, 14 days when there is
+  no earlier run or the last one is older than 14 days. A run that hit its limit does not advance
+  the window (the next `fromDate` is the earlier of the previous one and the oldest posting date it
+  returned), floored at 14 days. `maxResults` stays 100 / 30.
+- `provider_runs` gains `hit_limit`, `window_from`, `oldest_posted_at`; `personal_sources` gains
+  `enabled_since`. `hit_limit` is true when a run returns exactly `max_items`; Settings shows
+  "The last run reached its limit; there may be more jobs."
+- Expiry for Naukri and Wellfound is by age (posted over 45 days ago, or no posting date and not
+  seen for 30 days), plus the toggle-off rule and pins. Unstop keeps its 30-days-unseen rule. The
+  old "not returned by the last runs" rule is gone for the incremental sources, because an
+  incremental run does not return the jobs it has already emitted.
+- Cost copy says "at most ... usually much less: only new jobs are paid for"; the cap math is the
+  unchanged worst case.
+
+Part B (commit a4294b2 and the web commit)
+- `refresh_for_owner` loops LinkedIn, then each enabled Apify personal source (Naukri, Wellfound),
+  then Unstop, through the one spend path `start_provider_run`, each with its own gate and its own
+  cooldown. A source that cannot start is skipped with its reason; the click fails (409/429, as
+  before) only when nothing started, and then writes nothing. Sources the Student has off, or that
+  lack a key or consent, never start.
+- Manual cooldowns for personal sources: Naukri and Wellfound 2 h, Unstop 1 h (LinkedIn keeps
+  its own). Skip rows are stored as `refused` rows with `refresh:` run keys and are left out of
+  Settings and usage. Unstop is tracked by a `provider_runs` row with purpose `unstop` (no spend,
+  no Apify run id; the constraints exempt it) and a `listings.refresh_unstop` job that serves
+  only that Student.
+- The status aggregates the click: any run in flight is the click's state; otherwise succeeded if
+  any source succeeded, else failed, else refused. `sources` has one line per source (waiting,
+  queued, running, ingesting, succeeded with added, failed with reason, skipped with reason) and
+  `plan` says what a click would start, its worst-case total and the budget left (cumulative
+  reservation in the order LinkedIn, Naukri, Wellfound, so what does not fit says `monthly_cap`).
+- Web: a persistent plan line under the button (no extra confirm step: the estimate is always on
+  screen before the click), a line per source while it runs and when it ends, a done message that
+  sums all sources, and the dashboard card copy. The new-jobs count uses the batch start.
 
 ## Spec Change Log
 
-(filled in as the work lands)
+- 2026-12-16: Plan shown as a persistent line instead of a confirm dialog (the estimate is visible
+  before every click, and a dialog would block the dashboard card's one-click use).
+- 2026-12-16: Expiry for Naukri and Wellfound no longer depends on "not returned"; Unstop keeps it.
+- 2026-12-16: Unstop gets a `provider_runs` purpose so its status line and cooldown work like the
+  others; migration 0028 widens the purpose check and the constraints exempt it.
 
 ## Verification
 
-(filled in as the work lands)
+- API: 20 new pure tests (`tests/test_refresh_incremental.py`), 23 DB tests for Part B
+  (`tests/test_refresh_sources_db.py`), age-expiry and only-new-jobs tests in
+  `tests/test_personal_sources_db.py`. DB tests run in CI only (no Docker locally); 593 DB-free
+  tests passed locally. `uv run lint-imports`: 9 kept, 0 broken.
+- Web: `npm run lint`, `tsc --noEmit`, `npm test` (320 pass), `npm run e2e:typecheck`,
+  `npm run build` and `npm run gen:api` (client committed). New read-only e2e: the plan line and the
+  status API's `plan`/`sources`, and `incremental`/`hit_limit` in the personal-sources API; no
+  Refresh click, no toggle.
+- Live (SEED token, about $0.02 in all, token never printed): Naukri, same `stateKey`, three runs
+  of a golang search with `maxResults` 8 returned 8, 8 and 1 different jobs, no job twice (so a
+  limit-capped run is continued by the next one). Wellfound accepted `fromDate` and returned only
+  postings on or after it (5 items, $0.01); its results are not sorted by date, which is why the
+  window after a limited run uses the oldest posting date returned.
+
+Risks and left out
+- DB tests were not runnable locally; CI is the first run of them.
+- A manual refresh delays the next scheduled personal run (the cooldown is shared).
+- A job taken down early stays visible for up to 45 days (nothing says it is gone).
+- A Wellfound limit cannot paginate backwards; the next run starts from the earlier window instead.
+- During a deploy overlap an old worker has no `refresh_unstop` task; the Unstop line waits
+  until the new worker takes the job.

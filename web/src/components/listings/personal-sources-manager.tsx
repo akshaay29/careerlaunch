@@ -19,6 +19,7 @@ import {
   PRIVATE_NOTE,
   capNote,
   costNote,
+  hitLimitNote,
   lastRunLine,
   monthlyEstimate,
   refusalMessage,
@@ -174,6 +175,11 @@ export function PersonalSourcesManager() {
                 <p id={id + "-note"} className="text-sm text-muted-foreground">
                   {costNote(source)}
                 </p>
+                {hitLimitNote(source) ? (
+                  <p className="text-sm text-warning" data-testid={id + "-hit-limit"}>
+                    {hitLimitNote(source)}
+                  </p>
+                ) : null}
                 {source.enabled && last ? (
                   <p className="text-sm text-muted-foreground" data-testid={id + "-last"}>
                     {last}
@@ -187,7 +193,7 @@ export function PersonalSourcesManager() {
       <div className="flex flex-col gap-1 text-sm" data-testid="personal-sources-estimate">
         <p>
           Estimated cost of the sources you turned on:{" "}
-          <span className="font-medium">about {usd(estimate)} a month</span>.
+          <span className="font-medium">at most about {usd(estimate)} a month</span> (usually less: only new jobs are paid for).
         </p>
         <p
           className={monthlyCap !== null && estimate > monthlyCap ? "text-warning" : "text-muted-foreground"}

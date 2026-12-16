@@ -38,10 +38,18 @@ export function costNote(source: SourceCost & { label: string }): string {
     return `Free: reads ${source.label}'s public listings ${cadenceText(source.cadence_hours)}. No Apify key needed.`;
   }
   return (
-    `Runs on your own Apify key and costs money: about ${usd(source.estimated_run_usd)} a run, ` +
-    `${cadenceText(source.cadence_hours)}, up to about ${usd(source.estimated_monthly_usd)} a month. ` +
+    `Runs on your own Apify key and costs money: at most about ${usd(source.estimated_run_usd)} a run ` +
+    "(usually much less: only new jobs are paid for), " +
+    `${cadenceText(source.cadence_hours)}, at most about ${usd(source.estimated_monthly_usd)} a month. ` +
     "It counts toward your monthly spend cap."
   );
+}
+
+export const HIT_LIMIT_NOTE = "The last run reached its limit; there may be more jobs.";
+
+/** The note when a source's last run returned as many jobs as it was allowed to. */
+export function hitLimitNote(source: { enabled: boolean; hit_limit?: boolean | null }): string | null {
+  return source.enabled && source.hit_limit ? HIT_LIMIT_NOTE : null;
 }
 
 /** The line under the estimate: how it sits against the Student's monthly spend cap

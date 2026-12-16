@@ -449,30 +449,28 @@ async def test_when_linkedin_does_not_fit_the_cheaper_sources_still_run(
     runner: FakeProviderRunner,
 ) -> None:
     owner = await _student(accounts, runs_db, "naukri", "wellfound")
-    _caps(runs_db, owner, "0.06", "0.10")
+    _caps(runs_db, owner, "0.05", "0.25")
     res = await client.post(URL, headers=_headers(accounts, tokens, owner))
     assert res.status_code == 202, res.text
     lines = _lines(res.json())
-    # LinkedIn's estimate is above the per-run cap; Naukri takes 0.05 of the 0.10, Wellfound's
-    # 0.06 would pass it.
+    # LinkedIn's estimate is above the 0.05 per-run cap; the two Apify sources' cost caps are
+    # lowered to it and fit the month.
     assert (lines["linkedin"]["state"], lines["linkedin"]["reason"]) == ("skipped", "run_cap")
     assert lines["naukri"]["state"] == "running"
-    assert (lines["wellfound"]["state"], lines["wellfound"]["reason"]) == (
-        "skipped",
-        "monthly_cap",
-    )
-    assert [c.actor for c in runner.started] == [NAUKRI_ACTOR]
+    assert lines["wellfound"]["state"] == "running"
+    assert [c.actor for c in runner.started] == [NAUKRI_ACTOR, WELLFOUND_ACTOR]
+    assert all(float(r["max_charge_usd"]) <= 0.05 for r in runs_db.runs(owner) if r["status"] == "running")
 
 
-async def test_no_budget_for_anything_is_the_old_refusal(
+async def test_a_click_where_nothing_fits_is_the_old_refusal(
     client: AsyncClient,
     accounts: AccountFactory,
     tokens: TokenFactory,
     runs_db: RunsDb,
     runner: FakeProviderRunner,
 ) -> None:
-    owner = await _student(accounts, runs_db, "naukri")
-    _caps(runs_db, owner, "0.01", "0.01")
+    owner = await _student(accounts, runs_db)
+    _caps(runs_db, owner, "0.05", "0.25")
     res = await client.post(URL, headers=_headers(accounts, tokens, owner))
     assert res.status_code == 409, res.text
     assert res.json()["reason"] == "run_cap"
