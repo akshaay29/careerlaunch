@@ -2,6 +2,7 @@
 job types, city aliases in the same-Source collapse, "Not interested", the feed's keyword
 search, the new-jobs count, personal deadlines, quality v2 and aged scores; migration 0026."""
 
+import asyncio
 import uuid
 from datetime import timedelta
 from types import SimpleNamespace
@@ -538,7 +539,8 @@ async def test_migration_0026_round_trip_keeps_data(
     await engine.dispose()
     cfg = alembic_config()
     try:
-        command.downgrade(cfg, "0025_feed_ux")
+        # Alembic runs its own event loop: off this one.
+        await asyncio.to_thread(command.downgrade, cfg, "0025_feed_ux")
         assert db.execute(
             "SELECT job_type, quality_version FROM app.listings WHERE id = %s", (contract,)
         ) == [(None, None)]
@@ -557,7 +559,7 @@ async def test_migration_0026_round_trip_keeps_data(
             "SELECT status FROM app.applications WHERE id = %s", (application,)
         ) == [("saved",)]
     finally:
-        command.upgrade(cfg, "head")
+        await asyncio.to_thread(command.upgrade, cfg, "head")
     assert db.execute(
         "SELECT personal_deadline, follow_up_on FROM app.applications WHERE id = %s",
         (application,),
