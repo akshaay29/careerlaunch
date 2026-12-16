@@ -34,7 +34,6 @@ export function normalizeLabel(raw: string): string {
   return raw.replace(/\s+/g, " ").trim();
 }
 
-// eslint-disable-next-line no-control-regex
 const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
 
 /** A message to show before sending, or null. A blank label is allowed when `required` is false
