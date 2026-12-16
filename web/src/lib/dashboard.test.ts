@@ -18,6 +18,10 @@ import {
   topMatchesEmptyMessage,
   topMatchesFeedHref,
   topMatchesNotice,
+  NEW_COUNT_MAX_POLLS,
+  NEW_JOBS_HREF,
+  newJobsText,
+  shouldPollNewCount,
 } from "./dashboard.ts";
 import {
   NOTHING_TO_RANK_MESSAGE,
@@ -282,4 +286,19 @@ test("refresh lines: a failed scheduled run, and a refusal", () => {
   );
   assert.equal(running.result, "Searching LinkedIn…");
   assert.equal(running.next, "A collection is running.");
+});
+
+test("new-jobs lines: singular, plural, since a visit or a refresh (spec-fresher-polish)", () => {
+  assert.equal(newJobsText(1, "visit"), "1 new job since your last visit");
+  assert.equal(newJobsText(5, "visit"), "5 new jobs since your last visit");
+  assert.equal(newJobsText(1, "refresh"), "1 new job from this refresh");
+  assert.equal(newJobsText(0, "refresh"), "0 new jobs from this refresh");
+  assert.equal(NEW_JOBS_HREF, "/feed?new=1");
+});
+
+test("the refresh count is polled only while scoring, at most NEW_COUNT_MAX_POLLS times", () => {
+  assert.equal(shouldPollNewCount(true, 0), true);
+  assert.equal(shouldPollNewCount(true, NEW_COUNT_MAX_POLLS - 1), true);
+  assert.equal(shouldPollNewCount(true, NEW_COUNT_MAX_POLLS), false);
+  assert.equal(shouldPollNewCount(false, 0), false);
 });

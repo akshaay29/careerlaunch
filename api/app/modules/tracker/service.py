@@ -33,6 +33,8 @@ LISTING_NOT_FOUND_DETAIL = "No such Listing."
 MAX_NOTES = 4000
 # The earliest applied date accepted (a guard against typos such as year 0026).
 MIN_APPLIED_ON = date(2000, 1, 1)
+# spec-fresher-polish: a personal deadline or follow-up date at most this many days ahead.
+MAX_PERSONAL_DATE_DAYS = 5 * 366
 
 SAVED = "saved"
 APPLIED = "applied"
@@ -276,9 +278,12 @@ async def update_details(
     notes: str | None = UNSET,
     applied_on: date | None = UNSET,
     resume_id: uuid.UUID | None = UNSET,
+    personal_deadline: date | None = UNSET,
+    follow_up_on: date | None = UNSET,
 ) -> ApplicationView:
-    """Partially update the notes, the applied date and the Resume version used; a field
-    left :data:`UNSET` is kept. Never changes ``status``. Notes are trimmed (empty clears
+    """Partially update the notes, the applied date, the Resume version used and
+    (spec-fresher-polish) the Student's own deadline and follow-up date (from 2000-01-01 to
+    5 years ahead, else 422; None clears); a field left :data:`UNSET` is kept. Never changes ``status``. Notes are trimmed (empty clears
     them; over 4,000 characters is a 422). The applied date may not be after today in the
     Student's time zone (422). The Resume must be one of the Student's own (422); None clears
     it."""
@@ -307,6 +312,16 @@ async def update_details(
         ):
             raise InvalidInputError(["body", "resume_id"], "No such Resume version.")
         values["resume_id"] = resume_id
+    for name, value in (("personal_deadline", personal_deadline), ("follow_up_on", follow_up_on)):
+        if value is UNSET:
+            continue
+        if value is not None:
+            latest = await _today(session, owner_id) + timedelta(days=MAX_PERSONAL_DATE_DAYS)
+            if not MIN_APPLIED_ON <= value <= latest:
+                raise InvalidInputError(
+                    ["body", name], "The date must be from 1 Jan 2000 to 5 years from today."
+                )
+        values[name] = value
     if values:
         values["updated_at"] = clock.utcnow()
         try:
@@ -470,6 +485,8 @@ class UpcomingDeadline:
     deadline: date
     days_left: int
     in_pool: bool
+    # spec-fresher-polish: "listing" (the job's deadline), "personal" or "follow_up".
+    kind: str = "listing"
 
 
 def encode_cursor(application: Application) -> str:
@@ -592,11 +609,13 @@ async def list_applications(
 async def upcoming_deadlines(
     session: AsyncSession, owner_id: uuid.UUID, *, days: int = DEFAULT_DEADLINE_DAYS
 ) -> list[UpcomingDeadline]:
-    """The Student's Saved, Applied and Interview Applications whose deadline (effective
-    while the Listing is available, else the snapshot) falls from today to today + ``days``
-    (1 to 180, else 422) in their time zone, by deadline then title, at most 20. SQL drops
-    snapshot-only rows outside the window and reads at most 500 candidates (newest saved
-    first) before one effective-deadline lookup."""
+    """The Student's Saved, Applied and Interview Applications with a date from today to
+    today + ``days`` (1 to 180, else 422) in their time zone, one row per date, by date then
+    title (then kind), at most 20: the deadline (effective while the Listing is available,
+    else the snapshot; ``listing``), and (spec-fresher-polish) the Student's own deadline
+    (``personal``) and follow-up date (``follow_up``). SQL drops rows with no date in the
+    window (bar those still referencing a Listing) and reads at most 500 candidates (newest
+    saved first) before one effective-deadline lookup."""
     if not 1 <= days <= MAX_DEADLINE_DAYS:
         raise InvalidInputError(["query", "days"], f"Days must be 1 to {MAX_DEADLINE_DAYS}.")
     today = await _today(session, owner_id)
@@ -612,12 +631,22 @@ async def upcoming_deadlines(
     available = await _available(session, owner_id, applications)
     upcoming = []
     for a in applications:
-        deadline = _deadline(a, available)
-        if deadline is not None and today <= deadline <= last:
-            facts = available.get(a.listing_id) if a.listing_id is not None else None
-            in_pool = facts is not None and facts.available
-            upcoming.append(UpcomingDeadline(a, deadline, (deadline - today).days, in_pool))
-    upcoming.sort(key=lambda u: (u.deadline, u.application.title.casefold(), u.application.id))
+        facts = available.get(a.listing_id) if a.listing_id is not None else None
+        in_pool = facts is not None and facts.available
+        dates = (
+            ("listing", _deadline(a, available)),
+            ("personal", a.personal_deadline),
+            ("follow_up", a.follow_up_on),
+        )
+        for kind, day in dates:
+            if day is not None and today <= day <= last:
+                upcoming.append(UpcomingDeadline(a, day, (day - today).days, in_pool, kind))
+    order = {"listing": 0, "personal": 1, "follow_up": 2}
+    upcoming.sort(
+        key=lambda u: (
+            u.deadline, u.application.title.casefold(), u.application.id, order[u.kind]
+        )
+    )
     return upcoming[:MAX_UPCOMING]
 
 

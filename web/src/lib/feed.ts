@@ -34,6 +34,11 @@ export const UNSTATED_PARAM = "unstated";
 export const BATCH_PARAM = "batch";
 /** spec-feed-ux: "New only" (`new=1`). */
 export const NEW_PARAM = "new";
+/** spec-fresher-polish: the keyword search (`q`), over title, company and skills. */
+export const QUERY_PARAM = "q";
+/** The API's keyword limits (letters or digits, characters). */
+export const QUERY_MIN_CHARS = 2;
+export const QUERY_MAX_CHARS = 100;
 
 /** The API's location filter limit, and how long the location input waits before searching. */
 export const LOCATION_MAX_CHARS = 100;
@@ -81,6 +86,8 @@ export type FeedControls = {
   batch: "on" | "off" | null;
   /** spec-feed-ux: only Listings new since my last visit (`new=1`). */
   newOnly: boolean;
+  /** spec-fresher-polish: keywords (`q`); "" = none. */
+  query: string;
 };
 
 export const DEFAULT_FEED_CONTROLS: FeedControls = {
@@ -94,6 +101,7 @@ export const DEFAULT_FEED_CONTROLS: FeedControls = {
   unstated: null,
   batch: null,
   newOnly: false,
+  query: "",
 };
 
 export const SHOW_BELOW_LABEL = "Show below my threshold";
@@ -136,6 +144,36 @@ export function cleanLocation(value: string): string {
   return [...plain.trim()].slice(0, LOCATION_MAX_CHARS).join("").trim();
 }
 
+/** Keywords as the feed sends them: cleaned like a location, at most 100 characters, and ""
+ * unless they hold at least 2 letters or digits (the API's minimum). */
+export function cleanQuery(value: string): string {
+  const plain = value.replace(WHITESPACE_CONTROLS, " ").replace(OTHER_CONTROLS, "");
+  const text = [...plain.trim()].slice(0, QUERY_MAX_CHARS).join("").trim();
+  const letters = text.match(/[\p{L}\p{N}]/gu)?.length ?? 0;
+  return letters >= QUERY_MIN_CHARS ? text : "";
+}
+
+/** Shown beside the Keywords box when the API refuses them without saying why. */
+export const QUERY_INVALID_FALLBACK = "These keywords cannot be searched. Try other words.";
+
+/** The API's message for the keywords (`q`) in a 422 problem (`errors: [{loc, msg}]`), or
+ * null when the problem is not about them. */
+export function queryProblem(problem: unknown): string | null {
+  const errors =
+    problem && typeof problem === "object" && "errors" in problem
+      ? (problem as { errors: unknown }).errors
+      : undefined;
+  if (!Array.isArray(errors)) return null;
+  for (const err of errors) {
+    if (!err || typeof err !== "object") continue;
+    const { loc, msg } = err as { loc?: unknown; msg?: unknown };
+    if (Array.isArray(loc) && loc.map(String).includes(QUERY_PARAM)) {
+      return typeof msg === "string" && msg.trim() ? msg.trim() : QUERY_INVALID_FALLBACK;
+    }
+  }
+  return null;
+}
+
 /**
  * The controls in `/feed` search params. Unknown values are ignored: `type` keeps only
  * `internship`/`full_time` (deduped, in a fixed order), `remote` and `below` are on only for
@@ -159,6 +197,7 @@ export function controlsFromParams(params: Record<string, ParamValue>): FeedCont
     unstated: unstated === "hide" || unstated === "show" ? unstated : null,
     batch: batch === "on" || batch === "off" ? batch : null,
     newOnly: first(params[NEW_PARAM]) === "1",
+    query: cleanQuery(first(params[QUERY_PARAM]) ?? ""),
   };
 }
 
@@ -184,6 +223,8 @@ export function feedSearch(controls: FeedControls): string {
   if (controls.unstated !== null) params.set(UNSTATED_PARAM, controls.unstated);
   if (controls.batch !== null) params.set(BATCH_PARAM, controls.batch);
   if (controls.newOnly) params.set(NEW_PARAM, "1");
+  const query = cleanQuery(controls.query);
+  if (query) params.set(QUERY_PARAM, query);
   return params.toString();
 }
 
@@ -210,6 +251,7 @@ export function hasActiveFilters(controls: FeedControls): boolean {
     cleanLocation(controls.location) !== "" ||
     controls.sort !== "score" ||
     controls.newOnly ||
+    cleanQuery(controls.query) !== "" ||
     hasLevelOverrides(controls)
   );
 }
@@ -224,6 +266,7 @@ export function isFiltered(controls: FeedControls, level?: FeedLevelFilter | nul
     controls.remote ||
     cleanLocation(controls.location) !== "" ||
     controls.newOnly ||
+    cleanQuery(controls.query) !== "" ||
     levelFilterActive(level)
   );
 }
@@ -319,6 +362,8 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
   if (full.unstated !== null) query.hide_unstated_experience = full.unstated === "hide";
   if (full.batch !== null) query.batch_filter = full.batch === "on";
   if (full.newOnly) query.new_only = true;
+  const keywords = cleanQuery(full.query);
+  if (keywords) query.q = keywords;
   if (cursor) query.cursor = cursor;
   return query;
 }
@@ -339,6 +384,12 @@ export function feedPageQuery(
     if (recordVisit) query.record_visit = true;
   }
   return query;
+}
+
+/** spec-fresher-polish: the counts come in a second request after the cards are shown (so
+ * they never delay them): the first-page query with `include_facets` and one card only. */
+export function facetsQuery(controls: FeedControls): FeedApiQuery {
+  return { ...feedPageQuery(controls, null, { facets: true }), limit: 1 };
 }
 
 /**
@@ -443,6 +494,8 @@ export function activeFilterNames(
   if (controls.remote) names.push("Remote");
   const location = cleanLocation(controls.location);
   if (location !== "") names.push(`“${location}”`);
+  const keywords = cleanQuery(controls.query);
+  if (keywords !== "") names.push(`“${keywords}”`);
   const shown = barLevel(controls, level);
   if (shown.experience !== "any") {
     names.push(EXPERIENCE_CHOICES.find((c) => c.value === shown.experience)?.label ?? "");
@@ -508,4 +561,50 @@ export function feedChanged(
   next: Pick<Feed, "state" | "threshold">,
 ): boolean {
   return current.state !== next.state || current.threshold !== next.threshold;
+}
+
+// --------------------------------------------------------------------------- spec-fresher-polish
+
+/**
+ * A change of the feed's controls: the next controls, or a function of the current ones. A
+ * control sends a function (`(c) => toggleType(c, "internship")`) so that a second click
+ * before the URL has caught up builds on the first instead of on the stale URL.
+ */
+export type ControlsUpdate = FeedControls | ((current: FeedControls) => FeedControls);
+
+export function applyControlsUpdate(current: FeedControls, update: ControlsUpdate): FeedControls {
+  return typeof update === "function" ? update(current) : update;
+}
+
+/** How long a requested URL may lag before the page trusts the URL again (a Back press or
+ * another tab's navigation then wins). */
+export const PENDING_CONTROLS_MS = 3000;
+
+/** The last controls the page asked the router for (as a {@link feedSearch} string), and when. */
+export type PendingControls = { search: string; at: number } | null;
+
+/**
+ * The controls a change should build on: the last requested ones while the URL has not caught
+ * up with them (and they are younger than {@link PENDING_CONTROLS_MS}), else the URL's.
+ */
+export function latestControls(
+  urlSearch: string,
+  pending: PendingControls,
+  now: number,
+): FeedControls {
+  if (pending && pending.search !== urlSearch && now - pending.at < PENDING_CONTROLS_MS) {
+    return controlsFromSearch(pending.search);
+  }
+  return controlsFromSearch(urlSearch);
+}
+
+/** The pending request once the URL shows it (or it is too old): cleared. */
+export function settlePending(
+  urlSearch: string,
+  pending: PendingControls,
+  now: number,
+): PendingControls {
+  if (!pending) return null;
+  if (pending.search === urlSearch || now - pending.at >= PENDING_CONTROLS_MS) return null;
+  return pending;
 }

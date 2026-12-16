@@ -113,10 +113,11 @@ def test_inconsistent_spend_defaults_fail_at_startup(
 
 
 def test_a_larger_consistent_setup_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("COLLECT_MAX_ITEMS", "500")
+    # 250 x USD 0.002 (spec-fresher-polish) = 0.50, within the charge.
+    monkeypatch.setenv("COLLECT_MAX_ITEMS", "250")
     monkeypatch.setenv("COLLECT_MAX_CHARGE_USD", "0.50")
     s = Settings(_env_file=None)
-    assert s.collect_max_items == 500
+    assert s.collect_max_items == 250
 
 
 # --------------------------------------------------------------------------- pre-launch review

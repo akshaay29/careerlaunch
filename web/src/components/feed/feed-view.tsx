@@ -28,6 +28,7 @@ import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
 import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { ListingCard } from "@/components/listings/listing-card";
+import { NotInterestedButton } from "@/components/listings/not-interested-button";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { fetchSavedState } from "@/components/tracker/saved-state";
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -56,20 +57,27 @@ import {
   FEED_JOB_TYPES,
   FEED_SOURCE_GROUPS,
   FEED_SORTS,
+  type ControlsUpdate,
   type FeedControls,
   type FeedSort,
+  type PendingControls,
   LOCATION_DEBOUNCE_MS,
   LOCATION_MAX_CHARS,
+  QUERY_INVALID_FALLBACK,
+  QUERY_MAX_CHARS,
   SHOW_BELOW_LABEL,
   THRESHOLD_SAVE_DEBOUNCE_MS,
   THRESHOLD_STEP,
   appendFeedPage,
+  applyControlsUpdate,
   barLevel,
   clampThreshold,
   cleanLocation,
+  cleanQuery,
   clearFilters,
   controlsFromSearch,
   emptyFeedSummary,
+  facetsQuery,
   feedChanged,
   feedEmptyMessage,
   feedHref,
@@ -79,9 +87,12 @@ import {
   hasActiveFilters,
   hiddenNotice,
   isFiltered,
+  queryProblem,
+  latestControls,
   levelsNarrow,
   lowerThresholdLabel,
   SHOW_ALL_LEVELS_LABEL,
+  settlePending,
   showAllLevels,
   toggleSource,
   toggleType,
@@ -144,7 +155,7 @@ type Load =
   | { kind: "loading" }
   | Loaded
   | { kind: "signed-out" }
-  | { kind: "error"; message: string };
+  | { kind: "error"; message: string; field?: "q" };
 
 // spec-feed-ux: one visit per page load (a full document load), never on a refetch (filters,
 // sort, the location debounce, Back to the feed, Refresh): module state lives as long as the
@@ -155,22 +166,29 @@ let visitRecorded = false;
 // returning to a value) does not ask for them again. Cleared when the scores or the threshold
 // may have changed (Refresh, a threshold save, Try again).
 const facetCache = new Map<string, FeedFacets>();
+// Bumped whenever the counts may have changed (a hidden card, Refresh, a threshold save): a
+// count request started before then neither fills the cache nor reaches the screen.
+let facetEpoch = 0;
 
-/** A feed page. A first page for `query` (its `feedSearch` string) reuses cached counts. */
+/** Forgets every cached count and outdates count requests still running. */
+function resetFacets() {
+  facetEpoch += 1;
+  facetCache.clear();
+}
+
+/** A feed page, without counts (spec-fresher-polish: they come next, see {@link fetchFacets});
+ * a first page for `query` (its `feedSearch` string) shows counts already cached. */
 async function fetchFeed(controls: FeedControls, cursor?: string, query?: string): Promise<Load> {
   const first = !cursor;
   const cached = first && query !== undefined ? facetCache.get(query) : undefined;
   const recordVisit = first && !visitRecorded;
   if (recordVisit) visitRecorded = true;
   try {
-    const { data, response } = await getFeed({
-      query: feedPageQuery(controls, cursor, { recordVisit, facets: cached === undefined }),
+    const { data, response, error } = await getFeed({
+      query: feedPageQuery(controls, cursor, { recordVisit, facets: false }),
     });
     if (data) {
       const approximate = data.facets_approximate ?? false;
-      if (first && query !== undefined && data.facets && !approximate) {
-        facetCache.set(query, data.facets);
-      }
       return {
         kind: "ok",
         state: data.state,
@@ -187,9 +205,34 @@ async function fetchFeed(controls: FeedControls, cursor?: string, query?: string
       };
     }
     if (response?.status === 401) return { kind: "signed-out" };
+    if (response?.status === 422 && controls.query) {
+      // The keywords were refused: say why beside the box, keeping the cards.
+      return { kind: "error", message: queryProblem(error) ?? QUERY_INVALID_FALLBACK, field: "q" };
+    }
     return { kind: "error", message: `HTTP ${response?.status ?? "?"}` };
   } catch {
     return { kind: "error", message: "API unreachable" };
+  }
+}
+
+/** The counts of a first page (a second, one-card request); cached per `query` when exact.
+ * Null when they could not be read (the chips then show no counts). */
+async function fetchFacets(
+  controls: FeedControls,
+  query: string,
+): Promise<{ facets: FeedFacets; approximate: boolean } | null> {
+  const epoch = facetEpoch;
+  const cached = facetCache.get(query);
+  if (cached) return { facets: cached, approximate: false };
+  try {
+    const { data } = await getFeed({ query: facetsQuery(controls) });
+    // Outdated meanwhile (a hidden card, Refresh): dropped, never cached.
+    if (!data?.facets || epoch !== facetEpoch) return null;
+    const approximate = data.facets_approximate ?? false;
+    if (!approximate) facetCache.set(query, data.facets);
+    return { facets: data.facets, approximate };
+  } catch {
+    return null;
   }
 }
 
@@ -511,7 +554,7 @@ function ChipControls({
 }: {
   controls: FeedControls;
   facets: FeedFacets | null;
-  onChange: (next: FeedControls) => void;
+  onChange: (update: ControlsUpdate) => void;
   prefix?: string;
   mode?: CountMode;
 }) {
@@ -527,7 +570,7 @@ function ChipControls({
               on={controls.types.includes(value)}
               count={jobTypeCount(facets, value)}
               reason={jobTypeReason(value)}
-              onToggle={() => onChange(toggleType(controls, value))}
+              onToggle={() => onChange((current) => toggleType(current, value))}
               testId={`${prefix}-type-${value}`}
               mode={mode}
             />
@@ -544,7 +587,7 @@ function ChipControls({
               on={controls.sources.includes(value)}
               count={sourceGroupCount(facets, value)}
               reason={sourceReason(value)}
-              onToggle={() => onChange(toggleSource(controls, value))}
+              onToggle={() => onChange((current) => toggleSource(current, value))}
               testId={`${prefix}-source-${value}`}
               mode={mode}
             />
@@ -557,7 +600,7 @@ function ChipControls({
         count={facets?.remote ?? null}
         dead={isDead(facets?.remote, controls.remote)}
         reason={REMOTE_REASON}
-        onCheckedChange={(on) => onChange({ ...controls, remote: on })}
+        onCheckedChange={(on) => onChange((current) => ({ ...current, remote: on }))}
         testId={`${prefix}-remote`}
         mode={mode}
       />
@@ -577,7 +620,7 @@ function LevelControls({
   controls: FeedControls;
   level: FeedLevelFilter | null;
   facets: FeedFacets | null;
-  onChange: (next: FeedControls) => void;
+  onChange: (update: ControlsUpdate) => void;
   prefix?: string;
   mode?: CountMode;
 }) {
@@ -594,7 +637,10 @@ function LevelControls({
         <Select
           id={experienceId}
           value={shownLevel.experience}
-          onChange={(e) => onChange({ ...controls, experience: e.target.value as ExperienceChoice })}
+          onChange={(e) => {
+            const experience = e.target.value as ExperienceChoice;
+            onChange((current) => ({ ...current, experience }));
+          }}
           className="h-8"
           data-testid={`${prefix}-experience`}
         >
@@ -618,7 +664,9 @@ function LevelControls({
         count={facets?.stated ?? null}
         dead={isDead(facets?.stated, shownLevel.hideUnstated)}
         reason={STATED_REASON}
-        onCheckedChange={(on) => onChange({ ...controls, unstated: on ? "hide" : "show" })}
+        onCheckedChange={(on) =>
+          onChange((current) => ({ ...current, unstated: on ? "hide" : "show" }))
+        }
         testId={`${prefix}-hide-unstated`}
         mode={mode}
       />
@@ -628,7 +676,9 @@ function LevelControls({
           checked={shownLevel.batch}
           dead={batchDead(facets, shownLevel.batch)}
           reason={BATCH_REASON}
-          onCheckedChange={(on) => onChange({ ...controls, batch: on ? "on" : "off" })}
+          onCheckedChange={(on) =>
+            onChange((current) => ({ ...current, batch: on ? "on" : "off" }))
+          }
           testId={`${prefix}-batch`}
           mode={mode}
         />
@@ -640,7 +690,7 @@ function LevelControls({
           count={facets?.new ?? null}
           dead={isDead(facets?.new, controls.newOnly)}
           reason={NEW_REASON}
-          onCheckedChange={(on) => onChange({ ...controls, newOnly: on })}
+          onCheckedChange={(on) => onChange((current) => ({ ...current, newOnly: on }))}
           testId={`${prefix}-new-only`}
           mode={mode}
         />
@@ -804,7 +854,14 @@ function FiltersSheet({
           <Button
             type="button"
             variant="ghost"
-            onClick={() => setStaged({ ...clearFilters(staged), location: staged.location, sort: staged.sort })}
+            onClick={() =>
+              setStaged({
+                ...clearFilters(staged),
+                location: staged.location,
+                query: staged.query,
+                sort: staged.sort,
+              })
+            }
             data-testid="feed-sheet-clear"
           >
             Clear
@@ -823,80 +880,108 @@ function FiltersSheet({
 }
 
 /**
- * The filter bar. From `md` up: every control in one bar (job type and Source chips, Remote,
- * location, sort, the level filters, "Show all levels", "Clear filters"), each chip with its
- * count. On a phone: the location box, "Filters (N)" (the sheet) and the sort only. Every
- * change goes through `onChange` (the URL). The location is searched 400 ms after typing stops.
+ * A text box searched 400 ms after typing stops (the location and the keywords). Only typing
+ * starts the debounce, so Clear filters or back/forward never re-send an old value; a URL
+ * change that did not come from typing here drops what was typed. `flush` hands a typed value
+ * to another control's change (and cancels the debounce).
  */
-function FilterBar({
-  controls,
-  level,
-  facets = null,
-  approximate = false,
-  onChange,
-}: {
-  controls: FeedControls;
-  /** The level filters the API applied (null before a response): the bar's defaults. */
-  level: FeedLevelFilter | null;
-  /** The API's counts per control (null: no counts shown). */
-  facets?: FeedFacets | null;
-  /** The counts are approximate (provisional feed): hints only, nothing disabled. */
-  approximate?: boolean;
-  onChange: (next: FeedControls) => void;
-}) {
-  const mode: CountMode = { hintsOnly: approximate, approximate };
-  const locationId = useId();
-  const sortId = useId();
-  // What the Student typed in the location box (null: show the URL's location). Only typing
-  // starts the debounce, so Clear filters or back/forward never re-send an old value.
+function useDebouncedField(
+  urlValue: string,
+  clean: (value: string) => string,
+  send: (value: string) => void,
+) {
+  // What the Student typed (null: show the URL's value).
   const [draft, setDraft] = useState<string | null>(null);
-  // The last location the box sent, and the URL's location seen at the last render: a URL
-  // change that did not come from typing here (back/forward) drops the draft.
+  // The last value the box sent, and the URL's value seen at the last render.
   const [sent, setSent] = useState<string | null>(null);
-  const [seen, setSeen] = useState(controls.location);
-  if (controls.location !== seen) {
-    setSeen(controls.location);
-    const fromHere = controls.location === sent || controls.location === cleanLocation(draft ?? "");
+  const [seen, setSeen] = useState(urlValue);
+  if (urlValue !== seen) {
+    setSeen(urlValue);
+    const fromHere = urlValue === sent || urlValue === clean(draft ?? "");
     if (draft !== null && !fromHere) setDraft(null);
   }
-  const text = draft ?? controls.location;
-
-  // The pending debounce: a change from another control sends the typed location at once.
   const timer = useRef<number | null>(null);
-
-  /** A change from the bar; a location still being typed goes with it (and is not re-sent). */
-  function emit(next: FeedControls) {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-    timer.current = null;
-    if (draft === null) {
-      onChange(next);
-      return;
-    }
-    const location = cleanLocation(draft);
-    setSent(location);
-    onChange({ ...next, location });
-  }
-
-  // The latest onChange/controls, read when the debounce fires.
-  const latest = useRef({ controls, onChange });
+  const latestSend = useRef(send);
   useEffect(() => {
-    latest.current = { controls, onChange };
+    latestSend.current = send;
   });
   useEffect(() => {
     if (draft === null) return;
-    const value = cleanLocation(draft);
-    if (value === controls.location) return;
+    const value = clean(draft);
+    if (value === urlValue) return;
     const id = window.setTimeout(() => {
       timer.current = null;
       setSent(value);
-      latest.current.onChange({ ...latest.current.controls, location: value });
+      latestSend.current(value);
     }, LOCATION_DEBOUNCE_MS);
     timer.current = id;
     return () => {
       window.clearTimeout(id);
       if (timer.current === id) timer.current = null;
     };
-  }, [draft, controls.location]);
+  }, [draft, urlValue, clean]);
+
+  /** The typed value to send with another change now (null: nothing typed). */
+  function flush(): string | null {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    if (draft === null) return null;
+    const value = clean(draft);
+    setSent(value);
+    return value;
+  }
+
+  return { text: draft ?? urlValue, setDraft, flush, reset: () => setDraft(null) };
+}
+
+/**
+ * The filter bar. From `md` up: every control in one bar (job type and Source chips, Remote,
+ * keywords, location, sort, the level filters, "Show all levels", "Clear filters"), each chip
+ * with its count. On a phone: the keyword and location boxes, "Filters (N)" (the sheet) and
+ * the sort only. Every change goes through `onChange` (the URL) as a function of the latest
+ * controls. The boxes are searched 400 ms after typing stops.
+ */
+function FilterBar({
+  controls,
+  level,
+  facets = null,
+  approximate = false,
+  queryError = null,
+  onChange,
+}: {
+  controls: FeedControls;
+  /** Why the API refused the keywords (shown beside the box), or null. */
+  queryError?: string | null;
+  /** The level filters the API applied (null before a response): the bar's defaults. */
+  level: FeedLevelFilter | null;
+  /** The API's counts per control (null: no counts shown). */
+  facets?: FeedFacets | null;
+  /** The counts are approximate (provisional feed): hints only, nothing disabled. */
+  approximate?: boolean;
+  onChange: (update: ControlsUpdate) => void;
+}) {
+  const mode: CountMode = { hintsOnly: approximate, approximate };
+  const locationId = useId();
+  const queryId = useId();
+  const sortId = useId();
+  const location = useDebouncedField(controls.location, cleanLocation, (value) =>
+    onChange((current) => ({ ...current, location: value })),
+  );
+  const keywords = useDebouncedField(controls.query, cleanQuery, (value) =>
+    onChange((current) => ({ ...current, query: value })),
+  );
+
+  /** A change from the bar; text still being typed goes with it (and is not re-sent). */
+  function emit(update: ControlsUpdate) {
+    const typedLocation = location.flush();
+    const typedQuery = keywords.flush();
+    onChange((current) => {
+      let next = applyControlsUpdate(current, update);
+      if (typedLocation !== null) next = { ...next, location: typedLocation };
+      if (typedQuery !== null) next = { ...next, query: typedQuery };
+      return next;
+    });
+  }
 
   const active = hasActiveFilters(controls);
   return (
@@ -910,6 +995,34 @@ function FilterBar({
       <div className="hidden md:contents">
         <ChipControls controls={controls} facets={facets} onChange={emit} mode={mode} />
       </div>
+      <div className="flex min-w-0 flex-1 basis-full flex-col gap-1.5 sm:basis-40 md:basis-auto lg:max-w-60">
+        <label htmlFor={queryId} className="text-xs font-medium text-muted-foreground">
+          Keywords
+        </label>
+        <Input
+          id={queryId}
+          type="search"
+          value={keywords.text}
+          maxLength={QUERY_MAX_CHARS}
+          placeholder="e.g. React, Flipkart"
+          autoComplete="off"
+          onChange={(e) => keywords.setDraft(e.target.value)}
+          className="h-8"
+          aria-invalid={queryError ? true : undefined}
+          aria-describedby={queryError ? `${queryId}-error` : undefined}
+          data-testid="feed-query"
+        />
+        {queryError ? (
+          <p
+            id={`${queryId}-error`}
+            role="alert"
+            className="text-xs text-destructive"
+            data-testid="feed-query-error"
+          >
+            {queryError}
+          </p>
+        ) : null}
+      </div>
       <div className="flex min-w-0 flex-1 basis-40 flex-col gap-1.5 md:basis-auto lg:max-w-60">
         <label htmlFor={locationId} className="text-xs font-medium text-muted-foreground">
           Location
@@ -917,11 +1030,11 @@ function FilterBar({
         <Input
           id={locationId}
           type="search"
-          value={text}
+          value={location.text}
           maxLength={LOCATION_MAX_CHARS}
           placeholder="e.g. Bengaluru"
           autoComplete="off"
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => location.setDraft(e.target.value)}
           className="h-8"
           data-testid="feed-location"
         />
@@ -940,7 +1053,10 @@ function FilterBar({
         <Select
           id={sortId}
           value={controls.sort}
-          onChange={(e) => emit({ ...controls, sort: e.target.value as FeedSort })}
+          onChange={(e) => {
+            const sort = e.target.value as FeedSort;
+            emit((current) => ({ ...current, sort }));
+          }}
           className="h-8"
           data-testid="feed-sort"
         >
@@ -964,7 +1080,7 @@ function FilterBar({
             type="button"
             variant="outline"
             size="sm"
-            onClick={() => emit(showAllLevels(controls))}
+            onClick={() => emit(showAllLevels)}
             data-testid="feed-show-all-levels"
           >
             {SHOW_ALL_LEVELS_LABEL}
@@ -976,8 +1092,9 @@ function FilterBar({
             variant="ghost"
             size="sm"
             onClick={() => {
-              setDraft(null);
-              onChange(clearFilters(controls));
+              location.reset();
+              keywords.reset();
+              onChange(clearFilters);
             }}
             data-testid="feed-clear-filters"
           >
@@ -1009,9 +1126,11 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   // A first-page fetch that failed while results were shown: they stay, with an inline error
   // for the controls (`query`) it was for.
-  const [refreshError, setRefreshError] = useState<{ query: string; message: string } | null>(
-    null,
-  );
+  const [refreshError, setRefreshError] = useState<{
+    query: string;
+    message: string;
+    field?: "q";
+  } | null>(null);
   const failed = refreshError !== null && refreshError.query === search ? refreshError : null;
   // The shown results are for other controls than the URL's (fetching them, or that failed).
   const stale = loadedFor !== null && loadedFor !== search;
@@ -1100,7 +1219,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       setMessage(null);
       if (next.kind === "error" && shown.current.kind === "ok") {
         // A refresh (filters, sort, threshold) failed: keep the results and the controls.
-        setRefreshError({ query, message: next.message });
+        setRefreshError({ query, message: next.message, field: next.field });
         return;
       }
       setRefreshError(null);
@@ -1110,6 +1229,17 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       if (next.kind === "ok") {
         feedThreshold.current = next.threshold;
         lookupSaved(next.items, true);
+        if (next.facets === null && next.state !== "setup_needed") {
+          // spec-fresher-polish: the counts load after the cards, never delaying them.
+          void fetchFacets(controlsFromSearch(query), query).then((found) => {
+            if (!found || !mounted.current || generation.current !== mine) return;
+            setLoad((prev) =>
+              prev.kind === "ok"
+                ? { ...prev, facets: found.facets, facetsApproximate: found.approximate }
+                : prev,
+            );
+          });
+        }
       }
     },
     [lookupSaved],
@@ -1121,7 +1251,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       generation.current += 1;
       const mine = generation.current;
       // Scores or the threshold may have changed: count again.
-      facetCache.clear();
+      resetFacets();
       return fetchFeed(controlsFromSearch(query), undefined, query).then((next) =>
         showFirst(next, query, mine),
       );
@@ -1144,8 +1274,41 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     void fetchFirst(latestSearch.current);
   }, [reloadToken, fetchFirst]);
 
-  function navigate(next: FeedControls) {
+  // spec-fresher-polish: the last URL asked for, until the router shows it. A change builds
+  // on it, so two quick clicks never lose one (the second would otherwise start from the URL
+  // the first had not replaced yet).
+  const pendingControls = useRef<PendingControls>(null);
+  useEffect(() => {
+    pendingControls.current = settlePending(search, pendingControls.current, Date.now());
+  }, [search]);
+
+  function navigate(update: ControlsUpdate) {
+    const now = Date.now();
+    const base = latestControls(search, pendingControls.current, now);
+    const next = applyControlsUpdate(base, update);
+    pendingControls.current = { search: feedSearch(next), at: now };
     router.replace(feedHref(next), { scroll: false });
+  }
+
+  /** "Not interested": the card leaves at once and the counts are fetched again for the
+   * current controls (Undo reloads the first page). */
+  function hideCard(listingId: string) {
+    resetFacets();
+    setLoad((prev) =>
+      prev.kind === "ok"
+        ? { ...prev, items: prev.items.filter((entry) => entry.id !== listingId) }
+        : prev,
+    );
+    const query = latestSearch.current;
+    const mine = generation.current;
+    void fetchFacets(controlsFromSearch(query), query).then((found) => {
+      if (!found || !mounted.current || generation.current !== mine) return;
+      setLoad((prev) =>
+        prev.kind === "ok"
+          ? { ...prev, facets: found.facets, facetsApproximate: found.approximate }
+          : prev,
+      );
+    });
   }
 
   /** Reloads the first page (Try again, Refresh, or a feed that changed under Load more). */
@@ -1276,8 +1439,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     if (!hasActiveFilters(controls) && !levelFilterActive(lastLevel)) return alert;
     return (
       <div className="flex flex-col gap-5">
-        <FilterBar controls={controls} level={lastLevel} onChange={navigate} />
-        {alert}
+        <FilterBar
+          controls={controls}
+          level={lastLevel}
+          queryError={load.field === "q" ? load.message : null}
+          onChange={navigate}
+        />
+        {load.field === "q" ? null : alert}
       </div>
     );
   }
@@ -1319,13 +1487,14 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         thumbRef={thumbRef}
         onDrag={setSliderValue}
         onCommit={commitThreshold}
-        onShowBelow={(on) => navigate({ ...controls, showBelow: on })}
+        onShowBelow={(on) => navigate((current) => ({ ...current, showBelow: on }))}
       />
       <FilterBar
         controls={controls}
         level={level}
         facets={facets}
         approximate={facetsApproximate}
+        queryError={failed?.field === "q" ? failed.message : null}
         onChange={navigate}
       />
       {newCount > 0 || controls.newOnly ? (
@@ -1342,14 +1511,14 @@ export function FeedView({ controls }: { controls: FeedControls }) {
             variant={controls.newOnly ? "secondary" : "outline"}
             aria-pressed={controls.newOnly}
             className="h-7 rounded-full"
-            onClick={() => navigate({ ...controls, newOnly: !controls.newOnly })}
+            onClick={() => navigate((current) => ({ ...current, newOnly: !current.newOnly }))}
             data-testid="feed-new-only-banner"
           >
             {controls.newOnly ? "Show all" : NEW_ONLY_LABEL}
           </Button>
         </div>
       ) : null}
-      {failed ? (
+      {failed && failed.field !== "q" ? (
         <Alert variant="destructive" data-testid="feed-refresh-error">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
             <p role="alert" className="text-destructive">
@@ -1373,7 +1542,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
               <Button
                 type="button"
                 size="sm"
-                onClick={() => navigate({ ...controls, showBelow: true })}
+                onClick={() => navigate((current) => ({ ...current, showBelow: true }))}
                 data-testid="feed-show-hidden"
               >
                 Show them
@@ -1424,7 +1593,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                     <Button
                       type="button"
                       size="sm"
-                      onClick={() => navigate(showAllLevels(controls))}
+                      onClick={() => navigate(showAllLevels)}
                       data-testid="feed-empty-show-all-levels"
                     >
                       {SHOW_ALL_LEVELS_LABEL}
@@ -1435,7 +1604,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                       type="button"
                       size="sm"
                       variant="outline"
-                      onClick={() => navigate({ ...controls, showBelow: true })}
+                      onClick={() => navigate((current) => ({ ...current, showBelow: true }))}
                       data-testid="feed-empty-show-below"
                     >
                       {SHOW_BELOW_LABEL}
@@ -1457,7 +1626,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                       type="button"
                       size="sm"
                       variant="ghost"
-                      onClick={() => navigate(clearFilters(controls))}
+                      onClick={() => navigate(clearFilters)}
                       data-testid="feed-empty-clear-filters"
                     >
                       Clear filters
@@ -1483,6 +1652,13 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                   applicationId={saved[item.id] ?? null}
                   now={now}
                   newSince={newSince}
+                  actions={
+                    <NotInterestedButton
+                      listingId={item.id}
+                      onHidden={() => hideCard(item.id)}
+                      onRestored={() => void fetchFirst(latestSearch.current)}
+                    />
+                  }
                 />
               </li>
             ))}

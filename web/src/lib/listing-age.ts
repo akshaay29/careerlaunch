@@ -48,13 +48,19 @@ export function daysAgo(at: number, now: number): number {
   return Math.max(0, istDay(now) - istDay(at));
 }
 
-/** "today", "yesterday", "3 days ago", "2 weeks ago", "3 months ago". */
+/** A year, for ages (spec-fresher-polish: from 12 months on an age is in years). */
+const YEAR_DAYS = 365;
+
+/** "today", "yesterday", "3 days ago", "2 weeks ago", "3 months ago", "1 year ago",
+ * "7 years ago". */
 export function relativeDays(days: number): string {
   if (days <= 0) return "today";
   if (days === 1) return "yesterday";
   if (days < 14) return `${days} days ago`;
   if (days < 60) return `${Math.floor(days / 7)} weeks ago`;
-  return `${Math.floor(days / 30)} months ago`;
+  if (days < YEAR_DAYS) return `${Math.min(11, Math.floor(days / 30))} months ago`;
+  const years = Math.floor(days / YEAR_DAYS);
+  return years === 1 ? "1 year ago" : `${years} years ago`;
 }
 
 /** "Posted 3 days ago" or "Seen 3 days ago" (no posting date); null without a date. */

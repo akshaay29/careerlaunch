@@ -183,8 +183,10 @@ async def list_upcoming_deadlines(
         int, Query(ge=1, le=service.MAX_DEADLINE_DAYS)
     ] = service.DEFAULT_DEADLINE_DAYS,
 ) -> UpcomingDeadlines:
-    """Your Saved, Applied and Interview Applications whose deadline falls from today to
-    today + ``days`` (your time zone), soonest first, at most 20."""
+    """Your Saved, Applied and Interview Applications with a date from today to today +
+    ``days`` (your time zone), one row per date, soonest first, at most 20: the job's own
+    deadline (``kind`` ``listing``), your deadline (``personal``) and your follow-up date
+    (``follow_up``)."""
     upcoming = await service.upcoming_deadlines(session, actor.id, days=days)
     return UpcomingDeadlines(items=[UpcomingDeadlineOut.from_upcoming(u) for u in upcoming])
 
@@ -266,8 +268,9 @@ async def get_application(
         **_UNAUTHORIZED,
         **_NOT_FOUND,
         422: {
-            "description": "Notes over 4,000 characters, a future applied date, or a Resume "
-            "that is not yours",
+            "description": "Notes over 4,000 characters, a future applied date, a Resume "
+            "that is not yours, or a personal deadline or follow-up date before 2000-01-01 or "
+            "more than 5 years ahead",
             **_PROBLEM,
         },
     },
@@ -275,9 +278,9 @@ async def get_application(
 async def update_application(
     application_id: uuid.UUID, body: ApplicationUpdate, actor: CurrentActor, session: Session
 ) -> ApplicationOut:
-    """Change the notes, the applied date or the Resume version used. Only the fields you
-    send change; the Status never does."""
-    fields = ("notes", "applied_on", "resume_id")
+    """Change the notes, the applied date, the Resume version used, your own deadline or
+    your follow-up date. Only the fields you send change; the Status never does."""
+    fields = ("notes", "applied_on", "resume_id", "personal_deadline", "follow_up_on")
     kwargs = {name: getattr(body, name) for name in fields if name in body.model_fields_set}
     view = await service.update_details(session, actor.id, application_id, **kwargs)
     await session.commit()

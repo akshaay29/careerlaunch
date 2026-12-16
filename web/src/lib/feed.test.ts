@@ -45,6 +45,8 @@ import {
   sourceIds,
   toggleSource,
   toggleType,
+  QUERY_INVALID_FALLBACK,
+  queryProblem,
 } from "./feed.ts";
 
 function item(id: string, score = 70, overrides: Partial<FeedItem> = {}): FeedItem {
@@ -213,6 +215,7 @@ test("controls are read from the URL, ignoring unknown values", () => {
       unstated: null,
       batch: null,
       newOnly: false,
+      query: "",
     },
   );
   assert.equal(controlsFromParams({ new: "1" }).newOnly, true);
@@ -252,6 +255,7 @@ test("the URL round-trips and leaves defaults out", () => {
     unstated: null,
     batch: null,
     newOnly: false,
+    query: "",
   };
   assert.equal(feedHref({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), "/feed?new=1");
   const href = feedHref(controls);
@@ -289,6 +293,7 @@ test("feedQuery sends only the filters that are set", () => {
       unstated: null,
       batch: null,
       newOnly: true,
+      query: "",
     }, "cur"),
     {
       limit: 20,
@@ -349,6 +354,7 @@ test("filters: chips, clear and active", () => {
     unstated: "hide" as const,
     batch: "on" as const,
     newOnly: true,
+    query: "",
   };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
   assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), true);
@@ -610,4 +616,18 @@ test("the empty-state buttons appear only when they change something", () => {
   assert.equal(hidden.message, BELOW_THRESHOLD_EMPTY_MESSAGE);
   assert.equal(hidden.showBelow, true);
   assert.equal(hidden.lowerThreshold, true);
+});
+
+test("queryProblem reads the API's message for the keywords only", () => {
+  const problem = {
+    errors: [
+      { loc: ["query", "location"], msg: "Bad location." },
+      { loc: ["query", "q"], msg: " Enter at least 2 letters or digits. " },
+    ],
+  };
+  assert.equal(queryProblem(problem), "Enter at least 2 letters or digits.");
+  assert.equal(queryProblem({ errors: [{ loc: ["query", "q"], msg: "" }] }), QUERY_INVALID_FALLBACK);
+  assert.equal(queryProblem({ errors: [{ loc: ["query", "location"], msg: "x" }] }), null);
+  assert.equal(queryProblem({ detail: "nope" }), null);
+  assert.equal(queryProblem(null), null);
 });

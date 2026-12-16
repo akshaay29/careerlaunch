@@ -1,5 +1,5 @@
 """matching.models: ``match_scores``, ``match_score_missing_skills`` and ``match_state``
-(DDL in migration 0017_match_scores).
+(DDL in migration 0017_match_scores), and ``listing_dismissals`` (0026_fresher_polish).
 
 Foreign keys are declared in the migration (AD-2: no ORM link into another module's table).
 """
@@ -8,7 +8,7 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import DateTime, Integer, SmallInteger, Text
+from sqlalchemy import DateTime, Integer, SmallInteger, Text, func
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -57,3 +57,17 @@ class MatchState(Base):
     # of the current visit (the previous visit's last activity).
     feed_last_visit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     feed_new_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ListingDismissal(Base):
+    """A Listing a Student marked "Not interested" (spec-fresher-polish): hidden from their
+    feed, facets, counts and top matches. The shared Listing is never touched; the row
+    cascades with the account and the Listing."""
+
+    __tablename__ = "listing_dismissals"
+
+    owner_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    listing_id: Mapped[uuid.UUID] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

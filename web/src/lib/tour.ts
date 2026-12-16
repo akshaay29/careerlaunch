@@ -59,6 +59,22 @@ export const TOUR_STEPS: readonly TourStep[] = [
   },
 ];
 
+/** spec-fresher-polish: the last step when an Apify key is already connected (it must not
+ * say "Connect Apify"). */
+export const APIFY_CONNECTED_STEP = {
+  title: "Your Apify connection",
+  body: "Apify is connected. Open Settings, then Apify connection, to see your usage or change your spend caps. You can replay this tour from this menu.",
+} as const;
+
+/** The tour's steps for this Student: the settings step reads differently once Apify is
+ * connected. */
+export function tourSteps(apifyConnected: boolean): readonly TourStep[] {
+  if (!apifyConnected) return TOUR_STEPS;
+  return TOUR_STEPS.map((step) =>
+    step.id === "settings" ? { ...step, ...APIFY_CONNECTED_STEP } : step,
+  );
+}
+
 /** A step with the selector that matched when it was last resolved (it keeps its whole
  * `anchors` list, so a breakpoint change can pick another candidate). */
 export type ResolvedStep = TourStep & { anchor: string };

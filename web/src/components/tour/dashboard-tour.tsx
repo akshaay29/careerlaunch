@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 
+import { getProviderKey } from "@/api";
 import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { scrollBehavior } from "@/lib/motion";
@@ -20,7 +21,6 @@ import {
   type ResolvedStep,
   TOUR_REPLAY_EVENT,
   TOUR_REPLAY_PARAM,
-  TOUR_STEPS,
   type TourStatus,
   nextAvailableIndex,
   readTourMemory,
@@ -31,6 +31,7 @@ import {
   stepCountText,
   tourAnchorBox,
   tourRequest,
+  tourSteps,
   wantsReplay,
   withStepAnchor,
   writeTourRecord,
@@ -130,8 +131,22 @@ export function DashboardTour({ ready, canAutoStart }: { ready: boolean; canAuto
 
   const virtualAnchor = useRef<VirtualAnchor>(virtualAnchorFor(null, null));
 
+  // spec-fresher-polish: whether an Apify key is connected (the last step's wording); read once.
+  const apifyConnected = useRef(false);
+  useEffect(() => {
+    let active = true;
+    getProviderKey()
+      .then(({ data }) => {
+        if (active && data) apifyConnected.current = data.has_key && !data.needs_reentry;
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const start = useCallback(() => {
-    const steps = resolveTourSteps(TOUR_STEPS, isAvailable);
+    const steps = resolveTourSteps(tourSteps(apifyConnected.current), isAvailable);
     if (steps.length === 0) return;
     const focused = document.activeElement;
     returnFocus.current =

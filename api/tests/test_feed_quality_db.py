@@ -368,7 +368,9 @@ async def test_quality_backfill_retypes_and_fingerprints(
     assert db.listing(intern)["job_type"] == "internship"
     assert db.listing(plain)["job_type"] == "full_time"
     assert db.listing(intern)["fingerprint"] == "acme|software engineer intern|bengaluru"
-    assert {db.listing(i)["quality_version"] for i in (intern, plain)} == {1}
+    assert {db.listing(i)["quality_version"] for i in (intern, plain)} == {
+        listings_repo.QUALITY_VERSION
+    }
     # Only the retyped row is published, so its Students are re-scored once.
     assert [k for k, _, _ in db.outbox()] == [f"matching.recompute:student:{student}"]
     again = await listings_service.backfill_quality()

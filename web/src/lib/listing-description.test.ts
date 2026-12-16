@@ -23,6 +23,15 @@ test("paragraphs, headings and lists", () => {
   assert.deepEqual(descriptionBlocks(""), []);
 });
 
+test("Lever's '. ' and a nested 'o ' are bullets; '...', 'o.k.' and 'of course' are not", () => {
+  assert.deepEqual(descriptionBlocks(". Implement X\no Nested item"), [
+    { kind: "list", items: ["Implement X", "Nested item"] },
+  ]);
+  assert.deepEqual(descriptionBlocks("... and more\no.k. then\nof course we do"), [
+    { kind: "paragraph", lines: ["... and more", "o.k. then", "of course we do"] },
+  ]);
+});
+
 test("markup in the text stays text", () => {
   const blocks = descriptionBlocks("<script>alert(1)</script>");
   assert.deepEqual(blocks, [{ kind: "paragraph", lines: ["<script>alert(1)</script>"] }]);

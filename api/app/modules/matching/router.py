@@ -7,6 +7,7 @@ Student's first feed open queues their first recompute.
 """
 
 import uuid
+from datetime import datetime
 from typing import Annotated, Literal
 
 from pydantic import StringConstraints
@@ -17,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.auth import Actor, current_actor
 from app.core.db import get_session
 from app.core.jobs import drain_priority_after_response
+from app.modules.listings import service as listings_service
 from app.modules.matching import service
 from app.modules.matching.schemas import (
     Feed,
@@ -25,7 +27,10 @@ from app.modules.matching.schemas import (
     FeedItem,
     FeedJobTypeCounts,
     FeedLevelFilter,
+    FeedNewCount,
     FeedSourceKindCounts,
+    HiddenJob,
+    HiddenJobs,
     ListingMatch,
     MatchScoreItem,
     MatchScores,
@@ -152,6 +157,7 @@ async def get_feed(
     new_only: bool = False,
     include_facets: bool = False,
     record_visit: bool = False,
+    q: Annotated[str | None, Query(max_length=200)] = None,
 ) -> Feed:
     """My Listings ranked by Match Score, best first. Only Listings I can see that have not
     expired; those under my threshold only with ``show_below_threshold``. Before my scores are
@@ -182,7 +188,16 @@ async def get_feed(
     baseline). A card is new when it was first seen, or first scored for me, after
     ``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``
     keeps the first page's baseline. ``include_facets`` (first page only) adds the filter
-    counts (``facets``; ``facets_approximate`` in the provisional state)."""
+    counts (``facets``; ``facets_approximate`` in the provisional state).
+
+    ``q`` (2 to 100 characters): keywords that must all match the title, company or skills
+    as word prefixes (not the description); a query of only stop words ("IT") matches its
+    words as whole words in the title or company."""
+    keyword = (
+        await listings_service.keyword_tsquery(session, q)
+        if q is not None and q.strip()
+        else None
+    )
     visit = None
     if record_visit and cursor is None:
         # Its own short transaction, committed before the feed is read.
@@ -199,6 +214,7 @@ async def get_feed(
             location=service.feed_location(location),
             remote=remote,
             sources=await service.feed_sources(session, source),
+            keyword=keyword,
         ),
         sort=sort,
         levels=service.LevelOverrides(
@@ -272,3 +288,75 @@ def _level_filter(level: service.LevelFilter | None) -> FeedLevelFilter:
         batch_filter=level.batch_filter,
         batch_year=level.batch_year,
     )
+
+
+@router.get(
+    "/feed/new-count",
+    response_model=FeedNewCount,
+    operation_id="getFeedNewCount",
+    responses={401: {"description": "Not signed in", **_PROBLEM}},
+)
+async def get_feed_new_count(
+    actor: CurrentActor, session: Session, since: datetime | None = None
+) -> FeedNewCount:
+    """How many jobs of my feed are new: since my last feed visit (``since`` left out; the
+    cards ``/feed?new_only=true`` will show on my next visit), or since ``since`` (e.g. the
+    start of my last refresh). Counted at my threshold with my Preferences' level filters,
+    hidden jobs left out."""
+    result = await service.new_count(session, actor.id, since=since)
+    return FeedNewCount(count=result.count, since=result.since, scoring=result.scoring)
+
+
+@router.get(
+    "/feed/hidden",
+    response_model=HiddenJobs,
+    operation_id="listHiddenJobs",
+    responses={401: {"description": "Not signed in", **_PROBLEM}},
+)
+async def list_hidden_jobs(actor: CurrentActor, session: Session) -> HiddenJobs:
+    """The jobs I marked "Not interested", most recently hidden first (at most 200)."""
+    items = await service.hidden_listings(session, actor.id)
+    return HiddenJobs(
+        items=[
+            HiddenJob(
+                listing_id=i.listing_id, title=i.title, company=i.company, hidden_at=i.hidden_at
+            )
+            for i in items
+        ]
+    )
+
+
+@router.put(
+    "/feed/hidden/{listing_id}",
+    status_code=204,
+    response_class=Response,
+    operation_id="hideJob",
+    responses={
+        401: {"description": "Not signed in", **_PROBLEM},
+        404: {"description": "No such Listing for this Student", **_PROBLEM},
+    },
+)
+async def hide_job(listing_id: uuid.UUID, actor: CurrentActor, session: Session) -> Response:
+    """Mark a job I can see "Not interested": it leaves my feed, its counts and my top
+    matches (only for me; the job itself is unchanged). Doing it again changes nothing."""
+    await service.hide_listing(session, actor.id, listing_id)
+    await session.commit()
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/feed/hidden/{listing_id}",
+    status_code=204,
+    response_class=Response,
+    operation_id="unhideJob",
+    responses={
+        401: {"description": "Not signed in", **_PROBLEM},
+        404: {"description": "No such Listing for this Student", **_PROBLEM},
+    },
+)
+async def unhide_job(listing_id: uuid.UUID, actor: CurrentActor, session: Session) -> Response:
+    """Show a hidden job in my feed again (nothing happens when a job I can see is not
+    hidden)."""
+    await service.unhide_listing(session, actor.id, listing_id)
+    await session.commit()
+    return Response(status_code=204)

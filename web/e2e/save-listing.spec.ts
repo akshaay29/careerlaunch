@@ -51,7 +51,8 @@ test("Save a Listing → toast → in the Tracker → Delete it", async ({ page 
     const confirm = page.getByRole("alertdialog", { name: "Delete this Application?" });
     await expect(confirm).toBeVisible();
     await confirm.getByRole("button", { name: "Delete" }).click();
-    await expect(page).toHaveURL(/\/listings$/, { timeout: 30_000 });
+    // spec-fresher-polish: back to the Tracker, where the Application was.
+    await expect(page).toHaveURL(/\/tracker(\?.*)?$/, { timeout: 30_000 });
 
     await page.goto(`/tracker/${created}`);
     await expect(page.getByTestId("application-not-found")).toBeVisible({ timeout: 30_000 });

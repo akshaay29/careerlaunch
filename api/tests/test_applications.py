@@ -42,6 +42,8 @@ OUT_FIELDS = {
     "notes",
     "applied_on",
     "resume_id",
+    "personal_deadline",
+    "follow_up_on",
     "created_at",
     "updated_at",
     "today",

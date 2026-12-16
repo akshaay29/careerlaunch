@@ -8,15 +8,33 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
-from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
+from sqlalchemy import (
+    and_,
+    delete,
+    exists,
+    func,
+    literal,
+    literal_column,
+    or_,
+    select,
+    text,
+    tuple_,
+)
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from app.modules.listings import dedupe, places
+from app.modules.listings import dedupe, jobtype, places
+from app.modules.listings.repo import FeedKeyword
 from app.modules.listings.models import Listing, Source
-from app.modules.matching.models import MatchScore, MatchScoreMissingSkill, MatchState
+from app.modules.matching.models import (
+    ListingDismissal,
+    MatchScore,
+    MatchScoreMissingSkill,
+    MatchState,
+)
+from app.modules.matching.scoring import FRESHER_LEVEL_MAX_YEARS
 
 # ``clock_timestamp()``, not ``now()``: a mark made late in a long transaction must still be
 # newer than the start of a recompute that began before it.
@@ -240,6 +258,34 @@ def _shown(owner_id: uuid.UUID, listing: Any = Listing) -> tuple[Any, ...]:
     )
 
 
+def _dismissed(owner_id: uuid.UUID, listing: Any = Listing) -> Any:
+    """spec-fresher-polish: the owner marked the Listing, or another copy of the same posting
+    (``dedupe.same_posting_sql``), "Not interested": hiding one copy hides the posting."""
+    hidden = aliased(Listing, name="hidden_copy")
+    return exists(
+        select(literal(1))
+        .select_from(ListingDismissal)
+        .join(hidden, hidden.id == ListingDismissal.listing_id)
+        .where(
+            ListingDismissal.owner_id == owner_id,
+            or_(
+                hidden.id == listing.id,
+                and_(listing.fingerprint.is_not(None), dedupe.same_posting_sql(hidden, listing)),
+            ),
+        )
+    )
+
+
+def _not_dismissed(owner_id: uuid.UUID, listing: Any = Listing) -> Any:
+    """Neither the Listing nor a copy of its posting is hidden by the owner (:func:`_dismissed`)."""
+    return ~_dismissed(owner_id, listing)
+
+
+def _listed(owner_id: uuid.UUID, listing: Any = Listing) -> tuple[Any, ...]:
+    """What the feed lists: :func:`_shown` and not dismissed by the owner."""
+    return (*_shown(owner_id, listing), _not_dismissed(owner_id, listing))
+
+
 @dataclass(frozen=True)
 class FeedKey:
     """The keyset of one feed row: ``posted_at`` None sorts last. ``score`` is None for the
@@ -263,14 +309,19 @@ REMOTE_WORDS = ("remote", "work from home", "work-from-home", "wfh")
 @dataclass(frozen=True)
 class FeedFilters:
     """Optional feed filters. ``job_types``: any of them (a NULL job type matches only when
-    empty). ``location``: a case-insensitive substring of the location. ``remote``: the
+    empty; ``full_time`` also keeps ``contract``, :func:`jobtype.with_contract`). ``location``: a case-insensitive substring of the location. ``remote``: the
     location or title mentions one of :data:`REMOTE_WORDS` (a heuristic). ``sources``: any of
     these Source ids (spec-multi-source-collection).
 
     spec-experience-and-batch-filter: ``max_experience_years`` N keeps Listings whose
     ``experience_min_years`` is at most N, and those that state none unless
     ``hide_unstated_experience`` (which alone keeps only Listings that state one).
-    ``batch_year`` keeps Listings whose ``eligible_batches`` include it or are NULL."""
+    ``batch_year`` keeps Listings whose ``eligible_batches`` include it or are NULL.
+
+    spec-fresher-polish: ``max_experience_years`` of at most :data:`FRESHER_LEVEL_MAX_YEARS`
+    also hides Listings whose title carries a seniority marker (``senior_title``).
+    ``keyword``: a prefix tsquery over the title, company and skills (``search_doc``
+    weights A, B, C); its Python twin reads ``keyword_ids``, the ids that match it."""
 
     job_types: tuple[str, ...] = ()
     location: str | None = None
@@ -281,9 +332,32 @@ class FeedFilters:
     batch_year: int | None = None
     # spec-feed-ux: only Listings first seen after this ("New only").
     new_since: datetime | None = None
+    # spec-fresher-polish: the feed's keyword search, and (for the Python twin) the ids of
+    # the scored Listings it matches (None: not computed).
+    keyword: FeedKeyword | None = None
+    keyword_ids: frozenset[uuid.UUID] | None = None
 
 
 NO_FILTERS = FeedFilters()
+
+
+def hides_senior(max_experience_years: int | None) -> bool:
+    """Whether an experience bucket hides senior titles (Fresher or up to 1 year)."""
+    return max_experience_years is not None and max_experience_years <= FRESHER_LEVEL_MAX_YEARS
+
+
+def keyword_sql(keyword: FeedKeyword, listing: Any = Listing) -> Any:
+    """``search_doc`` matches the keyword tsquery (built from sanitised tokens only); a
+    stop-word-only keyword matches each token as a whole word (``\\m...\\M``, case-insensitive)
+    in the title or company. Tokens are letters and digits, so they are safe in a regex."""
+    if keyword.tsquery is not None:
+        return listing.search_doc.op("@@")(
+            func.to_tsquery(literal_column("'english'::regconfig"), literal(keyword.tsquery))
+        )
+    patterns = [literal(rf"\m{word}\M") for word in keyword.words]
+    return and_(
+        *(or_(listing.title.op("~*")(p), listing.company.op("~*")(p)) for p in patterns)
+    )
 
 
 def _like_escape(value: str) -> str:
@@ -316,7 +390,7 @@ def _filtered(
 ) -> list[Any]:
     clauses: list[Any] = []
     if filters.job_types:
-        clauses.append(listing.job_type.in_(list(filters.job_types)))
+        clauses.append(listing.job_type.in_(jobtype.with_contract(filters.job_types)))
     if filters.location:
         clauses.append(location_clause(listing.location, filters.location))
     if filters.sources:
@@ -332,6 +406,10 @@ def _filtered(
             )
         )
     stated = listing.experience_min_years.is_not(None)
+    if hides_senior(filters.max_experience_years):
+        clauses.append(listing.senior_title.is_not(True))
+    if filters.keyword:
+        clauses.append(keyword_sql(filters.keyword, listing))
     if filters.max_experience_years is not None:
         within = listing.experience_min_years <= filters.max_experience_years
         clauses.append(
@@ -381,7 +459,7 @@ def _not_shadowed(owner_id: uuid.UUID, filters: FeedFilters, *, min_score: int |
             other_score.owner_id == owner_id,
             dedupe.same_posting_sql(other, Listing),
             other.id != Listing.id,
-            *_shown(owner_id, other),
+            *_listed(owner_id, other),
             *_filtered(filters, other, other_score),
             better,
             ~dedupe.viewer_pinned_sql(owner_id, other),
@@ -433,7 +511,7 @@ async def feed_page(
         .join(Source, Source.id == Listing.source)
         .where(
             MatchScore.owner_id == owner_id,
-            *_shown(owner_id),
+            *_listed(owner_id),
             *_filtered(filters),
             _not_shadowed(owner_id, filters, min_score=min_score),
         )
@@ -495,7 +573,7 @@ async def count_below(
         .where(
             MatchScore.owner_id == owner_id,
             MatchScore.score < below,
-            *_shown(owner_id),
+            *_listed(owner_id),
             *_filtered(filters),
             # Score ranks first, so a copy shown above the threshold also hides this one.
             _not_shadowed(owner_id, filters, min_score=None),
@@ -517,7 +595,7 @@ async def scored_listings(
         .select_from(MatchScore)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .join(Source, Source.id == Listing.source)
-        .where(MatchScore.owner_id == owner_id, *_shown(owner_id))
+        .where(MatchScore.owner_id == owner_id, *_listed(owner_id))
         .execution_options(populate_existing=True)
     )
     rows = (await session.execute(stmt)).all()
@@ -605,3 +683,151 @@ async def shown_scores(
         listing_id: (int(value), breakdown)
         for listing_id, value, breakdown in (await session.execute(stmt)).all()
     }
+
+
+# --------------------------------------------------------------------------- spec-fresher-polish
+
+
+async def keyword_matches(
+    session: AsyncSession, listing_ids: Sequence[uuid.UUID], keyword: FeedKeyword
+) -> frozenset[uuid.UUID]:
+    """The ids among ``listing_ids`` whose ``search_doc`` matches the keyword tsquery (the
+    Python twin's input for ``FeedFilters.keyword``), in one query."""
+    if not listing_ids:
+        return frozenset()
+    stmt = select(Listing.id).where(
+        Listing.id.in_(list(listing_ids)), keyword_sql(keyword)
+    )
+    return frozenset((await session.execute(stmt)).scalars())
+
+
+async def dismiss(session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID) -> None:
+    """Mark a Listing "Not interested" for the owner (idempotent: an existing row keeps its
+    time)."""
+    stmt = (
+        insert(ListingDismissal)
+        .values(owner_id=owner_id, listing_id=listing_id)
+        .on_conflict_do_nothing(index_elements=["owner_id", "listing_id"])
+    )
+    await session.execute(stmt)
+
+
+async def undismiss(session: AsyncSession, owner_id: uuid.UUID, listing_id: uuid.UUID) -> None:
+    await session.execute(
+        delete(ListingDismissal).where(
+            ListingDismissal.owner_id == owner_id, ListingDismissal.listing_id == listing_id
+        )
+    )
+
+
+async def dismissed_ids(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The ids among ``listing_ids`` the owner has marked "Not interested"."""
+    if not listing_ids:
+        return set()
+    stmt = select(ListingDismissal.listing_id).where(
+        ListingDismissal.owner_id == owner_id,
+        ListingDismissal.listing_id.in_(list(listing_ids)),
+    )
+    return set((await session.execute(stmt)).scalars())
+
+
+async def hidden_postings(
+    session: AsyncSession, owner_id: uuid.UUID, listing_ids: Sequence[uuid.UUID]
+) -> set[uuid.UUID]:
+    """The ids among ``listing_ids`` the owner hid, or whose posting they hid through another
+    copy (the provisional feed's twin of :func:`_not_dismissed`)."""
+    if not listing_ids:
+        return set()
+    stmt = select(Listing.id).where(
+        Listing.id.in_(list(listing_ids)), _dismissed(owner_id, Listing)
+    )
+    return set((await session.execute(stmt)).scalars())
+
+
+async def dismissed_listings(
+    session: AsyncSession, owner_id: uuid.UUID, *, limit: int
+) -> list[tuple[uuid.UUID, str, str, datetime]]:
+    """``(listing_id, title, company, hidden_at)`` of the owner's hidden Listings, newest
+    first (expired ones too: they can still be unhidden)."""
+    stmt = (
+        select(Listing.id, Listing.title, Listing.company, ListingDismissal.created_at)
+        .join(ListingDismissal, ListingDismissal.listing_id == Listing.id)
+        .where(ListingDismissal.owner_id == owner_id)
+        .order_by(ListingDismissal.created_at.desc(), Listing.id.desc())
+        .limit(limit)
+    )
+    return [
+        (listing_id, title or "", company or "", at)
+        for listing_id, title, company, at in (await session.execute(stmt)).all()
+    ]
+
+
+async def count_shown(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    *,
+    min_score: int | None,
+    filters: FeedFilters = NO_FILTERS,
+) -> int:
+    """How many cards :func:`feed_page` would list for ``filters`` (all pages): the same
+    guard, filters, threshold and duplicate collapse, in one count query."""
+    stmt = (
+        select(func.count())
+        .select_from(MatchScore)
+        .join(Listing, Listing.id == MatchScore.listing_id)
+        .where(
+            MatchScore.owner_id == owner_id,
+            *_listed(owner_id),
+            *_filtered(filters),
+            _not_shadowed(owner_id, filters, min_score=min_score),
+        )
+    )
+    if min_score is not None:
+        stmt = stmt.where(MatchScore.score >= min_score)
+    return int((await session.execute(stmt)).scalar_one())
+
+
+async def feed_last_visit(
+    session: AsyncSession, owner_id: uuid.UUID
+) -> tuple[datetime | None, datetime | None, datetime]:
+    """``(feed_last_visit_at, feed_new_since, now)`` of the owner (None before any visit)."""
+    row = (
+        await session.execute(
+            select(MatchState.feed_last_visit_at, MatchState.feed_new_since).where(
+                MatchState.owner_id == owner_id
+            )
+        )
+    ).one_or_none()
+    now = (await session.execute(text("SELECT now()"))).scalar_one()
+    if row is None:
+        return None, None, now
+    return row[0], row[1], now
+
+
+# Students with a stored, above-zero score of a Listing posted (else first seen) more than
+# ``days`` calendar days ago in India, whose breakdown has no old-posting penalty yet: their
+# scores aged past the rule since they were computed (spec-fresher-polish).
+_UNAGED = text(
+    """
+    SELECT DISTINCT s.owner_id FROM match_scores s
+    JOIN listings l ON l.id = s.listing_id
+    WHERE s.score > 0
+      AND s.algo_version >= :algo
+      AND l.expired_at IS NULL
+      AND (now() AT TIME ZONE 'Asia/Kolkata')::date
+          - (COALESCE(l.posted_at, l.first_seen_at) AT TIME ZONE 'Asia/Kolkata')::date > :days
+      AND NOT COALESCE(s.breakdown -> 'adjustments' @> '[{"name": "old_posting"}]', false)
+    ORDER BY s.owner_id
+    """
+)
+
+
+async def owners_with_unaged_scores(
+    session: AsyncSession, *, algo_version: int, days: int
+) -> list[uuid.UUID]:
+    """Owners with a stored score (of ``algo_version`` or later) that should now carry the
+    old-posting penalty and does not."""
+    rows = await session.execute(_UNAGED, {"algo": algo_version, "days": days})
+    return list(rows.scalars())

@@ -189,7 +189,7 @@ def test_search_plan_splits_words_cities_and_phrases() -> None:
         ("Internship Program Manager", None, None),
         ("Software Engineer", None, None),
         ("Software Engineer Intern", "part_time", "part_time"),
-        ("Software Engineer Intern", "contract", "contract"),
+        ("Software Engineer Intern", "contract", "internship"),  # an intern title wins
         ("Backend Engineer", "internship", "internship"),
     ],
 )
@@ -234,7 +234,7 @@ def _skills_component(breakdown: ScoreBreakdown):  # noqa: ANN202
 
 
 def test_algo_version_is_3() -> None:
-    assert ALGO_VERSION == 3
+    assert ALGO_VERSION == 4
 
 
 @pytest.mark.parametrize(
@@ -306,10 +306,13 @@ def test_level_fit_within_a_wider_bucket_and_the_penalty_above_it() -> None:
     assert [(a.name, a.points) for a in over.adjustments] == [("experience", -10)]
 
 
-def test_an_unstated_listing_is_neutral_unless_it_is_an_internship() -> None:
+def test_an_unstated_listing_costs_a_fresher_5_unless_it_is_an_internship() -> None:
+    # Algo 4 (spec-fresher-polish): unstated experience costs a Fresher-level Student 5.
     fresher = _profile(experience_max_years=0)
     _, unstated = score(fresher, _listing({"python"}, job_type="full_time"), W)
-    assert unstated.adjustments == []
+    assert [(a.name, a.points) for a in unstated.adjustments] == [("unstated_experience", -5)]
+    _, wider = score(_profile(experience_max_years=2), _listing({"python"}), W)
+    assert wider.adjustments == []
     _, intern = score(fresher, _listing({"python"}, job_type="internship"), W)
     (bonus,) = intern.adjustments
     assert bonus.name == "level_fit" and bonus.internship and bonus.listing_min_years is None
@@ -542,7 +545,8 @@ def test_tidy_entries_fixes_stored_entries() -> None:
         "• Built a REST API using Django and PostgreSQL for billing the rest of a sentence",
         "Data Analyst Intern",
     ]
-    assert tidy_entries(["A" * 400]) == ["A" * 300]
+    # spec-fresher-polish: a cut ends with "…" (one word with no space: cut inside it).
+    assert tidy_entries(["A" * 400]) == ["A" * 299 + "…"]
 
 
 @pytest.mark.parametrize(
