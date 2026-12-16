@@ -801,3 +801,20 @@ def test_the_wide_window_size_and_what_it_costs() -> None:
 
     assert spec.affordable_items(300, Decimal("0.02")) == 190
     assert spec.affordable_items(300, Decimal("0.005")) == 100
+
+
+def test_indeed_dedupes_at_the_lowest_rank_and_never_over_an_ats_or_aggregator_copy() -> None:
+    from app.modules.listings import fingerprint as fp
+
+    assert fp.precedence("indeed") == fp.precedence("linkedin") == fp.LINKEDIN_PRECEDENCE == 1
+    assert fp.precedence("indeed") < fp.precedence("remoteok") < fp.precedence("greenhouse")  # type: ignore[operator]
+    draft = _draft()
+    key = fp.fingerprint(draft.company_raw, draft.title, draft.location_raw)
+    assert key is not None
+    # The same company, title and city from LinkedIn is the same key: one card.
+    assert key == fp.fingerprint("Acme Software", "Backend Developer", "Hyderabad, Telangana")
+
+
+def test_the_estimates_stay_for_the_usual_run() -> None:
+    spec = personal.spec("indeed")
+    assert str(spec.estimated_run_usd) == "0.0110" and str(spec.estimated_monthly_usd) == "0.33"
