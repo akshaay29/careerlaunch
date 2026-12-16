@@ -44,6 +44,16 @@ export function costNote(source: SourceCost & { label: string }): string {
   );
 }
 
+/** The line under the estimate: how it sits against the Student's monthly spend cap
+ * (null cap: unknown, then the plain reminder). */
+export function capNote(estimate: number, monthlyCap: number | null): string {
+  if (monthlyCap === null) return "Runs count toward your monthly spend cap.";
+  if (estimate > monthlyCap) {
+    return `That is more than your monthly spend cap of ${usd(monthlyCap)}: runs stop when the cap is reached. Raise the cap in Settings, Apify connection, or turn a source off.`;
+  }
+  return `Runs count toward your monthly spend cap of ${usd(monthlyCap)}, shared with LinkedIn collection.`;
+}
+
 /** The estimated monthly cost of the paid sources turned on. */
 export function monthlyEstimate(sources: readonly (SourceCost & { enabled: boolean })[]): number {
   const total = sources
@@ -69,6 +79,13 @@ export function refusalMessage(reason: string | undefined): string {
 }
 
 const LAST_ERRORS: Record<string, string> = {
+  no_key: "Skipped: connect your Apify account (Settings, Apify connection).",
+  no_consent: "Skipped: agree to provider runs (Settings, Consent).",
+  cooldown: "Waiting: your last run was too recent. It runs again at the next check.",
+  in_progress: "Waiting: another of your runs is still going. It runs again at the next check.",
+  source_disabled: "Paused for everyone for now: this source is turned off on CareerLaunch.",
+  paused: "Skipped: your Apify connection is paused. Check it in Settings, Apify connection.",
+  disabled: "Paused for everyone for now: collection is turned off on CareerLaunch.",
   monthly_cap: "Skipped: your monthly spend cap is reached.",
   run_cap: "Skipped: a run would cost more than your per-run cap.",
   charge_below_minimum:
