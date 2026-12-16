@@ -1028,6 +1028,41 @@ async def month_spend(
     return MonthSpend(spent, spent + rest)
 
 
+async def month_spend_by_key(
+    session: AsyncSession, since: datetime, owner_id: uuid.UUID
+) -> dict[uuid.UUID | None, MonthSpend]:
+    """:func:`month_spend` of one owner split by the key each run was started on (spec-apify-key-
+    pool). The ``None`` entry is runs with no key: a removed key's, or one that never had one;
+    no key's budget counts it."""
+    remaining = case(
+        (
+            ProviderRun.status.in_(_IN_FLIGHT),
+            func.greatest(ProviderRun.max_charge_usd - _COST, 0),
+        ),
+        else_=0,
+    )
+    stmt = (
+        select(
+            ProviderRun.key_id,
+            func.coalesce(func.sum(_SPENT), 0),
+            func.coalesce(func.sum(remaining), 0),
+        )
+        .where(
+            ProviderRun.owner_id == owner_id,
+            or_(
+                (ProviderRun.created_at >= since) & (ProviderRun.status != "refused"),
+                ProviderRun.status.in_(_IN_FLIGHT),
+            ),
+        )
+        .group_by(ProviderRun.key_id)
+    )
+    out: dict[uuid.UUID | None, MonthSpend] = {}
+    for key_id, spent, rest in (await session.execute(stmt)).all():
+        spent_d, rest_d = Decimal(str(spent)), Decimal(str(rest))
+        out[key_id] = MonthSpend(spent_d, spent_d + rest_d)
+    return out
+
+
 async def latest_runs(
     session: AsyncSession, owner_id: uuid.UUID, limit: int
 ) -> list[ProviderRun]:

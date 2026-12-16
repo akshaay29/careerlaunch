@@ -27,10 +27,8 @@ def clean_label(value: object) -> object:
     """Trim and collapse whitespace; refuse control characters and anything over 40."""
     if value is None or not isinstance(value, str):
         return value
-    if _CONTROL.search(value):
-        raise PydanticCustomError("label_format", LABEL_MESSAGE)
     value = " ".join(value.split())
-    if len(value) > LABEL_MAX_LENGTH:
+    if _CONTROL.search(value) or len(value) > LABEL_MAX_LENGTH:
         raise PydanticCustomError("label_format", LABEL_MESSAGE)
     return value
 

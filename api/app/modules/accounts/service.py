@@ -9,7 +9,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from pydantic import SecretStr
 from sqlalchemy.exc import IntegrityError
@@ -331,10 +331,347 @@ async def validate_provider_key(runner: ProviderRunner, token: SecretStr) -> Pro
 async def get_credential_meta(
     session: AsyncSession, owner_id: uuid.UUID, provider: str = APIFY
 ) -> CredentialMeta:
+    """The owner's PRIMARY key (the lowest slot); ``has_key`` is true when any key exists."""
     row = await repo.get_credential(session, owner_id, provider)
     if row is None:
         return CredentialMeta(provider, False, None, None)
     return _meta(provider, row)
+
+
+# --------------------------------------------------------------------------- key pool
+# spec-apify-key-pool: up to MAX_KEYS keys per Student, each with a label, an enabled flag, a
+# status (ok, or why Apify refused it) and an own monthly cap. Every mutation runs under the
+# owner's account lock (the one that serialises consent changes); the token is validated by the
+# caller with no transaction open, and never leaves this module except through
+# ``decrypt_key`` / ``decrypt_credential`` for the spend path.
+
+MAX_KEYS = 5
+KEY_STATUSES = ("ok", "invalid", "exhausted", "not_permitted", "blocked")
+# What ``provider_status.reason`` (the pause reasons) says about the key that failed.
+_STATUS_OF_REASON: dict[str, str] = {
+    "key_invalid": "invalid",
+    "credit_exhausted": "exhausted",
+    "not_permitted": "not_permitted",
+    "account_blocked": "blocked",
+}
+_REASON_OF_STATUS = {v: k for k, v in _STATUS_OF_REASON.items()}
+KEY_CAP_MIN = Decimal("0.25")
+KEY_CAP_MAX = Decimal(100)
+KEY_LIMIT_MESSAGE = "You can connect up to 5 Apify keys. Remove one to add another."
+DUPLICATE_KEY_MESSAGE = (
+    "This Apify account is already connected. Its credit is per account, so adding it "
+    "again would not add any."
+)
+
+
+@dataclass(frozen=True)
+class KeyView:
+    """One key as the pool code sees it: no token, no ciphertext. ``status`` is the
+    EFFECTIVE status at ``now`` (``needs_reentry``: sealed with a retired master key; an
+    ``exhausted`` key whose end time passed reads ``ok``); ``own_cap`` is None for the default."""
+
+    id: uuid.UUID
+    slot: int
+    label: str
+    last4: str
+    enabled: bool
+    status: str
+    status_until: datetime | None
+    own_cap: Decimal | None
+    validated_at: datetime
+    created_at: datetime
+    provider_user_id: str | None = None
+
+    @property
+    def usable(self) -> bool:
+        return self.enabled and self.status == "ok"
+
+
+def effective_status(row: ProviderCredential, now: datetime) -> tuple[str, datetime | None]:
+    if _needs_reentry(row.key_version):
+        return "needs_reentry", None
+    if row.status == "exhausted":
+        if row.exhausted_until is None or row.exhausted_until <= now:
+            return "ok", None
+        return "exhausted", row.exhausted_until
+    return row.status, None
+
+
+def key_view(row: ProviderCredential, now: datetime) -> KeyView:
+    status, until = effective_status(row, now)
+    return KeyView(
+        id=row.id,
+        slot=row.slot,
+        label=row.label,
+        last4=row.last4.strip(),
+        enabled=row.enabled,
+        status=status,
+        status_until=until,
+        own_cap=row.monthly_cap_usd,
+        validated_at=row.validated_at,
+        created_at=row.created_at,
+        provider_user_id=row.provider_user_id,
+    )
+
+
+async def list_keys(session: AsyncSession, owner_id: uuid.UUID, now: datetime) -> list[KeyView]:
+    """The owner's keys in slot order (the primary first)."""
+    return [key_view(r, now) for r in await repo.list_credentials(session, owner_id, APIFY)]
+
+
+async def get_key(
+    session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID, now: datetime
+) -> KeyView:
+    """One of the owner's keys; another Student's id is a 404, like a missing one."""
+    row = await repo.get_credential_by_id(session, owner_id, key_id)
+    if row is None:
+        raise NotFoundError("No such key.")
+    return key_view(row, now)
+
+
+async def _lock_owner(session: AsyncSession, owner_id: uuid.UUID) -> None:
+    if not await repo.lock_for_consent_change(session, owner_id):
+        raise NotFoundError("No account has this id.")
+
+
+async def _resume_if_usable(session: AsyncSession, owner_id: uuid.UUID, now: datetime) -> None:
+    """Clear the owner-level pause roll-up when any key is usable now (it is written only when
+    none is, so anything that can make a key usable clears it)."""
+    keys = await list_keys(session, owner_id, now)
+    if any(k.usable for k in keys):
+        await repo.delete_provider_status(session, owner_id)
+
+
+def _free_slot(rows: list[ProviderCredential]) -> int | None:
+    taken = {r.slot for r in rows}
+    return next((n for n in range(1, MAX_KEYS + 1) if n not in taken), None)
+
+
+def _check_duplicate(
+    rows: list[ProviderCredential], provider_user_id: str | None, *, except_id: uuid.UUID | None
+) -> None:
+    if provider_user_id is None:
+        return
+    if any(r.provider_user_id == provider_user_id and r.id != except_id for r in rows):
+        raise ConflictError(DUPLICATE_KEY_MESSAGE, extra={"reason": "duplicate_key"})
+
+
+async def ensure_room_for_key(session: AsyncSession, owner_id: uuid.UUID) -> None:
+    """Fail with a 409 ``key_limit`` before Apify is called when the owner has 5 keys (checked
+    again under the lock when the key is stored)."""
+    if len(await repo.list_credentials(session, owner_id, APIFY)) >= MAX_KEYS:
+        raise ConflictError(KEY_LIMIT_MESSAGE, extra={"reason": "key_limit"})
+
+
+def _seal(plaintext: str, credential_id: uuid.UUID, owner_id: uuid.UUID) -> tuple[bytes, int]:
+    blob = crypto.encrypt(plaintext, _aad(credential_id, owner_id))
+    return blob, crypto.blob_key_version(blob)
+
+
+async def add_key(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    token: SecretStr,
+    provider_user_id: str | None,
+    label: str | None,
+    now: datetime,
+) -> KeyView:
+    """Store a validated ``token`` as a new key in the lowest free slot (``Key <slot>`` when no
+    label), clear the owner-level pause and publish ``ProviderKeyChanged``. Refused with a 409
+    ``key_limit`` at 5 keys and ``duplicate_key`` for an Apify account already connected.
+    ``provider_runs`` consent is re-checked under the account lock. Never commits."""
+    await _lock_owner(session, owner_id)
+    await require_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS)
+    rows = await repo.list_credentials(session, owner_id, APIFY, for_update=True)
+    slot = _free_slot(rows)
+    if slot is None:
+        raise ConflictError(KEY_LIMIT_MESSAGE, extra={"reason": "key_limit"})
+    _check_duplicate(rows, provider_user_id, except_id=None)
+    credential_id = uuid.uuid7()
+    plaintext = token.get_secret_value()
+    blob, version = _seal(plaintext, credential_id, owner_id)
+    row = await repo.insert_credential(
+        session,
+        credential_id=credential_id,
+        owner_id=owner_id,
+        provider=APIFY,
+        slot=slot,
+        label=label or f"Key {slot}",
+        ciphertext=blob,
+        key_version=version,
+        last4=plaintext[-4:],
+        provider_user_id=provider_user_id[:100] if provider_user_id else None,
+    )
+    await _resume_if_usable(session, owner_id, now)
+    await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
+    return key_view(row, now)
+
+
+async def replace_key_token(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    key_id: uuid.UUID,
+    token: SecretStr,
+    provider_user_id: str | None,
+    now: datetime,
+) -> KeyView:
+    """Replace the secret of one key in place (a validated ``token``): same row id, label, slot,
+    cap and ``enabled``; the key is healthy again. 404 for a key that is not the owner's."""
+    await _lock_owner(session, owner_id)
+    await require_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS)
+    rows = await repo.list_credentials(session, owner_id, APIFY, for_update=True)
+    if not any(r.id == key_id for r in rows):
+        raise NotFoundError("No such key.")
+    _check_duplicate(rows, provider_user_id, except_id=key_id)
+    plaintext = token.get_secret_value()
+    blob, version = _seal(plaintext, key_id, owner_id)
+    row = await repo.replace_credential_token(
+        session,
+        credential_id=key_id,
+        owner_id=owner_id,
+        ciphertext=blob,
+        key_version=version,
+        last4=plaintext[-4:],
+        provider_user_id=provider_user_id[:100] if provider_user_id else None,
+    )
+    await _resume_if_usable(session, owner_id, now)
+    await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
+    return key_view(row, now)
+
+
+UNSET: Any = object()
+
+
+async def update_key(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    key_id: uuid.UUID,
+    now: datetime,
+    *,
+    label: str | None = None,
+    enabled: bool | None = None,
+    monthly_cap_usd: Decimal | None | Any = UNSET,
+) -> KeyView:
+    """Rename a key, enable or disable it, or set its monthly cap (``None`` resets it to the
+    default). A cap is USD 0.25 to 100 and at least the per-run cap. Never commits."""
+    await _lock_owner(session, owner_id)
+    row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
+    if row is None:
+        raise NotFoundError("No such key.")
+    values: dict[str, Any] = {}
+    if label is not None:
+        values["label"] = label
+    if enabled is not None:
+        values["enabled"] = enabled
+    if monthly_cap_usd is not UNSET:
+        cap = None if monthly_cap_usd is None else Decimal(monthly_cap_usd).quantize(Decimal("0.0001"))
+        if cap is not None:
+            if not KEY_CAP_MIN <= cap <= KEY_CAP_MAX:
+                raise InvalidInputError(
+                    ["body", "monthly_cap_usd"], "The monthly cap must be between USD 0.25 and 100."
+                )
+            per_run = (await get_spend_caps(session, owner_id)).per_run_usd
+            if cap < per_run:
+                raise InvalidInputError(["body", "monthly_cap_usd"], CAP_ORDER_MESSAGE)
+        values["monthly_cap_usd"] = cap
+    updated = row
+    if values:
+        result = await repo.update_credential(session, owner_id, key_id, **values)
+        assert result is not None
+        updated = result
+    if enabled:
+        await _resume_if_usable(session, owner_id, now)
+        await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=False))
+    return key_view(updated, now)
+
+
+async def remove_key(session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID) -> bool:
+    """Remove one key (its runs keep their cost, with no key). Removing the LAST key pauses the
+    owner's collection schedules, like ``delete_credential``. 404 for an id that is not the
+    owner's; returns True when a key was removed. Never commits."""
+    await _lock_owner(session, owner_id)
+    if not await repo.delete_credential_by_id(session, owner_id, key_id):
+        raise NotFoundError("No such key.")
+    if not await repo.list_credentials(session, owner_id, APIFY):
+        await pause_owner_schedules(session, owner_id, COLLECTION_SCHEDULE_KINDS)
+    await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=True))
+    return True
+
+
+async def mark_key_checked(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    key_id: uuid.UUID,
+    now: datetime,
+    *,
+    accepted: bool,
+    provider_user_id: str | None = None,
+) -> KeyView:
+    """Record the result of a re-check against Apify: accepted, the key is ``ok`` and its
+    ``validated_at`` moves; rejected, it is ``invalid``. Never commits."""
+    await _lock_owner(session, owner_id)
+    row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
+    if row is None:
+        raise NotFoundError("No such key.")
+    if accepted:
+        values: dict[str, Any] = {
+            "status": "ok",
+            "exhausted_until": None,
+            "validated_at": now,
+        }
+        if provider_user_id is not None:
+            values["provider_user_id"] = provider_user_id[:100]
+    else:
+        values = {"status": "invalid", "exhausted_until": None}
+    updated = await repo.update_credential(session, owner_id, key_id, **values)
+    assert updated is not None
+    if accepted:
+        await _resume_if_usable(session, owner_id, now)
+    elif not any(k.usable for k in await list_keys(session, owner_id, now)):
+        await repo.upsert_provider_status(
+            session, owner_id, status="paused", reason="key_invalid", exhausted_until=None
+        )
+    return key_view(updated, now)
+
+
+async def record_key_failure(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    key_id: uuid.UUID,
+    reason: str,
+    exhausted_until: datetime | None,
+    *,
+    since: datetime | None,
+    now: datetime,
+) -> bool:
+    """Mark the key Apify refused (``reason``: one of :data:`PAUSE_REASONS`; credit exhaustion
+    carries ``exhausted_until``) and, when that leaves no usable key, write the owner-level
+    pause (the roll-up the previous web release reads). A key removed meanwhile, or whose token
+    was replaced after ``since`` (an old run's failure), is left alone. Returns whether the
+    failure was recorded. Never commits."""
+    row = await repo.get_credential_by_id(session, owner_id, key_id, for_update=True)
+    if row is None or (since is not None and row.token_updated_at > since):
+        return False
+    if reason not in _STATUS_OF_REASON:
+        raise ValueError(f"unknown failure reason {reason!r}")
+    status = _STATUS_OF_REASON[reason]
+    await repo.update_credential(
+        session,
+        owner_id,
+        key_id,
+        status=status,
+        exhausted_until=exhausted_until if status == "exhausted" else None,
+    )
+    keys = await list_keys(session, owner_id, now)
+    if not any(k.usable for k in keys):
+        await repo.upsert_provider_status(
+            session,
+            owner_id,
+            status="paused",
+            reason=reason,
+            exhausted_until=exhausted_until if reason == CREDIT_EXHAUSTED else None,
+        )
+    return True
 
 
 async def store_credential(
@@ -344,29 +681,38 @@ async def store_credential(
     provider_user_id: str | None,
     provider: str = APIFY,
 ) -> CredentialMeta:
-    """Encrypt and store ``token`` as the owner's key for ``provider``, replacing any existing
-    one in place (same row id), clear the owner's ``provider_status`` (a fixed key resumes
-    collection) and publish ``ProviderKeyChanged(removed=False)``. The token
-    must already be validated (outside any transaction). ``provider_runs`` consent is checked
-    again under the account lock (it may have been revoked while the provider was called).
-    Never commits."""
-    if not await repo.lock_for_consent_change(session, owner_id):
-        raise NotFoundError("No account has this id.")
+    """The previous web release's save: encrypt and store ``token`` as the owner's PRIMARY key,
+    replacing it in place (same row id) or creating slot 1, healthy and enabled again, clear
+    the owner-level pause (a fixed key resumes collection) and publish
+    ``ProviderKeyChanged(removed=False)``. The token must already be validated (outside any
+    transaction). ``provider_runs`` consent is checked again under the account lock. Never
+    commits."""
+    await _lock_owner(session, owner_id)
     await require_consent(session, owner_id, ConsentPurpose.PROVIDER_RUNS)
     plaintext = token.get_secret_value()
     existing = await repo.get_credential(session, owner_id, provider)
     credential_id = existing.id if existing is not None else uuid.uuid7()
-    blob = crypto.encrypt(plaintext, _aad(credential_id, owner_id))
+    blob, version = _seal(plaintext, credential_id, owner_id)
     row = await repo.upsert_credential(
         session,
         credential_id=credential_id,
         owner_id=owner_id,
         provider=provider,
         ciphertext=blob,
-        key_version=crypto.blob_key_version(blob),
+        key_version=version,
+        last4=plaintext[-4:],
+        provider_user_id=provider_user_id[:100] if provider_user_id else None,
+    ) if existing is None else await repo.replace_credential_token(
+        session,
+        credential_id=credential_id,
+        owner_id=owner_id,
+        ciphertext=blob,
+        key_version=version,
         last4=plaintext[-4:],
         provider_user_id=provider_user_id[:100] if provider_user_id else None,
     )
+    if not row.enabled:
+        row = await repo.update_credential(session, owner_id, row.id, enabled=True) or row
     # A fixed key ends any pause (key invalid, blocked, credit): the next tick runs, and
     # caps are still checked at every start.
     await repo.delete_provider_status(session, owner_id)
@@ -377,14 +723,16 @@ async def store_credential(
 async def delete_credential(
     session: AsyncSession, owner_id: uuid.UUID, provider: str = APIFY
 ) -> bool:
-    """Delete the owner's key for ``provider`` and pause the owner's collection schedules
-    (even with no key, so a leftover schedule never runs keyless), in the caller's unit of
-    work. Publishes ``ProviderKeyChanged(removed=True)`` only when a key was deleted, and
-    returns whether one was. Never commits."""
+    """The previous web release's delete: remove the owner's PRIMARY key and, when no key is
+    left (even when there was none, so a leftover schedule never runs keyless), pause the
+    owner's collection schedules, in the caller's unit of work. Publishes
+    ``ProviderKeyChanged(removed=True)`` only when a key was deleted, and returns whether one
+    was. Never commits."""
     if not await repo.lock_for_consent_change(session, owner_id):
         return False
     deleted = await repo.delete_credential(session, owner_id, provider) is not None
-    await pause_owner_schedules(session, owner_id, COLLECTION_SCHEDULE_KINDS)
+    if not await repo.list_credentials(session, owner_id, provider):
+        await pause_owner_schedules(session, owner_id, COLLECTION_SCHEDULE_KINDS)
     if deleted:
         await publish(session, ProviderKeyChanged(owner_id=owner_id, removed=True))
     return deleted
@@ -400,18 +748,47 @@ async def on_consent_revoked(session: AsyncSession, event: ConsentRevoked) -> No
 async def decrypt_credential(
     session: AsyncSession, owner_id: uuid.UUID, provider: str = APIFY
 ) -> SecretStr | None:
-    """The owner's token for ``provider`` (None without a key), for the callers of adapters
-    only (Story 2.3's ``start_provider_run``). Never log, return or store the result.
-    Raises ``CredentialsUnavailableError`` (503) without a master key and
-    ``ProviderKeyUnreadableError`` (409: re-enter the key) when the stored blob does not
-    decrypt."""
+    """The owner's PRIMARY token for ``provider`` (None without a key), for callers of adapters
+    only. Never log, return or store the result. Raises ``CredentialsUnavailableError`` (503)
+    without a master key and ``ProviderKeyUnreadableError`` (409: re-enter the key) when the
+    stored blob does not decrypt."""
     row = await repo.get_credential(session, owner_id, provider)
-    if row is None:
-        return None
+    return None if row is None else _open(row, owner_id)
+
+
+def _open(row: ProviderCredential, owner_id: uuid.UUID) -> SecretStr:
     try:
         return SecretStr(crypto.decrypt(row.ciphertext, _aad(row.id, owner_id)))
     except crypto.CredentialError:
         raise ProviderKeyUnreadableError() from None
+
+
+async def decrypt_key(
+    session: AsyncSession,
+    owner_id: uuid.UUID,
+    key_id: uuid.UUID | None,
+    *,
+    legacy_before: datetime | None = None,
+) -> SecretStr | None:
+    """The token of one of the owner's keys, for the spend path only (the key a run was started
+    on). With no ``key_id`` (a run of a removed key, or one the previous release started during
+    a deploy overlap) the owner's ONLY key is used when it was created before ``legacy_before``
+    (the run's creation); otherwise None. Same errors as :func:`decrypt_credential`."""
+    if key_id is not None:
+        row = await repo.get_credential_by_id(session, owner_id, key_id)
+        return None if row is None else _open(row, owner_id)
+    rows = await repo.list_credentials(session, owner_id, APIFY)
+    if legacy_before is not None and len(rows) == 1 and rows[0].created_at <= legacy_before:
+        return _open(rows[0], owner_id)
+    return None
+
+
+async def credential_replaced_since(
+    session: AsyncSession, owner_id: uuid.UUID, since: datetime, provider: str = APIFY
+) -> bool:
+    """True when the owner's primary key for ``provider`` had its token saved after ``since``."""
+    row = await repo.get_credential(session, owner_id, provider)
+    return row is not None and row.token_updated_at > since
 
 
 # --------------------------------------------------------------------------- provider status
