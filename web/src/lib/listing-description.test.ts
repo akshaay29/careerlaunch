@@ -49,6 +49,31 @@ test("highlight matches whole words, case-insensitive, longest first", () => {
   );
 });
 
+const marked = (text: string, terms: string[]) =>
+  highlightSegments(text, terms)
+    .filter((s) => s.match)
+    .map((s) => s.text);
+
+test("short and ambiguous skills match only as written", () => {
+  assert.deepEqual(marked("C and R, not c or r. Also C/C++ and R.", ["C", "R"]), ["C", "R", "C", "R"]);
+  assert.deepEqual(marked("Go is great; let's go.", ["Go"]), ["Go"]);
+  assert.deepEqual(marked("Excel skills; we excel at it.", ["Excel"]), ["Excel"]);
+  assert.deepEqual(marked("Express.js or Express; express interest.", ["Express"]), ["Express", "Express"]);
+  // Other 1-character terms are ignored.
+  assert.deepEqual(marked("a b x", ["x"]), []);
+  // Ordinary skills stay case-insensitive.
+  assert.deepEqual(marked("PYTHON and python", ["Python"]), ["PYTHON", "python"]);
+});
+
+test("versions after C++ and C#, nothing inside URLs", () => {
+  assert.deepEqual(marked("Modern C++17 and C#10.", ["C++", "C#"]), ["C++", "C#"]);
+  assert.deepEqual(
+    marked("See https://github.com/acme/python and docs.python.org/3 for Python.", ["Python"]),
+    ["Python"],
+  );
+  assert.deepEqual(marked("Mail jobs@react.dev about React", ["React"]), ["React"]);
+});
+
 test("collapse threshold", () => {
   assert.equal(isLongDescription("short"), false);
   assert.equal(isLongDescription("x".repeat(701)), true);

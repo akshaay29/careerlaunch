@@ -149,7 +149,11 @@ export function ListingDescription({
               {open ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
             </Button>
           ) : null}
-          {note ? <p className="text-xs text-muted-foreground">{note}</p> : null}
+          {note ? (
+            <p className="text-xs text-muted-foreground" data-testid="listing-description-note">
+              {note}
+            </p>
+          ) : null}
         </>
       ) : (
         <p className="text-sm text-muted-foreground" data-testid="listing-description-missing">

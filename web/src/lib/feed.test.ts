@@ -305,12 +305,22 @@ test("feedQuery sends only the filters that are set", () => {
     limit: 20,
     show_below_threshold: false,
   });
-  // The feed page's first page records the visit and asks for counts; later pages do not.
+  // The feed page's first page asks for counts, and records the visit only when told (the
+  // first fetch of a page load); later pages do neither.
   assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS), {
     limit: 20,
     show_below_threshold: false,
     include_facets: true,
+  });
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, null, { recordVisit: true, facets: false }), {
+    limit: 20,
+    show_below_threshold: false,
     record_visit: true,
+  });
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, "cur", { recordVisit: true }), {
+    limit: 20,
+    show_below_threshold: false,
+    cursor: "cur",
   });
   assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, "cur"), {
     limit: 20,

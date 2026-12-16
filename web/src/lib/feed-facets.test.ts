@@ -39,6 +39,7 @@ test("counts per control", () => {
   assert.equal(experienceCount(FACETS, "3"), 18);
   assert.equal(withCount("Internship", 7), "Internship (7)");
   assert.equal(withCount("Internship", null), "Internship");
+  assert.equal(withCount("Internship", 7, true), "Internship (~7)");
 });
 
 test("a control that can match nothing is disabled unless it is on", () => {

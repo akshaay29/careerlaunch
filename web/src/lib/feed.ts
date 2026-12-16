@@ -323,13 +323,20 @@ export function feedQuery(controls: boolean | FeedControls, cursor?: string | nu
   return query;
 }
 
-/** The feed page's own first-page query: also records the visit ("new since your last
- * visit") and asks for the filter counts. Pages after the first are plain `feedQuery`. */
-export function feedPageQuery(controls: FeedControls, cursor?: string | null): FeedApiQuery {
+/** The feed page's own first-page query: asks for the filter counts (unless `facets` is
+ * false: the page already has them) and, with `recordVisit` (the first fetch of a page load),
+ * records the visit ("new since your last visit"). Pages after the first are plain
+ * `feedQuery`. */
+export function feedPageQuery(
+  controls: FeedControls,
+  cursor?: string | null,
+  { recordVisit = false, facets = true }: { recordVisit?: boolean; facets?: boolean } = {},
+): FeedApiQuery {
   const query = feedQuery(controls, cursor);
   if (!cursor) {
-    query.include_facets = true;
-    query.record_visit = true;
+    if (facets) query.include_facets = true;
+    // Once per page load only (the caller decides), never on a refetch.
+    if (recordVisit) query.record_visit = true;
   }
   return query;
 }

@@ -9,9 +9,31 @@ import { test as base, expect } from "@playwright/test";
 import { hasSessionCookie } from "./auth";
 import { API_URL, AUTH_FILE } from "./paths";
 
-type Fixtures = { diagnostics: void };
+type Fixtures = { diagnostics: void; noFeedVisit: void };
+
+/** In a test title: the test may record a feed visit (spec-feed-ux). */
+export const RECORDS_VISIT_TAG = "@records-visit";
 
 export const test = base.extend<Fixtures>({
+  // spec-feed-ux: the suite runs against a real account, whose "new since your last visit"
+  // baseline must not move because a test opened the feed. Every feed request loses its
+  // `record_visit` parameter, except in a test tagged RECORDS_VISIT_TAG.
+  noFeedVisit: [
+    async ({ page }, provide, testInfo) => {
+      if (!testInfo.title.includes(RECORDS_VISIT_TAG)) {
+        await page.route(
+          (url) => url.pathname.endsWith("/api/v1/feed") && url.searchParams.has("record_visit"),
+          async (route) => {
+            const url = new URL(route.request().url());
+            url.searchParams.delete("record_visit");
+            await route.continue({ url: url.toString() });
+          },
+        );
+      }
+      await provide();
+    },
+    { auto: true },
+  ],
   diagnostics: [
     async ({ page, context, storageState }, provide, testInfo) => {
       const seen = new Set<string>();
