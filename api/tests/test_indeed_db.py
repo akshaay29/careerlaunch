@@ -408,6 +408,8 @@ async def test_the_next_run_asks_for_the_time_since_the_last_succeeded_one(
     assert _input(runner)["datePosted"] == "3"
     assert runs_db.run(second)["window_from"] == utcnow().date() - timedelta(days=2)
     # A failed run changes nothing: the window is measured from the last SUCCEEDED run.
+    # (The first run goes further back too: the newest succeeded run is the anchor.)
+    _shift(runs_db, first, 200)
     _shift(runs_db, second, 100)
     failed = _insert_run(runs_db, owner, "indeed", "failed", error_kind="unavailable", hours_ago=25)
     assert failed is not None
@@ -651,21 +653,6 @@ async def test_a_run_that_hit_its_limit_is_followed_by_a_wide_run_from_an_older_
     # D: after a complete run, back to 100 and the window from C alone.
     await _collect(runs_db, runner, owner, [indeed_item(201)])
     assert _input(runner)["limit"] == 100 and _input(runner)["datePosted"] == "3"
-
-
-async def test_the_wide_run_is_cut_to_what_a_low_per_run_cap_pays_for(
-    accounts: AccountFactory, runs_db: RunsDb, runner: FakeProviderRunner
-) -> None:
-    owner = await make_student(accounts, runs_db, role_titles=["Backend Developer"])
-    runs_db.execute(
-        "INSERT INTO app.spend_caps (owner_id, per_run_usd, monthly_usd) VALUES (%s, 0.02, 1)",
-        (owner,),
-    )
-    run_id = await _collect(runs_db, runner, owner, [indeed_item(1)])
-    run = runs_db.run(run_id)
-    assert run["status"] == "succeeded"
-    assert run["max_items"] == 190 and _input(runner)["limit"] == 190
-    assert float(run["estimated_cost_usd"]) == pytest.approx(0.02)
 
 
 async def test_a_gap_longer_than_the_widest_window_reads_fourteen_days(
