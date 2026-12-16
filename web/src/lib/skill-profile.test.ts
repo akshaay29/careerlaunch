@@ -6,6 +6,7 @@ import type { SkillProfileOut } from "../api/types.gen.ts";
 import {
   POLL_TIMEOUT_MS,
   cleanResumeText,
+  splitGluedWords,
   cleanSkillTerm,
   hasEdits,
   precheckSkillTerm,
@@ -97,4 +98,20 @@ test("resume entries are shown without PDF glyph codes or odd whitespace", () =>
   assert.equal(cleanResumeText(`B.Tech,${shy}CSE\n\n\nIIT Delhi\t2024`), "B.Tech,CSE\nIIT Delhi 2024");
   assert.equal(cleanResumeText("(cid:127)\nPlain"), "Plain");
   assert.equal(cleanResumeText("Plain text"), "Plain text");
+});
+
+test("glued resume words split back apart, brands and short words kept (spec-fresher-polish)", () => {
+  assert.equal(
+    splitGluedWords("RelevantCoursework: DataStructures, OperatingSystems"),
+    "Relevant Coursework: Data Structures, Operating Systems",
+  );
+  for (const kept of [
+    "JavaScript", "TypeScript", "GitHub", "LinkedIn", "PostgreSQL", "FastAPI", "NumPy", "iOS",
+    "macOS", "TensorFlow", "HackerRank", "GeeksforGeeks", "McDonald", "iPhone",
+  ]) {
+    assert.equal(splitGluedWords(kept), kept, kept);
+  }
+  assert.equal(splitGluedWords("LearnedJavaScript"), "Learned JavaScript");
+  assert.equal(cleanResumeText("Built aDashboard in ReactNative"), "Built a Dashboard in React Native");
+  assert.equal(cleanResumeText("Led a team of 4 in Pune"), "Led a team of 4 in Pune");
 });

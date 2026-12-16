@@ -1,6 +1,6 @@
 "use client";
 
-import { CalendarClock, Columns3, Inbox, List, Search, X } from "lucide-react";
+import { CalendarClock, CalendarPlus, Columns3, Inbox, List, Search, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type FormEvent, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
@@ -44,9 +44,11 @@ import {
   STATUSES,
   applicationCount,
   daysLeftText,
+  deadlineKindLabel,
   filtersError,
   mergeTrackerPages,
   normalizeFilters,
+  personalDatesLine,
   serializeTrackerFilters,
   statusLabel,
   trackerEmptyMessage,
@@ -54,6 +56,7 @@ import {
   trackerQuery,
 } from "@/lib/tracker";
 
+import { PersonalDates } from "./personal-dates";
 import { StatusBadge } from "./status-badge";
 import { TrackerBoard } from "./tracker-board";
 
@@ -136,8 +139,9 @@ function UpcomingDeadlines({ token = 0 }: { token?: number }) {
       <ul className="-my-1 flex flex-col divide-y">
         {load.items.map((item) => (
           <li
-            key={item.id}
+            key={`${item.id}-${item.kind}`}
             className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
+            data-testid={`deadline-${item.kind}`}
           >
             <span className="min-w-0 break-words">
               <Link
@@ -149,6 +153,7 @@ function UpcomingDeadlines({ token = 0 }: { token?: number }) {
               {item.company ? <span className="text-muted-foreground"> · {item.company}</span> : null}
             </span>
             <span className="flex items-center gap-2 text-muted-foreground tabular-nums">
+              <span className="text-xs">{deadlineKindLabel(item.kind)}</span>
               {formatDate(item.deadline) ?? item.deadline}
               <Badge variant={item.days_left <= 3 ? "warning" : "muted"}>
                 ({daysLeftText(item.days_left)})
@@ -357,8 +362,17 @@ async function fetchList(filters: TrackerFilters, cursor?: string): Promise<List
   }
 }
 
-function ApplicationRow({ item }: { item: TrackerItemOut }) {
+function ApplicationRow({
+  item,
+  onDatesSaved,
+}: {
+  item: TrackerItemOut;
+  onDatesSaved?: (updated: TrackerItemOut) => void;
+}) {
   const deadline = formatDate(item.deadline);
+  // spec-fresher-polish: my own deadline and follow-up date, edited inline.
+  const [editing, setEditing] = useState(false);
+  const mine = personalDatesLine(item, formatDate);
   return (
     <article
       className="card-lift flex items-start justify-between gap-3 rounded-xl border bg-card p-4 shadow-xs hover:border-primary/30 hover:shadow-md has-focus-visible:border-primary/30 has-focus-visible:shadow-md sm:p-5"
@@ -394,7 +408,32 @@ function ApplicationRow({ item }: { item: TrackerItemOut }) {
               {NOT_IN_POOL_LABEL}
             </Badge>
           )}
+          {mine ? <span data-testid="personal-dates-line">{mine}</span> : null}
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="h-6 px-2 text-xs"
+            aria-expanded={editing}
+            onClick={() => setEditing((open) => !open)}
+            data-testid="edit-dates"
+          >
+            <CalendarPlus aria-hidden="true" />
+            {editing ? "Close" : "Dates"}
+          </Button>
         </div>
+        {editing ? (
+          <div className="mt-2 rounded-lg border bg-muted/30 p-3">
+            <PersonalDates
+              application={item}
+              compact
+              onSaved={(updated) => {
+                setEditing(false);
+                onDatesSaved?.({ ...item, ...updated });
+              }}
+            />
+          </div>
+        ) : null}
       </div>
       {item.score !== null && item.listing_id ? (
         <MatchScoreBadge listingId={item.listing_id} score={item.score} />
@@ -404,7 +443,13 @@ function ApplicationRow({ item }: { item: TrackerItemOut }) {
 }
 
 /** The filtered Applications with their count and "Load more". Remounted (key) per filters. */
-function ApplicationList({ filters }: { filters: TrackerFilters }) {
+function ApplicationList({
+  filters,
+  onDatesSaved,
+}: {
+  filters: TrackerFilters;
+  onDatesSaved?: () => void;
+}) {
   const [load, setLoad] = useState<ListLoad>({ kind: "loading" });
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -492,7 +537,20 @@ function ApplicationList({ filters }: { filters: TrackerFilters }) {
         <ul className="flex flex-col gap-3">
           {items.map((item) => (
             <li key={item.id}>
-              <ApplicationRow item={item} />
+              <ApplicationRow
+                item={item}
+                onDatesSaved={(updated) => {
+                  setLoad((prev) =>
+                    prev.kind === "ok"
+                      ? {
+                          ...prev,
+                          items: prev.items.map((row) => (row.id === updated.id ? updated : row)),
+                        }
+                      : prev,
+                  );
+                  onDatesSaved?.();
+                }}
+              />
             </li>
           ))}
         </ul>
@@ -625,7 +683,11 @@ export function TrackerView({
               onMoved={() => setDeadlinesToken((t) => t + 1)}
             />
           ) : (
-            <ApplicationList key={`list-${key}`} filters={filters} />
+            <ApplicationList
+              key={`list-${key}`}
+              filters={filters}
+              onDatesSaved={() => setDeadlinesToken((t) => t + 1)}
+            />
           )}
         </>
       )}

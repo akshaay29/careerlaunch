@@ -7,7 +7,12 @@ import { type UpcomingDeadlines, listUpcomingDeadlines } from "@/api";
 import { Badge } from "@/components/ui/badge";
 import { DASHBOARD_DEADLINES, relativeDue } from "@/lib/dashboard";
 import { formatDate } from "@/lib/listings";
-import { DEADLINE_DAYS, NO_DEADLINES_MESSAGE, trackerPath } from "@/lib/tracker";
+import {
+  DEADLINE_DAYS,
+  NO_DEADLINES_MESSAGE,
+  deadlineKindLabel,
+  trackerPath,
+} from "@/lib/tracker";
 
 import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from "./dashboard-card";
 
@@ -33,8 +38,9 @@ export function DeadlinesCard() {
       <ul className="-my-1 flex animate-fade flex-col divide-y">
         {load.data.items.slice(0, DASHBOARD_DEADLINES).map((item) => (
           <li
-            key={item.id}
+            key={`${item.id}-${item.kind}`}
             className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 py-2.5 text-sm"
+            data-testid={`dashboard-deadline-${item.kind}`}
           >
             <span className="min-w-0 break-words">
               <Link
@@ -46,7 +52,7 @@ export function DeadlinesCard() {
               {item.company ? <span className="text-muted-foreground"> · {item.company}</span> : null}
             </span>
             <span className="flex items-center gap-2 text-muted-foreground tabular-nums">
-              <span className="sr-only">Due</span>
+              <span className="text-xs">{deadlineKindLabel(item.kind)}</span>
               {formatDate(item.deadline) ?? item.deadline}
               <Badge variant={item.days_left <= 3 ? "warning" : "muted"}>
                 {relativeDue(item.days_left)}

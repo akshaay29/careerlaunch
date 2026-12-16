@@ -4,7 +4,7 @@ import { Suspense } from "react";
 import { BackLink } from "@/components/app-shell/back-link";
 import { ApplicationView } from "@/components/tracker/application-view";
 import { SkeletonList } from "@/components/ui/skeleton";
-import { LISTINGS_PATH } from "@/lib/tracker";
+import { BACK_TO_TRACKER_LABEL, TRACKER_PATH } from "@/lib/tracker";
 
 export const metadata: Metadata = { title: "Application · CareerLaunch" };
 
@@ -20,7 +20,7 @@ export default function ApplicationPage(props: PageProps<"/tracker/[id]">) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
       <div>
-        <BackLink href={LISTINGS_PATH}>All Listings</BackLink>
+        <BackLink href={TRACKER_PATH}>{BACK_TO_TRACKER_LABEL}</BackLink>
       </div>
       <Suspense fallback={<SkeletonList label="Loading Application…" count={1} />}>
         <ApplicationFromParams params={props.params} />

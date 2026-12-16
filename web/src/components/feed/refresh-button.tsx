@@ -51,7 +51,13 @@ type Stopped = "signed_out" | "check_failed" | null;
  */
 export function RefreshButton({
   onStatus,
-}: { onStatus?: (status: RefreshStatus | null) => void } = {}) {
+  hideCooldown = false,
+}: {
+  onStatus?: (status: RefreshStatus | null) => void;
+  /** spec-fresher-polish: the dashboard card says when the next refresh may start in its own
+   * "Next" row, so the button does not repeat the cooldown line. */
+  hideCooldown?: boolean;
+} = {}) {
   const { toast } = useToast();
   const { requestReload } = useFeedRefresh();
   const statusId = useId();
@@ -278,7 +284,10 @@ export function RefreshButton({
 
   const inFlight = status !== null && isInFlight(status.state);
   const block =
-    status !== null && !inFlight && !status.can_refresh
+    status !== null &&
+    !inFlight &&
+    !status.can_refresh &&
+    !(hideCooldown && status.blocking_reason === "cooldown")
       ? blockInfo(status.blocking_reason, status.next_allowed_at, now)
       : null;
   // A run in flight shows its progress; once it ends here, how it ended.

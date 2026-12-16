@@ -4,7 +4,7 @@ import { ArrowRight, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { type CSSProperties, useEffect, useState } from "react";
 
-import { type Feed, getFeed } from "@/api";
+import { type Feed, getFeed, getFeedNewCount } from "@/api";
 import { useFeedRefresh } from "@/components/feed/feed-refresh-context";
 import { MatchScoreBadge } from "@/components/matching/score-breakdown-view";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
@@ -12,7 +12,9 @@ import { fetchSavedState } from "@/components/tracker/saved-state";
 import { Button } from "@/components/ui/button";
 import {
   FEED_PATH,
+  NEW_JOBS_HREF,
   TOP_MATCHES_LIMIT,
+  newJobsText,
   topMatchesEmptyMessage,
   topMatchesFeedHref,
   topMatchesNotice,
@@ -26,6 +28,26 @@ import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from 
 
 const fetchTop = () =>
   loadFrom<Feed>(() => getFeed({ query: { limit: TOP_MATCHES_LIMIT } }));
+
+/** spec-fresher-polish: how many feed jobs are new since my last visit (null: unknown or
+ * none to say). Read again when the feed-refresh token moves. */
+function useNewSinceVisit(token: number): number | null {
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let active = true;
+    getFeedNewCount()
+      .then(({ data }) => {
+        if (active) setCount(data && data.since !== null ? data.count : null);
+      })
+      .catch(() => {
+        if (active) setCount(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [token]);
+  return count;
+}
 
 /** Which of the shown Listings are saved (so Save shows "Saved · Open"); `{}` on failure. */
 function useSaved(ids: string[] | null): Record<string, string> | null {
@@ -53,6 +75,7 @@ export function TopMatchesCard() {
   const saved = useSaved(items ? items.map((i) => i.id) : null);
 
   const notice = load.kind === "ok" ? topMatchesNotice(load.data) : null;
+  const fresh = useNewSinceVisit(token);
 
   let body;
   if (load.kind === "loading") body = <CardSkeleton label="Loading your top matches…" rows={5} />;
@@ -132,6 +155,16 @@ export function TopMatchesCard() {
         <p role="status" className="text-sm text-muted-foreground" data-testid="dashboard-matches-notice">
           {notice}
         </p>
+      ) : null}
+      {fresh !== null && fresh > 0 ? (
+        <Link
+          href={NEW_JOBS_HREF}
+          className="inline-flex items-center gap-1.5 self-start text-sm font-medium text-primary underline-offset-4 hover:underline"
+          data-testid="dashboard-new-since-visit"
+        >
+          <Sparkles className="size-4" aria-hidden="true" />
+          {newJobsText(fresh, "visit")}
+        </Link>
       ) : null}
       {body}
     </DashboardCard>

@@ -96,7 +96,11 @@ export function columnHeadingId(status: ApplicationStatus): string {
  * `relative` (see `scrollStripClass`); these classes must not undo it (no `static`).
  */
 export const BOARD_SCROLLER_CLASS =
-  "-mx-4 flex snap-x snap-mandatory gap-3 px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
+  "-mx-4 flex items-stretch snap-x snap-mandatory gap-3 px-4 pb-3 sm:-mx-6 sm:px-6 md:snap-none";
+
+/** spec-fresher-polish: a column is a drop target over the board's full height, not only as
+ * tall as its cards (an empty column is as easy to hit as a full one). */
+export const BOARD_COLUMN_MIN_HEIGHT_CLASS = "min-h-[min(36rem,65dvh)]";
 
 // --------------------------------------------------------------------------- loading
 

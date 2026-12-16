@@ -4,6 +4,7 @@ import { test } from "node:test";
 
 import {
   BOARD_PAGE_SIZE,
+  BOARD_COLUMN_MIN_HEIGHT_CLASS,
   BOARD_SCROLLER_CLASS,
   DEFAULT_VIEW,
   acceptingColumns,
@@ -229,4 +230,9 @@ test("the board's column strip only adds layout to the ScrollStrip it is rendere
   // Never undo the strip's load-bearing `relative`, never size it to its content.
   assert.ok(!classes.some((c) => /^(\w+:)?(static|fixed|absolute|sticky)$/.test(c)));
   assert.ok(!classes.some((c) => c.startsWith("w-max") || c.startsWith("min-w-[")));
+});
+
+test("board columns are full-height drop targets (spec-fresher-polish)", () => {
+  assert.ok(BOARD_SCROLLER_CLASS.split(/\s+/).includes("items-stretch"));
+  assert.match(BOARD_COLUMN_MIN_HEIGHT_CLASS, /^min-h-/);
 });

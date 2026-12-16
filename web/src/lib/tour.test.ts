@@ -6,6 +6,7 @@ import { test } from "node:test";
 import {
   TOUR_REPLAY_HREF,
   TOUR_STEPS,
+  tourSteps,
   TOUR_STORAGE_KEY,
   type StorageLike,
   firstAvailableAnchor,
@@ -298,4 +299,14 @@ test("every TOUR_STEPS anchor is a data-tour value in the component sources", ()
     const attr = new RegExp(`(?:data-tour|\\btour)=(?:"${name}"|\\{[^}]*"${name}"[^}]*\\})`);
     assert.match(source, attr, `no data-tour="${name}" in the components`);
   }
+});
+
+test("the last step does not ask to connect Apify when it is connected (spec-fresher-polish)", () => {
+  const off = tourSteps(false).find((s) => s.id === "settings");
+  const on = tourSteps(true).find((s) => s.id === "settings");
+  assert.match(off?.title ?? "", /Connect Apify/);
+  assert.equal(on?.title, "Your Apify connection");
+  assert.doesNotMatch(on?.body ?? "", /add your own Apify key/);
+  assert.deepEqual(on?.anchors, off?.anchors);
+  assert.equal(tourSteps(true).length, TOUR_STEPS.length);
 });
