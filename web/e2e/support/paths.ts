@@ -11,6 +11,9 @@ export const CREATED_APPS_FILE = path.join(AUTH_DIR, "created-apps.json");
 /** Listings the suite pressed Save on (each was unsaved before): their Applications are deleted
  * by the teardown even when the test failed before it could read the Application id. */
 export const SAVED_LISTINGS_FILE = path.join(AUTH_DIR, "saved-listings.json");
+/** Listings the suite marked "Not interested" (spec-fresher-polish): recorded BEFORE the
+ * click, shown again by the test and again (DELETE /api/v1/feed/hidden/{id}) by the teardown. */
+export const HIDDEN_JOBS_FILE = path.join(AUTH_DIR, "hidden-jobs.json");
 /** What the teardown did (read when writing the test log). */
 export const CLEANUP_REPORT_FILE = path.join(AUTH_DIR, "cleanup-report.json");
 

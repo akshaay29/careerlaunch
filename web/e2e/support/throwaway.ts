@@ -9,6 +9,7 @@ import { apiFor } from "./auth";
 import {
   AUTH_DIR,
   CREATED_APPS_FILE,
+  HIDDEN_JOBS_FILE,
   SAVED_LISTINGS_FILE,
   THROWAWAY_COMPANY,
   THROWAWAY_TITLE_PREFIX,
@@ -45,6 +46,29 @@ export function recordSavedListing(listingId: string) {
   const all = readSavedListings().filter((id) => id !== listingId);
   all.push(listingId);
   fs.writeFileSync(SAVED_LISTINGS_FILE, JSON.stringify(all, null, 2));
+}
+
+export function readHiddenJobs(): string[] {
+  try {
+    return JSON.parse(fs.readFileSync(HIDDEN_JOBS_FILE, "utf8")) as string[];
+  } catch {
+    return [];
+  }
+}
+
+function writeHiddenJobs(ids: string[]) {
+  fs.mkdirSync(AUTH_DIR, { recursive: true });
+  fs.writeFileSync(HIDDEN_JOBS_FILE, JSON.stringify(ids, null, 2));
+}
+
+/** Call BEFORE pressing "Not interested" on a real job (the teardown shows it again). */
+export function recordHiddenJob(listingId: string) {
+  writeHiddenJobs([...readHiddenJobs().filter((id) => id !== listingId), listingId]);
+}
+
+/** The job is shown again (its DELETE succeeded): the teardown need not touch it. */
+export function forgetHiddenJob(listingId: string) {
+  writeHiddenJobs(readHiddenJobs().filter((id) => id !== listingId));
 }
 
 export function throwawayTitle(tag: string): string {
