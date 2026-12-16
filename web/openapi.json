@@ -267,7 +267,7 @@
           "accounts"
         ],
         "summary": "Put Provider Key",
-        "description": "Validate the Apify token with Apify, then store it encrypted (replacing any existing\nkey). The token is never returned. Apify is called with no database transaction open.",
+        "description": "Validate the Apify token with Apify, then store it encrypted, replacing my PRIMARY key\n(the first one; the others are untouched, see ``/provider-keys``). The token is never\nreturned. Apify is called with no database transaction open.",
         "operationId": "putProviderKey",
         "requestBody": {
           "content": {
@@ -296,6 +296,12 @@
               "application/problem+json": {}
             }
           },
+          "409": {
+            "description": "duplicate_key: that Apify account is another of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
           "422": {
             "description": "Apify did not accept the token",
             "content": {
@@ -320,11 +326,17 @@
           "accounts"
         ],
         "summary": "Delete Provider Key",
-        "description": "Delete my Provider Key and pause my collection. Idempotent.",
+        "description": "Delete my PRIMARY Provider Key (the first one; any other key stays, see\n``DELETE /provider-keys/{id}``); collection is paused only when no key is left. Idempotent.\nRefused with a 409 ``key_in_use`` while a run is in flight on that key.",
         "operationId": "deleteProviderKey",
         "responses": {
           "204": {
             "description": "Successful Response"
+          },
+          "409": {
+            "description": "key_in_use: a run is starting or running on the key",
+            "content": {
+              "application/problem+json": {}
+            }
           }
         },
         "security": [
@@ -1848,7 +1860,7 @@
           "provider-keys"
         ],
         "summary": "Remove Provider Key",
-        "description": "Remove a key. Its past runs keep their cost, with no key.",
+        "description": "Remove a key. Its past runs keep their cost (counted against the Apify account they ran\non, so adding the same account again does not reset its budget). Refused with a 409\n``key_in_use`` while a run is starting or running on it: remove it once the run ends.",
         "operationId": "removeProviderKey",
         "security": [
           {
@@ -1873,6 +1885,12 @@
           },
           "404": {
             "description": "Not one of my keys",
+            "content": {
+              "application/problem+json": {}
+            }
+          },
+          "409": {
+            "description": "key_in_use: a run is starting or running on this key",
             "content": {
               "application/problem+json": {}
             }

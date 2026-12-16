@@ -890,6 +890,34 @@ def _of_purpose(purpose: str | None) -> Any:
     return true() if purpose is None else ProviderRun.purpose == purpose
 
 
+async def key_run_in_flight(
+    session: AsyncSession, key_id: uuid.UUID, starting_since: datetime
+) -> bool:
+    """Whether a run is in flight on the key: ``running``, or ``starting`` and created at or
+    after ``starting_since`` (an older ``starting`` row crashed mid-start)."""
+    stmt = (
+        select(ProviderRun.id)
+        .where(
+            ProviderRun.key_id == key_id,
+            or_(
+                ProviderRun.status == "running",
+                (ProviderRun.status == "starting") & (ProviderRun.created_at >= starting_since),
+            ),
+        )
+        .limit(1)
+    )
+    return (await session.execute(stmt)).first() is not None
+
+
+async def last_succeeded_key(
+    session: AsyncSession, owner_id: uuid.UUID, purpose: str, since: datetime | None
+) -> tuple[uuid.UUID | None, str | None] | None:
+    """``(key_id, account_ref)`` of the owner's newest SUCCEEDED run of ``purpose`` created at
+    or after ``since``, or None without one: the key a source goes back to (spec-apify-key-pool)."""
+    run = await last_succeeded_run(session, owner_id, purpose, since)
+    return None if run is None else (run.key_id, run.account_ref)
+
+
 async def active_run(
     session: AsyncSession,
     owner_id: uuid.UUID,
@@ -1035,10 +1063,13 @@ async def month_spend(
 
 async def month_spend_by_key(
     session: AsyncSession, since: datetime, owner_id: uuid.UUID
-) -> dict[uuid.UUID | None, MonthSpend]:
-    """:func:`month_spend` of one owner split by the key each run was started on (spec-apify-key-
-    pool). The ``None`` entry is runs with no key: a removed key's, or one that never had one;
-    no key's budget counts it."""
+) -> dict[tuple[uuid.UUID | None, str | None], MonthSpend]:
+    """:func:`month_spend` of one owner split by ``(key_id, account_ref)``: the key each run was
+    started on and the Apify account that key held then (spec-apify-key-pool). Credit is per
+    Apify ACCOUNT, so :func:`app.modules.listings.keypool.load_pool` attributes a run to the key
+    whose ``provider_user_id`` is its ``account_ref`` (a removed and re-added key inherits its
+    account's spend), or by ``key_id`` when the run has no ``account_ref`` (a scoped token). The
+    rest is no key's."""
     remaining = case(
         (
             ProviderRun.status.in_(_IN_FLIGHT),
@@ -1049,6 +1080,7 @@ async def month_spend_by_key(
     stmt = (
         select(
             ProviderRun.key_id,
+            ProviderRun.account_ref,
             func.coalesce(func.sum(_SPENT), 0),
             func.coalesce(func.sum(remaining), 0),
         )
@@ -1059,12 +1091,12 @@ async def month_spend_by_key(
                 ProviderRun.status.in_(_IN_FLIGHT),
             ),
         )
-        .group_by(ProviderRun.key_id)
+        .group_by(ProviderRun.key_id, ProviderRun.account_ref)
     )
-    out: dict[uuid.UUID | None, MonthSpend] = {}
-    for key_id, spent, rest in (await session.execute(stmt)).all():
+    out: dict[tuple[uuid.UUID | None, str | None], MonthSpend] = {}
+    for key_id, ref, spent, rest in (await session.execute(stmt)).all():
         spent_d, rest_d = Decimal(str(spent)), Decimal(str(rest))
-        out[key_id] = MonthSpend(spent_d, spent_d + rest_d)
+        out[(key_id, ref)] = MonthSpend(spent_d, spent_d + rest_d)
     return out
 
 

@@ -12,7 +12,9 @@
   The table stays: it is now the roll-up written only when no key is usable.
 * ``provider_runs.key_id`` (nullable, ``ON DELETE SET NULL``, indexed): the key a run was started
   on. Backfilled to the owner's key #1 for every run of an owner with a key; a run of a removed
-  key keeps its cost with ``key_id`` NULL.
+  key keeps its cost with ``key_id`` NULL. ``provider_runs.account_ref`` is the Apify account
+  (``provider_user_id``) the key held when the run started (credit is per account: a key removed
+  and added again keeps its account's spend); backfilled from key #1 the same way.
 
 Nothing is scheduled or enqueued here. ``lock_timeout`` keeps a busy table from queueing the app
 behind the migration.
@@ -82,12 +84,13 @@ def upgrade() -> None:
         """
         ALTER TABLE app.provider_runs
             ADD COLUMN key_id uuid,
+            ADD COLUMN account_ref text,
             ADD CONSTRAINT provider_runs_key_id_fkey FOREIGN KEY (key_id)
                 REFERENCES app.provider_credentials (id) ON DELETE SET NULL
         """
     )
     op.execute(
-        "UPDATE app.provider_runs r SET key_id = c.id "
+        "UPDATE app.provider_runs r SET key_id = c.id, account_ref = c.provider_user_id "
         "FROM app.provider_credentials c "
         "WHERE c.owner_id = r.owner_id AND c.slot = 1 AND c.provider = 'apify'"
     )
@@ -102,7 +105,8 @@ def downgrade() -> None:
     op.execute("DROP INDEX IF EXISTS app.provider_runs_key_idx")
     op.execute(
         "ALTER TABLE app.provider_runs "
-        "DROP CONSTRAINT IF EXISTS provider_runs_key_id_fkey, DROP COLUMN IF EXISTS key_id"
+        "DROP CONSTRAINT IF EXISTS provider_runs_key_id_fkey, DROP COLUMN IF EXISTS key_id, "
+        "DROP COLUMN IF EXISTS account_ref"
     )
     # The older code knows one key per Student and its pause in provider_status: carry the
     # primary key's failure over, then drop the other keys (their tokens are not recoverable

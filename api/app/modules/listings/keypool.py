@@ -5,6 +5,7 @@ what its runs have spent and committed this UTC month (``provider_runs.key_id``)
 serves the real start (under the owner's spend lock) and the read-only plan.
 """
 
+import hashlib
 import uuid
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
@@ -14,7 +15,8 @@ from decimal import Decimal
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.accounts import service as accounts_service
-from app.modules.listings import repo
+from app.modules.listings import personal, repo
+from app.modules.listings.repo import MonthSpend
 
 ZERO = Decimal("0")
 
@@ -39,6 +41,17 @@ class PoolKey:
         return self.key.usable
 
     @property
+    def account(self) -> personal.KeyAccount:
+        """The Apify account this key runs on, as a personal source's state sees it: the first
+        key (slot 1) keeps the state salt it had before key pools; any other key adds its
+        account to the salt (the state lives in the Apify account, so a switch is a new state)."""
+        ref = self.key.provider_user_id
+        tag = None
+        if self.key.slot != 1:
+            tag = hashlib.sha256((ref or str(self.key.id)).encode()).hexdigest()[:16]
+        return personal.KeyAccount(self.key.id, ref, tag)
+
+    @property
     def remaining(self) -> Decimal:
         return max(ZERO, self.cap - self.committed)
 
@@ -59,27 +72,33 @@ class Pool:
     def has_usable(self) -> bool:
         return any(k.usable for k in self.keys)
 
-    def rollup_is_stale(self) -> bool:
-        """The owner-level pause (written when no key was usable) no longer holds: a key whose
-        credit exhaustion has ended is usable again. Otherwise the roll-up stands."""
-        return any(k.usable and k.key.lapsed for k in self.keys)
-
     def pick(
         self,
         charge: Decimal,
         *,
         reserved: Mapping[uuid.UUID, Decimal] | None = None,
         exclude: Collection[uuid.UUID] = (),
+        prefer: uuid.UUID | None = None,
     ) -> PoolKey | None:
-        """The first usable key, in slot order, whose budget left (less what earlier sources of
-        the same plan ``reserved`` on it) covers ``charge`` (a run's worst case)."""
+        """The key a run of ``charge`` (its worst case) goes on: ``prefer`` (the key this source
+        last succeeded on, so its incremental state in that Apify account keeps working) while
+        it is usable and its budget left, less what earlier sources of the same plan
+        ``reserved`` on it, covers ``charge``; else the first usable key, in slot order, that
+        fits. A per-run charge above a key's whole monthly cap never fits that key."""
         reserved = reserved or {}
-        for key in self.keys:
-            if not key.usable or key.id in exclude:
-                continue
-            if key.remaining - reserved.get(key.id, ZERO) >= charge:
-                return key
-        return None
+
+        def fits(key: PoolKey) -> bool:
+            return (
+                key.usable
+                and key.id not in exclude
+                and key.remaining - reserved.get(key.id, ZERO) >= charge
+            )
+
+        if prefer is not None:
+            preferred = self.get(prefer)
+            if preferred is not None and fits(preferred):
+                return preferred
+        return next((k for k in self.keys if fits(k)), None)
 
     def refusal(self) -> str:
         """Why :meth:`pick` found nothing: ``no_key`` (no keys), ``no_usable_key`` (none enabled
@@ -123,17 +142,35 @@ async def load_pool(
     caps = caps or await accounts_service.get_spend_caps(session, owner_id)
     keys = await accounts_service.list_keys(session, owner_id, now)
     spend = await repo.month_spend_by_key(session, month_start, owner_id)
+    # Credit is per Apify ACCOUNT: a run belongs to the key holding the account it ran on
+    # (``account_ref`` = ``provider_user_id``), so removing and adding a key again does not
+    # reset its budget, and replacing it with another account starts a fresh one. A run with no
+    # ``account_ref`` (a scoped token) belongs to its ``key_id``. The rest is no key's.
+    spent: dict[uuid.UUID, MonthSpend] = {}
+    unkeyed = ZERO
+    by_account = {k.provider_user_id: k.id for k in keys if k.provider_user_id is not None}
+    ids = {k.id for k in keys}
+    for (key_id, ref), amount in spend.items():
+        owner_key = by_account.get(ref) if ref is not None else (key_id if key_id in ids else None)
+        if owner_key is None:
+            unkeyed += amount.committed
+            continue
+        have = spent.get(owner_key)
+        spent[owner_key] = (
+            amount
+            if have is None
+            else MonthSpend(have.spent + amount.spent, have.committed + amount.committed)
+        )
     pooled = [
         PoolKey(
             key=k,
             cap=k.own_cap if k.own_cap is not None else caps.monthly_usd,
             cap_is_default=k.own_cap is None,
-            spent=spend[k.id].spent if k.id in spend else ZERO,
-            committed=spend[k.id].committed if k.id in spend else ZERO,
+            spent=spent[k.id].spent if k.id in spent else ZERO,
+            committed=spent[k.id].committed if k.id in spent else ZERO,
         )
         for k in keys
     ]
-    unkeyed = spend[None].committed if None in spend else ZERO
     if not keys:
         # No key: every run of the owner counts toward the legacy figure.
         unkeyed = sum((m.committed for m in spend.values()), ZERO)

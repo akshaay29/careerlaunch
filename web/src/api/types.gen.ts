@@ -2831,6 +2831,13 @@ export type DeleteProviderKeyData = {
     url: '/api/v1/provider-key';
 };
 
+export type DeleteProviderKeyErrors = {
+    /**
+     * key_in_use: a run is starting or running on the key
+     */
+    409: unknown;
+};
+
 export type DeleteProviderKeyResponses = {
     /**
      * Successful Response
@@ -2868,6 +2875,10 @@ export type PutProviderKeyErrors = {
      * provider_runs consent is required
      */
     403: unknown;
+    /**
+     * duplicate_key: that Apify account is another of my keys
+     */
+    409: unknown;
     /**
      * Apify did not accept the token
      */
@@ -3751,6 +3762,10 @@ export type RemoveProviderKeyErrors = {
      * Not one of my keys
      */
     404: unknown;
+    /**
+     * key_in_use: a run is starting or running on this key
+     */
+    409: unknown;
     /**
      * Validation Error
      */

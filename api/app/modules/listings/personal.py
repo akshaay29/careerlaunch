@@ -319,14 +319,21 @@ def wellfound_since(today: date, last: LastRun | None, title: str) -> date:
 
 
 def state_salt(
-    owner_id: uuid.UUID, enabled_since: datetime | None, lost_run_id: uuid.UUID | None
+    owner_id: uuid.UUID,
+    enabled_since: datetime | None,
+    lost_run_id: uuid.UUID | None,
+    account: str | None = None,
 ) -> str:
     """What a Naukri state key is salted with, besides the search itself: the Student, when
-    they last turned the Source on (their rows were expired while it was off) and the last run
-    that may have marked jobs seen without us storing them. Any of these changing starts a
-    fresh state, so nothing is ever lost to a state that is ahead of the Student's rows."""
+    they last turned the Source on (their rows were expired while it was off), the last run
+    that may have marked jobs seen without us storing them and, for a Student with several
+    Apify keys, the ``account`` the run goes on (spec-apify-key-pool: the state lives in that
+    Apify account, so a switch is a deliberate new state; None for the first key, whose salt
+    stays what it was before key pools). Any of these changing starts a fresh state, so nothing
+    is ever lost to a state that is ahead of the Student's rows."""
     since = enabled_since.isoformat() if enabled_since is not None else ""
-    return f"{owner_id}|{since}|{lost_run_id or ''}"
+    salt = f"{owner_id}|{since}|{lost_run_id or ''}"
+    return salt if account is None else f"{salt}|{account}"
 
 
 # spec-indeed-source: Indeed's own date filter has no memory (no incremental state), so a run asks
@@ -372,6 +379,22 @@ def indeed_since(now: datetime, last_started: datetime | None, same_search: bool
 
 
 @dataclass(frozen=True)
+class KeyAccount:
+    """The Apify account a run goes on: the key's ``key_id``, its ``ref`` (``provider_user_id``,
+    None for a scoped token) and the state-salt ``tag`` (None for the first key)."""
+
+    key_id: uuid.UUID
+    ref: str | None
+    tag: str | None
+
+    def ran(self, run: ProviderRun) -> bool:
+        """Whether ``run`` was on this account (by Apify account, else by key)."""
+        if self.ref is not None:
+            return run.account_ref == self.ref
+        return run.account_ref is None and run.key_id == self.key_id
+
+
+@dataclass(frozen=True)
 class SearchWindow:
     """What a run adds to its :class:`SourceQuery`: ``state_salt`` (the actor's incremental
     state, Naukri and Wellfound) and ``since`` (Wellfound's first posting date)."""
@@ -387,9 +410,12 @@ async def search_window(
     role_titles: Iterable[str],
     now: datetime,
     scope: dict[str, list[str]] | None = None,
+    key: KeyAccount | None = None,
 ) -> SearchWindow:
     """The window of the Student's next ``source`` run (see the module docstring). ``scope`` is
-    the run's params (Indeed compares it with the last run's search)."""
+    the run's params (Indeed compares it with the last run's search). ``key`` is the Apify key
+    the run goes on (spec-apify-key-pool): its account salts the state, and a Wellfound window
+    is held still only while the last succeeded run was on the same account."""
     if source not in APIFY_PERSONAL_SOURCES:
         raise ValueError(f"{source!r} has no search window")
     enabled_since = await repo.personal_enabled_since(session, owner_id, source)
@@ -404,13 +430,13 @@ async def search_window(
             since=indeed_since(now, run.created_at if run is not None else None, same)
         )
     lost = await repo.last_lost_run_id(session, owner_id, source)
-    salt = state_salt(owner_id, enabled_since, lost)
+    salt = state_salt(owner_id, enabled_since, lost, key.tag if key is not None else None)
     if source == NAUKRI_SOURCE:
         return SearchWindow(state_salt=salt)
     run = await repo.last_succeeded_run(session, owner_id, source, enabled_since)
     last = (
         None
-        if run is None
+        if run is None or (key is not None and not key.ran(run))
         else LastRun(
             title=first_title((run.params or {}).get("role_titles") or []),
             window_from=run.window_from,
