@@ -61,6 +61,7 @@ from app.modules.accounts.consent_text import ConsentPurpose
 from app.modules.listings import description as descriptions
 from app.modules.listings import fingerprint as fingerprints
 from app.modules.listings import jobtype, levels, places, repo
+from app.modules.listings import relevance as relevance_rules
 from app.modules.listings.models import Listing, ProviderRun
 from app.modules.listings.tasks import (
     BACKFILL_LEVELS,
@@ -235,6 +236,9 @@ async def _upsert(
             eligible_batches=found.eligible_batches,
             kept_description=kept.text if kept is not None else None,
             description_trimmed=kept.trimmed if kept is not None else None,
+            senior_title=(
+                relevance_rules.senior_marker(draft.title, draft.company_raw) is not None
+            ),
         )
         lower = [
             c.listing_id for c in copies if (fingerprints.precedence(c.source) or 0) < rank
@@ -553,6 +557,24 @@ def search_tsquery(tokens: list[str]) -> str:
     return search_plan(tokens).tsquery
 
 
+async def keyword_tsquery(session: AsyncSession, query: str) -> str:
+    """spec-fresher-polish: the feed's keyword search as a prefix tsquery over the title,
+    company and skills (``search_doc`` weights A, B, C; never the description): every token
+    of :func:`search_tokens` must match (``python:*ABC & react:*ABC``). Only sanitised tokens
+    reach the string. :class:`InvalidInputError` (field ``q``) for a query over 100
+    characters, with fewer than 2 letters or digits, or of only stop words."""
+    field = ["query", "q"]
+    if len(query) > SEARCH_MAX_QUERY_CHARS:
+        raise InvalidInputError(field, INVALID_QUERY)
+    tokens = search_tokens(query)
+    if len(" ".join(tokens)) < SEARCH_MIN_QUERY_CHARS:
+        raise InvalidInputError(field, INVALID_QUERY)
+    tsquery = " & ".join(f"{token}:*ABC" for token in tokens)
+    if not await repo.tsquery_has_lexemes(session, tsquery):
+        raise InvalidInputError(field, INVALID_QUERY)
+    return tsquery
+
+
 @dataclass(frozen=True)
 class SearchPage:
     items: list[BrowseItem]
@@ -746,6 +768,10 @@ class ScoringInput:
     eligible_batches: tuple[int, ...] = ()
     # spec-feed-quality: an internship states its level (the Match Score's level fit).
     job_type: str | None = None
+    # spec-fresher-polish: the company (never a seniority marker) and the posting date, else
+    # when the Listing was first seen (the old-posting penalty).
+    company: str = ""
+    age_basis: datetime | None = None
 
 
 async def get_scoring_input(
@@ -767,6 +793,8 @@ def _scoring_input(
     experience_min_years: int | None = None,
     eligible_batches: Iterable[int | None] = (),
     job_type: str | None = None,
+    company: str | None = "",
+    age_basis: datetime | None = None,
 ) -> ScoringInput:
     # Array elements may be NULL; drop them (and empty strings) so the scorer never sees one.
     return ScoringInput(
@@ -777,6 +805,8 @@ def _scoring_input(
         experience_min_years,
         tuple(sorted({b for b in eligible_batches if b is not None})),
         job_type,
+        company or "",
+        age_basis,
     )
 
 
@@ -2039,6 +2069,7 @@ def _row_quality(row: repo.QualityRow) -> dict[str, Any]:
         "id": row.id,
         "job_type": jobtype.infer_for_source(row.source, row.title, row.job_type),
         "fingerprint": key,
+        "senior_title": relevance_rules.senior_marker(row.title, row.company) is not None,
     }
 
 

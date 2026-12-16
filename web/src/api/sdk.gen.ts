@@ -2,7 +2,7 @@
 
 import { type Client, type ClientMeta, formDataBodySerializer, type Options as Options2, type RequestResult, type TDataShape } from './client';
 import { client } from './client.gen';
-import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteManualListingData, DeleteManualListingErrors, DeleteManualListingResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, DeleteUnusedManualListingsData, DeleteUnusedManualListingsErrors, DeleteUnusedManualListingsResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListManualListingsData, ListManualListingsErrors, ListManualListingsResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListSourcesData, ListSourcesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses } from './types.gen';
+import type { ActivateResumeData, ActivateResumeErrors, ActivateResumeResponses, AddExternalJobData, AddExternalJobErrors, AddExternalJobResponses, DeleteApplicationData, DeleteApplicationErrors, DeleteApplicationResponses, DeleteDocumentData, DeleteDocumentErrors, DeleteDocumentResponses, DeleteManualListingData, DeleteManualListingErrors, DeleteManualListingResponses, DeleteMeData, DeleteMeErrors, DeleteMeResponses, DeleteProviderKeyData, DeleteProviderKeyResponses, DeleteResumeData, DeleteResumeErrors, DeleteResumeResponses, DeleteUnusedManualListingsData, DeleteUnusedManualListingsErrors, DeleteUnusedManualListingsResponses, EditSkillProfileData, EditSkillProfileErrors, EditSkillProfileResponses, GetAdminMeData, GetAdminMeResponses, GetApplicationData, GetApplicationErrors, GetApplicationForListingData, GetApplicationForListingErrors, GetApplicationForListingResponses, GetApplicationHistoryData, GetApplicationHistoryErrors, GetApplicationHistoryResponses, GetApplicationResponses, GetApplicationsForListingsData, GetApplicationsForListingsErrors, GetApplicationsForListingsResponses, GetApplicationSummaryData, GetApplicationSummaryErrors, GetApplicationSummaryResponses, GetDocumentDownloadData, GetDocumentDownloadErrors, GetDocumentDownloadResponses, GetFeedData, GetFeedErrors, GetFeedNewCountData, GetFeedNewCountErrors, GetFeedNewCountResponses, GetFeedResponses, GetHealthData, GetHealthResponses, GetListingData, GetListingErrors, GetListingMatchData, GetListingMatchErrors, GetListingMatchResponses, GetListingResponses, GetMatchScoresData, GetMatchScoresErrors, GetMatchScoresResponses, GetMeData, GetMeResponses, GetPreferencesData, GetPreferencesResponses, GetProviderKeyData, GetProviderKeyResponses, GetProviderUsageData, GetProviderUsageResponses, GetRefreshStatusData, GetRefreshStatusResponses, GetResumeDownloadData, GetResumeDownloadErrors, GetResumeDownloadResponses, GetSkillProfileData, GetSkillProfileResponses, GetSpendCapsData, GetSpendCapsResponses, GrantConsentData, GrantConsentErrors, GrantConsentResponses, HideJobData, HideJobErrors, HideJobResponses, ListApplicationsData, ListApplicationsErrors, ListApplicationsResponses, ListConsentsData, ListConsentsResponses, ListDegreesData, ListDegreesResponses, ListDocumentsData, ListDocumentsErrors, ListDocumentsResponses, ListHiddenJobsData, ListHiddenJobsErrors, ListHiddenJobsResponses, ListListingsData, ListListingsErrors, ListListingsResponses, ListManualListingsData, ListManualListingsErrors, ListManualListingsResponses, ListResumesData, ListResumesErrors, ListResumesResponses, ListSourcesData, ListSourcesResponses, ListUpcomingDeadlinesData, ListUpcomingDeadlinesErrors, ListUpcomingDeadlinesResponses, PutProviderKeyData, PutProviderKeyErrors, PutProviderKeyResponses, PutSpendCapsData, PutSpendCapsErrors, PutSpendCapsResponses, RecordBreakdownViewedData, RecordBreakdownViewedErrors, RecordBreakdownViewedResponses, RefreshListingsData, RefreshListingsErrors, RefreshListingsResponses, ResetSkillProfileData, ResetSkillProfileResponses, RevokeConsentData, RevokeConsentErrors, RevokeConsentResponses, SaveListingData, SaveListingErrors, SaveListingResponses, SavePreferencesData, SavePreferencesErrors, SavePreferencesResponses, SearchListingsData, SearchListingsErrors, SearchListingsResponses, SuggestSkillsData, SuggestSkillsErrors, SuggestSkillsResponses, TransitionApplicationData, TransitionApplicationErrors, TransitionApplicationResponses, UnhideJobData, UnhideJobErrors, UnhideJobResponses, UpdateApplicationData, UpdateApplicationErrors, UpdateApplicationResponses, UploadDocumentData, UploadDocumentErrors, UploadDocumentResponses, UploadResumeData, UploadResumeErrors, UploadResumeResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -525,10 +525,62 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  * ``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``
  * keeps the first page's baseline. ``include_facets`` (first page only) adds the filter
  * counts (``facets``; ``facets_approximate`` in the provisional state).
+ *
+ * ``q`` (2 to 100 characters): keywords that must all match the title, company or skills
+ * as word prefixes (not the description); only stop words is a 422.
  */
 export const getFeed = <ThrowOnError extends boolean = false>(options?: Options<GetFeedData, ThrowOnError>): RequestResult<GetFeedResponses, GetFeedErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedResponses, GetFeedErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/v1/feed',
+    ...options
+});
+
+/**
+ * Get Feed New Count
+ *
+ * How many jobs of my feed are new: since my last feed visit (``since`` left out; the
+ * cards ``/feed?new_only=true`` will show on my next visit), or since ``since`` (e.g. the
+ * start of my last refresh). Counted at my threshold with my Preferences' level filters,
+ * hidden jobs left out.
+ */
+export const getFeedNewCount = <ThrowOnError extends boolean = false>(options?: Options<GetFeedNewCountData, ThrowOnError>): RequestResult<GetFeedNewCountResponses, GetFeedNewCountErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedNewCountResponses, GetFeedNewCountErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/feed/new-count',
+    ...options
+});
+
+/**
+ * List Hidden Jobs
+ *
+ * The jobs I marked "Not interested", most recently hidden first (at most 200).
+ */
+export const listHiddenJobs = <ThrowOnError extends boolean = false>(options?: Options<ListHiddenJobsData, ThrowOnError>): RequestResult<ListHiddenJobsResponses, ListHiddenJobsErrors, ThrowOnError> => (options?.client ?? client).get<ListHiddenJobsResponses, ListHiddenJobsErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/feed/hidden',
+    ...options
+});
+
+/**
+ * Unhide Job
+ *
+ * Show a hidden job in my feed again (nothing happens when a job I can see is not
+ * hidden).
+ */
+export const unhideJob = <ThrowOnError extends boolean = false>(options: Options<UnhideJobData, ThrowOnError>): RequestResult<UnhideJobResponses, UnhideJobErrors, ThrowOnError> => (options.client ?? client).delete<UnhideJobResponses, UnhideJobErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/feed/hidden/{listing_id}',
+    ...options
+});
+
+/**
+ * Hide Job
+ *
+ * Mark a job I can see "Not interested": it leaves my feed, its counts and my top
+ * matches (only for me; the job itself is unchanged). Doing it again changes nothing.
+ */
+export const hideJob = <ThrowOnError extends boolean = false>(options: Options<HideJobData, ThrowOnError>): RequestResult<HideJobResponses, HideJobErrors, ThrowOnError> => (options.client ?? client).put<HideJobResponses, HideJobErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/v1/feed/hidden/{listing_id}',
     ...options
 });
 
@@ -584,8 +636,10 @@ export const addExternalJob = <ThrowOnError extends boolean = false>(options: Op
 /**
  * List Upcoming Deadlines
  *
- * Your Saved, Applied and Interview Applications whose deadline falls from today to
- * today + ``days`` (your time zone), soonest first, at most 20.
+ * Your Saved, Applied and Interview Applications with a date from today to today +
+ * ``days`` (your time zone), one row per date, soonest first, at most 20: the job's own
+ * deadline (``kind`` ``listing``), your deadline (``personal``) and your follow-up date
+ * (``follow_up``).
  */
 export const listUpcomingDeadlines = <ThrowOnError extends boolean = false>(options?: Options<ListUpcomingDeadlinesData, ThrowOnError>): RequestResult<ListUpcomingDeadlinesResponses, ListUpcomingDeadlinesErrors, ThrowOnError> => (options?.client ?? client).get<ListUpcomingDeadlinesResponses, ListUpcomingDeadlinesErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -654,8 +708,8 @@ export const getApplication = <ThrowOnError extends boolean = false>(options: Op
 /**
  * Update Application
  *
- * Change the notes, the applied date or the Resume version used. Only the fields you
- * send change; the Status never does.
+ * Change the notes, the applied date, the Resume version used, your own deadline or
+ * your follow-up date. Only the fields you send change; the Status never does.
  */
 export const updateApplication = <ThrowOnError extends boolean = false>(options: Options<UpdateApplicationData, ThrowOnError>): RequestResult<UpdateApplicationResponses, UpdateApplicationErrors, ThrowOnError> => (options.client ?? client).patch<UpdateApplicationResponses, UpdateApplicationErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

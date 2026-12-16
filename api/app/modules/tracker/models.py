@@ -32,6 +32,9 @@ class Application(Base):
     # NULL for a manual Listing added without a link (0020).
     url: Mapped[str | None] = mapped_column(Text)
     deadline: Mapped[date | None] = mapped_column(Date)
+    # spec-fresher-polish (0026): the Student's own deadline and follow-up date.
+    personal_deadline: Mapped[date | None] = mapped_column(Date)
+    follow_up_on: Mapped[date | None] = mapped_column(Date)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )

@@ -1,0 +1,194 @@
+"""spec-fresher-polish, pure parts: seniority markers, the algo-4 penalties, contract job
+types, city aliases in the same-Source duplicate rule, and Lever-style bullets. No database."""
+
+from datetime import UTC, date, datetime
+
+import pytest
+
+from app.core import skills as core_skills
+from app.modules.listings import dedupe, jobtype
+from app.modules.listings.description import normalise
+from app.modules.listings.relevance import senior_marker
+from app.modules.matching.scoring import (
+    OLD_POSTING_DAYS,
+    ScoringListing,
+    ScoringProfile,
+    age_days,
+    score,
+)
+from app.modules.matching.weights import current_weights
+
+W = current_weights()
+
+
+@pytest.mark.parametrize(
+    ("title", "company", "marker"),
+    [
+        ("Senior AI/LLM Engineer", "Kake", "Senior"),
+        ("AI Lead Developer", "Continental", "Lead"),
+        ("Sr. Backend Developer", "", "Sr"),
+        ("Staff Software Engineer", "", "Staff"),
+        ("Principal Engineer", "", "Principal"),
+        ("Engineering Manager", "", "Manager"),
+        ("Head of Data", "", "Head"),
+        ("Director, Platform", "", "Director"),
+        ("Solutions Architect", "", "Architect"),
+        ("VP Engineering", "", "VP"),
+        ("Software Engineer II", "", "II"),
+        ("SDE III", "", "III"),
+        ("Software Engineer L4", "", "L4"),
+        ("Software Engineer, L3", "", None),
+        ("SDE 1", "", None),
+        ("Web 3.0 Developer", "", None),
+        ("Team Lead Intern", "", None),
+        ("Lead Trainee", "", None),
+        ("Product Manager Intern", "", None),
+        ("Associate Engineer", "Senior Living Co.", None),
+        ("Engineer at LeadSquared", "LeadSquared", None),
+        ("Applied AI Engineer", "OpenAI", None),
+        ("Graduate Engineer Trainee", "", None),
+        ("Senior Software Engineer Intern", "", "Senior"),
+    ],
+)
+def test_senior_marker(title: str, company: str, marker: str | None) -> None:
+    assert senior_marker(title, company) == marker
+
+
+def _profile(**overrides: object) -> ScoringProfile:
+    values: dict = {
+        "skills": frozenset({"python", "sql"}),
+        "vocab_version": core_skills.VOCAB_VERSION,
+        "role_titles": ("Software Engineer",),
+    }
+    values.update(overrides)
+    return ScoringProfile(**values)
+
+
+def _listing(title: str = "Software Engineer", **overrides: object) -> ScoringListing:
+    values: dict = {
+        "title": title,
+        "skills": frozenset({"python", "sql"}),
+        "vocab_version": core_skills.VOCAB_VERSION,
+        "lexemes": frozenset(),
+        "experience_min_years": 0,
+    }
+    values.update(overrides)
+    return ScoringListing(**values)
+
+
+def _names(listing: ScoringListing, profile: ScoringProfile) -> list[tuple[str, int]]:
+    value, breakdown = score(profile, listing, W)
+    assert breakdown.total == value
+    return [(a.name, a.points) for a in breakdown.adjustments]
+
+
+def test_seniority_costs_a_fresher_15_and_names_the_marker() -> None:
+    value, breakdown = score(_profile(experience_max_years=0), _listing("Senior Engineer"), W)
+    seniority = next(a for a in breakdown.adjustments if a.name == "seniority")
+    assert seniority.points == -15 and seniority.title_marker == "Senior"
+    assert breakdown.total == value
+
+
+def test_seniority_applies_to_an_inferred_fresher_but_not_to_a_wider_bucket() -> None:
+    inferred = _profile(inferred_level_years=0)
+    assert ("seniority", -15) in _names(_listing("Senior Engineer"), inferred)
+    assert all(n != "seniority" for n, _ in _names(_listing("Senior Engineer"), _profile()))
+    two = _profile(experience_max_years=2)
+    assert all(n != "seniority" for n, _ in _names(_listing("Senior Engineer"), two))
+
+
+def test_unstated_experience_costs_5_only_with_a_fresher_preference() -> None:
+    unstated = _listing(experience_min_years=None, job_type="full_time")
+    assert ("unstated_experience", -5) in _names(unstated, _profile(experience_max_years=1))
+    # An inferred bucket never penalises; an internship fits (level fit) instead.
+    assert _names(unstated, _profile(inferred_level_years=0)) == []
+    intern = _listing(experience_min_years=None, job_type="internship")
+    assert [n for n, _ in _names(intern, _profile(experience_max_years=0))] == ["level_fit"]
+
+
+def test_old_posting_costs_10_after_90_days_in_india() -> None:
+    today = date(2026, 12, 16)
+    # 23:00 UTC on 16 Sep is 17 Sep in India: 90 days, not old yet.
+    boundary = _listing(age_basis=datetime(2026, 9, 16, 23, 0, tzinfo=UTC))
+    assert age_days(boundary, today) == OLD_POSTING_DAYS
+    assert all(n != "old_posting" for n, _ in _names(boundary, _profile(today=today)))
+    old = _listing(age_basis=datetime(2019, 10, 1, tzinfo=UTC))
+    value, breakdown = score(_profile(today=today), old, W)
+    (penalty,) = [a for a in breakdown.adjustments if a.name == "old_posting"]
+    assert penalty.points == -10 and penalty.age_days is not None and penalty.age_days > 2000
+    # No today (an old caller): no age penalty.
+    assert all(n != "old_posting" for n, _ in _names(old, _profile()))
+
+
+def test_penalties_never_take_the_score_below_zero() -> None:
+    bare = _listing(
+        "Senior Manager",
+        skills=frozenset({"java"}),
+        experience_min_years=None,
+        age_basis=datetime(2019, 1, 1, tzinfo=UTC),
+    )
+    profile = _profile(experience_max_years=0, today=date(2026, 12, 16), role_titles=())
+    value, breakdown = score(profile, bare, W)
+    assert value >= 0 and breakdown.total == value
+
+
+@pytest.mark.parametrize(
+    ("title", "given", "expected"),
+    [
+        ("Marketing Engineer Contractor", "internship", "contract"),
+        ("Software Engineer (Contract)", None, "contract"),
+        ("Contractual Data Analyst", "full_time", "contract"),
+        ("Smart Contract Developer", None, None),
+        ("Smart Contracts Engineer", "full_time", "full_time"),
+        ("Software Engineer Intern", None, "internship"),
+        ("Apprentice", None, None),
+    ],
+)
+def test_contract_titles(title: str, given: str | None, expected: str | None) -> None:
+    assert jobtype.infer_job_type(title, given) == expected
+
+
+def test_a_manual_listing_keeps_its_type() -> None:
+    assert jobtype.infer_for_source("manual", "Contractor", "full_time") == "full_time"
+
+
+def test_city_aliases_are_one_place_for_the_same_source_rule() -> None:
+    key = "bosch|devops ci cd engineer|bengaluru"
+    assert dedupe.location_key("bangalore, India") == dedupe.location_key("Bengaluru, India")
+    assert dedupe.same_posting(
+        "smartrecruiters", key, "bangalore, India", "smartrecruiters", key, "bengaluru, India"
+    )
+    assert dedupe.location_key("New Delhi") == "delhi"
+    # Satellite towns and Secunderabad are separate places.
+    assert dedupe.location_key("Thane") == "thane"
+    assert dedupe.location_key("Secunderabad") == "secunderabad"
+    # Whole words only.
+    assert dedupe.location_key("Bangaloreans Hub") == "bangaloreans hub"
+
+
+def test_lever_dot_and_nested_o_markers_are_bullets() -> None:
+    text = normalise("Role\n. Implement SaaS connectors\no Nested item\n... and more")
+    assert text.split("\n") == [
+        "Role",
+        "• Implement SaaS connectors",
+        "• Nested item",
+        "... and more",
+    ]
+
+
+def test_resume_entries_are_cut_at_a_word_boundary() -> None:
+    from app.modules.profile.extraction import MAX_ENTRY_CHARS, bounded_entry, tidy_entries
+
+    long = "Developed a React dashboard for type-safe billing tools " * 10
+    (entry,) = tidy_entries([long])
+    assert len(entry) <= MAX_ENTRY_CHARS and entry.endswith("…")
+    assert entry[:-1].split()[-1] in long.split()
+    # An entry an older release cut mid-word at exactly 300 characters is re-cut on read.
+    stored = long[:MAX_ENTRY_CHARS]
+    assert not stored.endswith((" ", "."))
+    fixed = bounded_entry(stored)
+    assert fixed.endswith("…") and fixed[:-1].split()[-1] in long.split()
+    assert bounded_entry(fixed) == fixed
+    # A full sentence of exactly 300 characters stays.
+    sentence = "x" * (MAX_ENTRY_CHARS - 1) + "."
+    assert bounded_entry(sentence) == sentence

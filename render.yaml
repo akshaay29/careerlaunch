@@ -84,7 +84,7 @@ services:
       - key: DEFAULT_MONTHLY_CAP_USD
         value: "4.00"
       - key: APIFY_PRICE_PER_ITEM_USD
-        value: "0.001"
+        value: "0.002"
       - key: PLATFORM_MONTHLY_CAP_USD
         sync: false
       # Expiry, eviction and the quota check (Story 2.5).

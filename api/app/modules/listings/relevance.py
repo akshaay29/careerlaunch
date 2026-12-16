@@ -179,6 +179,46 @@ def is_too_senior(title: str, *, entry_level: bool = False) -> bool:
     return True
 
 
+# spec-fresher-polish: the feed's seniority rule for a Fresher-level Student. The same words
+# as ingest, but L3 is a new-grad level at large companies, so only L4 and up count.
+FEED_SENIOR_LEVEL = re.compile(
+    r"\b(ii|iii|iv|v|2|3|4|5|l[4-9]|level\s*[2-9]|grade\s*[2-9])\b(?!\s*(months?|weeks?))",
+    re.IGNORECASE,
+)
+
+
+def _without_company(title: str, company: str) -> str:
+    """``title`` with the company's own name removed ("Engineer at LeadSquared", "Associate,
+    Senior Living Co."), so a word of the name never counts as a marker."""
+    name = " ".join(company.split())
+    if len(name) < 2:
+        return title
+    words = r"\s+".join(re.escape(w) for w in name.split())
+    return re.sub(rf"(?<!\w){words}(?!\w)", " ", title, flags=re.IGNORECASE)
+
+
+def senior_marker(title: str, company: str = "") -> str | None:
+    """The seniority marker of a title for a Fresher-level Student (spec-fresher-polish), as
+    written ("Senior", "Lead", "II", "L5"), or None. The rules of :func:`is_too_senior`
+    without the source's metadata ("lead"/"leader" give way to a junior marker, other soft
+    words to "intern"; hard words and level suffixes never), with :data:`FEED_SENIOR_LEVEL`
+    for the level suffix, read on the title without the company's name."""
+    text = _without_company(title or "", company or "")
+    hard = [m for m in _SENIOR.finditer(text) if m.group(0).casefold() in HARD_SENIOR]
+    if hard:
+        return hard[0].group(0)
+    level = FEED_SENIOR_LEVEL.search(_DECIMAL.sub(" ", text))
+    if level:
+        return level.group(0)
+    soft = list(_SENIOR.finditer(text))
+    if not soft or _INTERN.search(text):
+        return None
+    words = {m.group(0).casefold() for m in soft}
+    if words <= JUNIOR_OVERRIDABLE and _JUNIOR.search(text):
+        return None
+    return soft[0].group(0)
+
+
 def _restricted(text: str) -> bool:
     hits = {m.group(0).casefold() for m in _RESTRICTED.finditer(text)} - _CASE_SENSITIVE
     return bool(hits) or bool(_UPPER_CODES.search(text))
@@ -235,4 +275,7 @@ def rejection(
     return None
 
 
-__all__ = ["INDIA_PLACES", "Rejection", "is_tech", "is_too_senior", "location_ok", "rejection"]
+__all__ = [
+    "INDIA_PLACES", "Rejection", "is_tech", "is_too_senior", "location_ok", "rejection",
+    "senior_marker",
+]

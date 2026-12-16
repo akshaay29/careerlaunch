@@ -73,7 +73,7 @@ async def test_defaults_set_the_charge_and_the_estimate(
     assert call.max_charge_usd == 0.25 and call.max_items == 100
     row = runs_db.run(outcome.run_id)
     assert row["max_charge_usd"] == Decimal("0.25")
-    assert row["estimated_cost_usd"] == Decimal("0.1000")
+    assert row["estimated_cost_usd"] == Decimal("0.2000")
 
 
 async def test_student_caps_set_the_charge(
@@ -94,7 +94,7 @@ async def test_per_run_cap_refuses(
     assert outcome.status == "refused" and outcome.error_kind == "run_cap"
     assert runner.started == []
     (row,) = runs_db.runs(owner)
-    assert row["estimated_cost_usd"] == Decimal("0.1000")
+    assert row["estimated_cost_usd"] == Decimal("0.2000")
     assert runs_db.ops("listings.provider_run_refused") == [(owner, row["id"], {"run_cap": 1})]
 
 
@@ -171,7 +171,7 @@ async def test_seed_run_skips_the_caps(
         max_charge_usd=2.0,
     )
     assert outcome.status == "running"
-    assert runs_db.run(outcome.run_id)["estimated_cost_usd"] == Decimal("1.0000")
+    assert runs_db.run(outcome.run_id)["estimated_cost_usd"] == Decimal("2.0000")
 
 
 async def test_a_student_run_cannot_raise_its_charge(

@@ -361,7 +361,7 @@ def test_no_adjustment_without_a_bucket_or_year() -> None:
     )
     assert breakdown.adjustments == []
     assert value == breakdown.total
-    assert breakdown.algo_version == ALGO_VERSION == 3
+    assert breakdown.algo_version == ALGO_VERSION == 4
 
 
 @pytest.mark.parametrize(

@@ -20,7 +20,10 @@ full-time seekers:
 * trainee, apprentice, graduate / management trainee, GET and MT never infer: in India they
   are usually permanent full-time roles;
 * a Student's own manual Listing is never retyped (:func:`infer_for_source`), and any other
-  type the source gave (``part_time``, ``contract``...) is kept.
+  type the source gave is kept.
+
+spec-fresher-polish: a title naming a contract role ("Contractor", "Contract", "Contractual",
+never "smart contract") is ``contract``, whatever the source said.
 """
 
 import re
@@ -66,9 +69,26 @@ def title_says_internship(title: str) -> bool:
     return found and levels.title_names_role(title, _STRONG)
 
 
+CONTRACT = "contract"
+# spec-fresher-polish: "Contract", "Contractor", "Contractual" in a title; never a blockchain
+# "smart contract".
+_CONTRACT = re.compile(
+    r"(?<!smart )(?<![\w-])(?:contract|contractor|contractors|contractual)(?![\w])",
+    re.IGNORECASE,
+)
+
+
+def title_says_contract(title: str) -> bool:
+    """Whether ``title`` names a contract role ("Marketing Engineer Contractor")."""
+    return bool(title) and bool(_CONTRACT.search(" ".join(title.split())))
+
+
 def infer_job_type(title: str, job_type: str | None) -> str | None:
-    """The job type to store: ``internship`` for an intern title whose source gave none or
-    said full-time; else ``job_type`` unchanged."""
+    """The job type to store: ``contract`` for a contract title, whatever the source said
+    (spec-fresher-polish: never an internship); ``internship`` for an intern title whose
+    source gave none or said full-time; else ``job_type`` unchanged."""
+    if title_says_contract(title):
+        return CONTRACT
     if job_type is not None and job_type != FULL_TIME:
         return job_type
     return INTERNSHIP if title_says_internship(title) else job_type

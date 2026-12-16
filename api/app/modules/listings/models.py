@@ -91,6 +91,9 @@ class Listing(Base):
     # listing detail only.
     description: Mapped[str | None] = deferred(mapped_column(Text))
     description_trimmed: Mapped[bool | None] = deferred(mapped_column(Boolean))
+    # spec-fresher-polish (0026): the title carries a seniority marker
+    # (``relevance.senior_marker``); NULL = not computed yet (read as not senior).
+    senior_title: Mapped[bool | None] = mapped_column(Boolean)
 
 
 class ProviderRun(Base):

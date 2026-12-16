@@ -218,7 +218,30 @@ def tidy_entries(entries: list[str]) -> list[str]:
             out[-1] = _joined(out[-1], text)
         else:
             out.append(text)
-    return [entry[:MAX_ENTRY_CHARS].rstrip() for entry in out[:MAX_SECTION_ENTRIES]]
+    return [bounded_entry(entry) for entry in out[:MAX_SECTION_ENTRIES]]
+
+
+ELLIPSIS = "…"
+# A cut looks this far back for a word boundary before cutting inside a word.
+_CUT_LOOKBACK = 60
+_SENTENCE_END = (".", "!", "?", ")", ELLIPSIS)
+
+
+def bounded_entry(entry: str) -> str:
+    """At most ``MAX_ENTRY_CHARS`` characters, cut at a word boundary with "…"
+    (spec-fresher-polish: never "Developed a Re"). An entry stored by an older release was cut
+    at exactly ``MAX_ENTRY_CHARS``, maybe mid-word: one of that length that does not end a
+    sentence is re-cut the same way. Idempotent."""
+    text = entry.rstrip()
+    if len(text) < MAX_ENTRY_CHARS or (
+        len(text) == MAX_ENTRY_CHARS and text.endswith(_SENTENCE_END)
+    ):
+        return text
+    head = text[: MAX_ENTRY_CHARS - 1]
+    space = max(head.rfind(" "), head.rfind("\n"))
+    if space >= len(head) - _CUT_LOOKBACK:
+        head = head[:space]
+    return head.rstrip(" ,;:-–—\n") + ELLIPSIS
 
 
 class ParserFailed(Exception):
@@ -364,7 +387,7 @@ def _entries(lines: list[str]) -> list[str]:
     out: list[str] = []
     for entry in entries[:MAX_SECTION_ENTRIES]:
         text = "\n".join(entry)
-        out.append(text[:MAX_ENTRY_CHARS].rstrip())
+        out.append(bounded_entry(text))
     return out
 
 

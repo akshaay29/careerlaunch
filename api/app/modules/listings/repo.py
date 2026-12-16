@@ -75,7 +75,8 @@ _AUTH = (
 _DEADLINE = "COALESCE(EXCLUDED.deadline, l.deadline)"
 # spec-feed-quality: the refinement rules an ingest applies (internship from the title, the
 # fingerprint); a row with an older or no version is the quality backfill's to do.
-QUALITY_VERSION = 1
+# 2 (spec-fresher-polish): contract titles, the seniority marker (``senior_title``).
+QUALITY_VERSION = 2
 # The experience pair (spec-experience-and-batch-filter) is replaced as a pair, from a scrape
 # with a description or one whose title alone gave a value; a thinner scrape keeps it.
 _LEVELS_FRESH = (
@@ -89,7 +90,7 @@ _UPSERT = text(
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
         experience_min_years, experience_max_years, eligible_batches, levels_source,
-        quality_version, description, description_trimmed
+        quality_version, description, description_trimmed, senior_title
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -110,7 +111,8 @@ _UPSERT = text(
         'ingest',
         {QUALITY_VERSION},
         CAST(:kept_description AS text),
-        CAST(:description_trimmed AS boolean)
+        CAST(:description_trimmed AS boolean),
+        CAST(:senior_title AS boolean)
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -158,6 +160,8 @@ _UPSERT = text(
                              THEN 'ingest' ELSE l.levels_source END,
         -- The job type and fingerprint were just written by this release's rules.
         quality_version = CASE WHEN {_AUTH} THEN {QUALITY_VERSION} ELSE l.quality_version END,
+        -- spec-fresher-polish: read from the title just written.
+        senior_title = CASE WHEN {_AUTH} THEN EXCLUDED.senior_title ELSE l.senior_title END,
         -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
         description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
                            THEN EXCLUDED.description ELSE l.description END,
@@ -212,6 +216,7 @@ async def upsert_listing(
     eligible_batches: Sequence[int] = (),
     kept_description: str | None = None,
     description_trimmed: bool | None = None,
+    senior_title: bool | None = None,
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
     visibility after the write. ``eligible_batches`` empty is stored as NULL.
@@ -245,6 +250,7 @@ async def upsert_listing(
                 "description_trimmed": (
                     None if kept_description is None else bool(description_trimmed)
                 ),
+                "senior_title": senior_title,
                 # A deadline is a day in India (spec-feed-ux): compare with today in IST.
                 "today": local_day(None),
             },
@@ -568,10 +574,10 @@ async def visible_facts(
 
 async def get_visible_scoring_input(
     session: AsyncSession, actor_id: uuid.UUID, listing_id: uuid.UUID
-) -> tuple[str, list[str], str, list[str], int | None, list[int], str | None] | None:
+) -> tuple[Any, ...] | None:
     """``(title, skills, vocab_version, search_doc lexemes, experience_min_years,
-    eligible_batches, job_type)`` of one Listing visible to ``actor_id`` and not expired;
-    None otherwise."""
+    eligible_batches, job_type, company, age_basis)`` of one Listing visible to ``actor_id``
+    and not expired; None otherwise."""
     stmt = select(*_scoring_columns()[1:]).where(
         Listing.id == listing_id, _visible_to(actor_id), Listing.expired_at.is_(None)
     )
@@ -582,9 +588,11 @@ async def get_visible_scoring_input(
 
 
 # ``(id, title, skills, vocab_version, lexemes, experience_min_years, eligible_batches,
-# job_type)``
+# job_type, company, age_basis)``; ``age_basis`` is ``posted_at``, else ``first_seen_at``
+# (spec-fresher-polish).
 ScoringRow = tuple[
-    uuid.UUID, str, list[str], str, list[str], int | None, list[int], str | None
+    uuid.UUID, str, list[str], str, list[str], int | None, list[int], str | None, str,
+    datetime | None,
 ]
 
 
@@ -598,13 +606,15 @@ def _scoring_columns() -> tuple[Any, ...]:
         Listing.experience_min_years,
         Listing.eligible_batches,
         Listing.job_type,
+        Listing.company,
+        func.coalesce(Listing.posted_at, Listing.first_seen_at).label("age_basis"),
     )
 
 
 def _scoring_row(row: Any) -> ScoringRow:
     return (
         row[0], row[1] or "", list(row[2] or []), row[3], list(row[4] or []), row[5],
-        list(row[6] or []), row[7],
+        list(row[6] or []), row[7], row[8] or "", row[9],
     )  # fmt: skip
 
 
@@ -1780,8 +1790,9 @@ async def has_pending_levels(session: AsyncSession) -> bool:
 
 @dataclass(frozen=True)
 class QualityRow:
-    """One Listing for the quality backfill (spec-feed-quality): what the job type and the
-    fingerprint are computed from, and their current values."""
+    """One Listing for the quality backfill (spec-feed-quality): what the job type, the
+    fingerprint and (spec-fresher-polish) the seniority marker are computed from, and their
+    current values."""
 
     id: uuid.UUID
     source: str
@@ -1796,14 +1807,15 @@ class QualityRow:
 async def quality_rows(
     session: AsyncSession, *, after: uuid.UUID | None, limit: int
 ) -> list[QualityRow]:
-    """The next ``limit`` Listings never refined (``quality_version`` NULL) by id after
-    ``after`` (expired ones too: one seen again comes back refined)."""
+    """The next ``limit`` Listings not refined by today's rules (``quality_version`` NULL or
+    older than :data:`QUALITY_VERSION`) by id after ``after`` (expired ones too: one seen
+    again comes back refined)."""
     stmt = (
         select(
             Listing.id, Listing.source, Listing.title, Listing.company, Listing.location,
             Listing.job_type, Listing.fingerprint, Listing.visibility_owner_id,
         )
-        .where(Listing.quality_version.is_(None), Listing.id > (after or uuid.UUID(int=0)))
+        .where(_quality_pending(), Listing.id > (after or uuid.UUID(int=0)))
         .order_by(Listing.id)
         .limit(limit)
     )  # fmt: skip
@@ -1817,26 +1829,35 @@ async def quality_rows(
     ]  # fmt: skip
 
 
-# One UPDATE ... FROM per batch: the values arrive as three parallel arrays (unnest is the
+def _quality_pending() -> Any:
+    """A row today's refinement rules have not written (the partial index's predicate,
+    migration 0026)."""
+    return or_(Listing.quality_version.is_(None), Listing.quality_version < QUALITY_VERSION)
+
+
+# One UPDATE ... FROM per batch: the values arrive as parallel arrays (unnest is the
 # bind-parameter form of a VALUES list).
 _SET_QUALITY = text(
     f"""
     UPDATE listings AS l
     SET job_type = v.job_type,
         fingerprint = COALESCE(v.fingerprint, l.fingerprint),
+        senior_title = v.senior_title,
         quality_version = {QUALITY_VERSION}
     FROM unnest(CAST(:ids AS uuid[]), CAST(:job_types AS text[]),
-                CAST(:fingerprints AS text[])) AS v(id, job_type, fingerprint)
-    WHERE l.id = v.id AND l.quality_version IS NULL
+                CAST(:fingerprints AS text[]), CAST(:senior_titles AS boolean[]))
+         AS v(id, job_type, fingerprint, senior_title)
+    WHERE l.id = v.id
+      AND (l.quality_version IS NULL OR l.quality_version < {QUALITY_VERSION})
     RETURNING l.id
     """
 )
 
 
 async def set_quality(session: AsyncSession, values: Sequence[dict[str, Any]]) -> set[uuid.UUID]:
-    """Write each ``{id, job_type, fingerprint}`` in one statement (a None fingerprint keeps
-    the stored one) and mark the rows refined; a row an ingest has refined since it was read
-    is left alone. Returns the ids written."""
+    """Write each ``{id, job_type, fingerprint, senior_title}`` in one statement (a None
+    fingerprint keeps the stored one) and mark the rows refined; a row an ingest has refined
+    since it was read is left alone. Returns the ids written."""
     if not values:
         return set()
     rows = await session.execute(
@@ -1845,14 +1866,18 @@ async def set_quality(session: AsyncSession, values: Sequence[dict[str, Any]]) -
             "ids": [v["id"] for v in values],
             "job_types": [v["job_type"] for v in values],
             "fingerprints": [v["fingerprint"] for v in values],
+            "senior_titles": [v["senior_title"] for v in values],
         },
     )
     return set(rows.scalars())
 
 
-_PENDING_QUALITY = text("SELECT EXISTS (SELECT 1 FROM listings WHERE quality_version IS NULL)")
+_PENDING_QUALITY = text(
+    "SELECT EXISTS (SELECT 1 FROM listings "
+    f"WHERE quality_version IS NULL OR quality_version < {QUALITY_VERSION})"
+)
 
 
 async def has_pending_quality(session: AsyncSession) -> bool:
-    """Whether any Listing has never been refined (the quality sweep's question)."""
+    """Whether any Listing is not refined by today's rules (the quality sweep's question)."""
     return bool((await session.execute(_PENDING_QUALITY)).scalar_one())
