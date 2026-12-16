@@ -166,6 +166,15 @@ let visitRecorded = false;
 // returning to a value) does not ask for them again. Cleared when the scores or the threshold
 // may have changed (Refresh, a threshold save, Try again).
 const facetCache = new Map<string, FeedFacets>();
+// Bumped whenever the counts may have changed (a hidden card, Refresh, a threshold save): a
+// count request started before then neither fills the cache nor reaches the screen.
+let facetEpoch = 0;
+
+/** Forgets every cached count and outdates count requests still running. */
+function resetFacets() {
+  facetEpoch += 1;
+  facetCache.clear();
+}
 
 /** A feed page, without counts (spec-fresher-polish: they come next, see {@link fetchFacets});
  * a first page for `query` (its `feedSearch` string) shows counts already cached. */
@@ -212,11 +221,13 @@ async function fetchFacets(
   controls: FeedControls,
   query: string,
 ): Promise<{ facets: FeedFacets; approximate: boolean } | null> {
+  const epoch = facetEpoch;
   const cached = facetCache.get(query);
   if (cached) return { facets: cached, approximate: false };
   try {
     const { data } = await getFeed({ query: facetsQuery(controls) });
-    if (!data?.facets) return null;
+    // Outdated meanwhile (a hidden card, Refresh): dropped, never cached.
+    if (!data?.facets || epoch !== facetEpoch) return null;
     const approximate = data.facets_approximate ?? false;
     if (!approximate) facetCache.set(query, data.facets);
     return { facets: data.facets, approximate };
@@ -1240,7 +1251,7 @@ export function FeedView({ controls }: { controls: FeedControls }) {
       generation.current += 1;
       const mine = generation.current;
       // Scores or the threshold may have changed: count again.
-      facetCache.clear();
+      resetFacets();
       return fetchFeed(controlsFromSearch(query), undefined, query).then((next) =>
         showFirst(next, query, mine),
       );
@@ -1279,15 +1290,25 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     router.replace(feedHref(next), { scroll: false });
   }
 
-  /** "Not interested": the card leaves at once (its counts are fetched again with the next
-   * first page; Undo reloads it). */
+  /** "Not interested": the card leaves at once and the counts are fetched again for the
+   * current controls (Undo reloads the first page). */
   function hideCard(listingId: string) {
-    facetCache.clear();
+    resetFacets();
     setLoad((prev) =>
       prev.kind === "ok"
         ? { ...prev, items: prev.items.filter((entry) => entry.id !== listingId) }
         : prev,
     );
+    const query = latestSearch.current;
+    const mine = generation.current;
+    void fetchFacets(controlsFromSearch(query), query).then((found) => {
+      if (!found || !mounted.current || generation.current !== mine) return;
+      setLoad((prev) =>
+        prev.kind === "ok"
+          ? { ...prev, facets: found.facets, facetsApproximate: found.approximate }
+          : prev,
+      );
+    });
   }
 
   /** Reloads the first page (Try again, Refresh, or a feed that changed under Load more). */
