@@ -22,6 +22,7 @@ import {
   hitLimitNote,
   lastRunLine,
   monthlyEstimate,
+  onlyNewJobsPaid,
   refusalMessage,
   usd,
   withSource,
@@ -193,7 +194,8 @@ export function PersonalSourcesManager() {
       <div className="flex flex-col gap-1 text-sm" data-testid="personal-sources-estimate">
         <p>
           Estimated cost of the sources you turned on:{" "}
-          <span className="font-medium">at most about {usd(estimate)} a month</span> (usually less: only new jobs are paid for).
+          <span className="font-medium">at most about {usd(estimate)} a month</span>
+          {onlyNewJobsPaid(load.sources) ? " (usually less: only new jobs are paid for)." : "."}
         </p>
         <p
           className={monthlyCap !== null && estimate > monthlyCap ? "text-warning" : "text-muted-foreground"}
