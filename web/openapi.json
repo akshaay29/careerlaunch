@@ -1472,6 +1472,7 @@
           "listings"
         ],
         "summary": "Get Listing",
+        "description": "One Listing you can see, with its stored description (``description`` null = not\nsaved yet; open the source).",
         "operationId": "getListing",
         "security": [
           {
@@ -1496,7 +1497,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ListingOut"
+                  "$ref": "#/components/schemas/ListingDetail"
                 }
               }
             }
@@ -1782,7 +1783,7 @@
           "matching"
         ],
         "summary": "Get Feed",
-        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).",
+        "description": "My Listings ranked by Match Score, best first. Only Listings I can see that have not\nexpired; those under my threshold only with ``show_below_threshold``. Before my scores are\nstored, my top matches are scored now (``provisional``).\n\nFilters (both ``ready`` and ``provisional``): ``job_type`` (repeatable, any of; a Listing\nwith no job type matches only when none is given), ``location`` (a case-insensitive\nsubstring of the location; surrounding whitespace is ignored, blank or with control\ncharacters is a 422) and ``remote`` (a heuristic: the location or title mentions\n\"remote\", \"work from home\", \"work-from-home\" or \"WFH\"), and ``source`` (repeatable, any of; a Source id such as\n``linkedin``, ``greenhouse`` or ``himalayas``, see ``GET /listings/sources``; an unknown\none is a 422). ``sort``: ``score`` (best first) or ``newest`` (newest\n``posted_at`` first, then newest ``first_seen_at``). A cursor only works with the sort it\ncame from.\n\nExperience and batch (each defaults to my Preferences when left out; ``level_filter``\nsays what was applied): ``experience`` ``0`` (Fresher) to ``3`` keeps Listings asking\nfor at most that many years plus those that state none, ``any`` turns it off;\n``hide_unstated_experience`` hides Listings that state no experience;\n``batch_filter`` hides Listings whose graduation batches leave out my graduation year\n(Preferences ``batch_year``; Listings that name no batch stay).\n\n\"New since your last visit\": ``record_visit`` (send it once per page load, not on\nrefetches; ignored with a cursor) records this visit. A visit more than 30 minutes\nafter the previous one starts a new session whose baseline ``new_since`` is the\nprevious visit; within a session it stays, and the first visit ever sees nothing as\nnew. No visit is recorded until I have stored scores (a provisional feed keeps the\nbaseline). A card is new when it was first seen, or first scored for me, after\n``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``\nkeeps the first page's baseline. ``include_facets`` (first page only) adds the filter\ncounts (``facets``; ``facets_approximate`` in the provisional state).",
         "operationId": "getFeed",
         "security": [
           {
@@ -1968,6 +1969,36 @@
                 }
               ],
               "title": "Batch Filter"
+            }
+          },
+          {
+            "name": "new_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "New Only"
+            }
+          },
+          {
+            "name": "include_facets",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Include Facets"
+            }
+          },
+          {
+            "name": "record_visit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Record Visit"
             }
           }
         ],
@@ -3536,6 +3567,33 @@
           },
           "level_filter": {
             "$ref": "#/components/schemas/FeedLevelFilter"
+          },
+          "new_since": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New Since"
+          },
+          "facets": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FeedFacets"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "facets_approximate": {
+            "type": "boolean",
+            "title": "Facets Approximate",
+            "default": false
           }
         },
         "type": "object",
@@ -3551,6 +3609,119 @@
         ],
         "title": "Feed",
         "description": "My Listings ranked by Match Score, best first (ties: newest ``posted_at``, then newest\n``first_seen_at``).\n\n``state``:\n\n* ``ready``: from my stored scores. Pass ``next_cursor`` as ``cursor`` for the next page\n  (null = done).\n* ``provisional``: no stored scores yet; my top candidates were scored just now (one page,\n  ``next_cursor`` null), from the newest Listings. Stored scores are being prepared.\n* ``setup_needed``: no skills and no job Preferences yet, so nothing can be ranked\n  (``items`` is empty).\n\n``threshold``: my Preferences threshold (60 by default). Listings below it are left out\nunless ``show_below_threshold``. ``hidden_below_threshold_count``: with the toggle off,\nhow many Listings I could see here (matching the filters) score below the threshold; 0\nwith the toggle on. It is counted on the first page only: a page fetched with a\n``cursor`` returns 0 (keep the first page's count). It is never bounded by ``limit``.\n``hidden_below_threshold``: that count is above 0. ``hidden_below_threshold_capped``:\nthe count is a lower bound (\"at least\"): a ``provisional`` feed scores only my newest\ncandidates on request and there were more (false when the count is 0); always false for\n``ready``.\n\nWith ``sort=newest`` the items are newest first instead (``posted_at``, then\n``first_seen_at``)."
+      },
+      "FeedExperienceCounts": {
+        "properties": {
+          "any": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Any"
+          },
+          "fresher": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fresher",
+            "description": "experience=0"
+          },
+          "up_to_1": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Up To 1",
+            "description": "experience=1"
+          },
+          "up_to_2": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Up To 2",
+            "description": "experience=2"
+          },
+          "up_to_3": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Up To 3",
+            "description": "experience=3"
+          }
+        },
+        "type": "object",
+        "required": [
+          "any",
+          "fresher",
+          "up_to_1",
+          "up_to_2",
+          "up_to_3"
+        ],
+        "title": "FeedExperienceCounts"
+      },
+      "FeedFacets": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total"
+          },
+          "source_kinds": {
+            "$ref": "#/components/schemas/FeedSourceKindCounts"
+          },
+          "job_types": {
+            "$ref": "#/components/schemas/FeedJobTypeCounts"
+          },
+          "experience": {
+            "$ref": "#/components/schemas/FeedExperienceCounts"
+          },
+          "remote": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Remote"
+          },
+          "stated": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Stated"
+          },
+          "batch": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch"
+          },
+          "batch_named": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Batch Named"
+          },
+          "new": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "source_kinds",
+          "job_types",
+          "experience",
+          "remote",
+          "stated",
+          "batch",
+          "batch_named",
+          "new"
+        ],
+        "title": "FeedFacets",
+        "description": "How many cards each filter control would give (spec-feed-ux). Every count keeps all\nthe OTHER active filters, the threshold rule (or ``show_below_threshold``) and the\nduplicate collapse exactly as the cards do, and changes only that one control:\n\n* ``source_kinds`` and ``job_types`` (multi-select, what a click gives): for a value\n  that is off, my current selection plus that value (with no selection, that value\n  alone); for a value that is on, its own cards within the selection. Kinds: ``ats``\n  = company career sites, ``aggregator`` = remote job boards, ``linkedin``;\n* ``experience``: that experience bucket;\n* ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my\n  batch; null without a graduation year), ``new`` (only Listings new since my last\n  visit; null before my first visit): with that toggle on;\n* ``batch_named``: current cards (batch toggle off) that name a graduation batch (the\n  batch toggle can only hide those; 0 = it changes nothing);\n* ``total``: the cards of the current filters.\n\nA control with a count of 0 can match nothing for me right now."
       },
       "FeedItem": {
         "properties": {
@@ -3691,6 +3862,18 @@
           "below_threshold": {
             "type": "boolean",
             "title": "Below Threshold"
+          },
+          "first_scored_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Scored At"
           }
         },
         "type": "object",
@@ -3712,6 +3895,26 @@
         ],
         "title": "FeedItem",
         "description": "One Listing of the ranked feed with its Match Score (0-100). ``below_threshold``: the\nscore is under the Student's threshold (only shown with ``show_below_threshold``). Every\ntext field is scraped, untrusted text: render it as plain text."
+      },
+      "FeedJobTypeCounts": {
+        "properties": {
+          "internship": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Internship"
+          },
+          "full_time": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Full Time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "internship",
+          "full_time"
+        ],
+        "title": "FeedJobTypeCounts"
       },
       "FeedLevelFilter": {
         "properties": {
@@ -3758,6 +3961,32 @@
         "title": "FeedLevelFilter",
         "description": "The experience and batch filters this feed applied: my Preferences, with the\nrequest's ``experience``, ``hide_unstated_experience`` and ``batch_filter`` on top.\n``experience_max_years``: the bucket (0 = Fresher, up to 3; null = Any).\n``batch_year``: my graduation year from Preferences; ``batch_filter`` does nothing\nwithout one."
       },
+      "FeedSourceKindCounts": {
+        "properties": {
+          "ats": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Ats"
+          },
+          "aggregator": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Aggregator"
+          },
+          "linkedin": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Linkedin"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ats",
+          "aggregator",
+          "linkedin"
+        ],
+        "title": "FeedSourceKindCounts"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -3784,6 +4013,182 @@
           "status"
         ],
         "title": "Health"
+      },
+      "ListingDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "company": {
+            "type": "string",
+            "title": "Company"
+          },
+          "location": {
+            "type": "string",
+            "title": "Location"
+          },
+          "job_type": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "internship",
+                  "full_time"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Job Type"
+          },
+          "posted_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Posted At"
+          },
+          "deadline": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deadline"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "attribution_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribution Url"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "source_label": {
+            "type": "string",
+            "title": "Source Label"
+          },
+          "skills": {
+            "items": {
+              "$ref": "#/components/schemas/ListingSkill"
+            },
+            "type": "array",
+            "title": "Skills"
+          },
+          "first_seen_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "First Seen At"
+          },
+          "experience_min_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Min Years"
+          },
+          "experience_max_years": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experience Max Years"
+          },
+          "eligible_batches": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Eligible Batches",
+            "default": []
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "description_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "full",
+                  "trimmed",
+                  "excerpt"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "company",
+          "location",
+          "job_type",
+          "posted_at",
+          "deadline",
+          "url",
+          "source",
+          "source_label",
+          "skills",
+          "first_seen_at"
+        ],
+        "title": "ListingDetail",
+        "description": "One Listing for its own page (spec-feed-ux): ``ListingOut`` plus the stored\ndescription, untrusted plain text (render as text: paragraphs split on blank lines,\n``• `` lines are list items). ``description`` null = not saved yet (collected before\nv1.0.12 or the source gave none): link to the source instead. ``description_kind``:\n``full`` (the source's whole text), ``trimmed`` (cut to fit, the requirements kept\nfirst), ``excerpt`` (a short excerpt only, e.g. LinkedIn, whose terms do not allow\ncopying the whole text); null with no description."
       },
       "ListingList": {
         "properties": {

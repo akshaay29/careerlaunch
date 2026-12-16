@@ -118,9 +118,10 @@ test.describe("feed sources", () => {
     const careers = page.getByTestId("feed-source-careers");
     const boards = page.getByTestId("feed-source-boards");
     const linkedin = page.getByTestId("feed-source-linkedin");
-    await expect(careers).toHaveText("Company sites");
-    await expect(boards).toHaveText("Remote job boards");
-    await expect(linkedin).toHaveText("LinkedIn");
+    // spec-feed-ux: each chip shows how many cards it would give.
+    await expect(careers).toHaveText(/^Company sites \(\d+\)$/);
+    await expect(boards).toHaveText(/^Remote job boards \(\d+\)$/);
+    await expect(linkedin).toHaveText(/^LinkedIn \(\d+\)$/);
     for (const chip of [careers, boards, linkedin]) await expect(chip).toHaveAttribute("aria-pressed", "false");
 
     const counts: string[] = [];
@@ -137,7 +138,19 @@ test.describe("feed sources", () => {
 
     // Remote job boards instead: the aggregator's line is a followed link back to its job page.
     await refetch(page, () => careers.click());
-    await refetch(page, () => boards.click());
+    if ((await boards.getAttribute("aria-disabled")) === "true") {
+      // spec-feed-ux: nothing would match, so the chip is disabled with a reason ...
+      await expect(boards).toHaveText("Remote job boards (0)");
+      await expect(boards).toHaveAttribute("title", "No jobs from remote job boards in your feed yet");
+      counts.push("boards disabled (0)");
+      // ... but an active chip never is: the URL still selects it.
+      await page.goto("/feed?below=1&src=boards&exp=any&unstated=show&batch=off");
+      await feedReady(page);
+      await expect(boards).toHaveAttribute("aria-pressed", "true");
+      await expect(boards).not.toHaveAttribute("aria-disabled", "true");
+    } else {
+      await refetch(page, () => boards.click());
+    }
     await expect(page).toHaveURL(/[?&]src=boards/);
     await expect(page).not.toHaveURL(/src=careers/);
     lines = await sourceLines(page);
@@ -265,6 +278,20 @@ test.describe("feed level filters and badges", () => {
     }
     await expect(page.getByText(`Only my batch (${prefs.batch_year})`)).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-checked", "false");
+    if (await toggle.isDisabled()) {
+      // spec-feed-ux: no card names a graduation batch, so the toggle could change nothing:
+      // it is disabled, and its label says why.
+      await expect(page.getByText("No job in your feed names a graduation batch yet")).toHaveCount(1);
+      test.info().annotations.push({ type: "note", description: "Batch toggle disabled: no card names a batch" });
+      // An active toggle is never disabled: the URL can still turn it on (and off).
+      await page.goto("/feed?below=1&exp=any&unstated=show&batch=on");
+      await feedReady(page);
+      await expect(toggle).toBeEnabled();
+      await expect(toggle).toHaveAttribute("aria-checked", "true");
+      await refetch(page, () => toggle.click());
+      await expect(page).toHaveURL(/[?&]batch=off/);
+      return;
+    }
     await refetch(page, () => toggle.click());
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     await expect(page).toHaveURL(/[?&]batch=on/);

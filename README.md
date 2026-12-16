@@ -296,8 +296,11 @@ Supabase dashboard → Authentication:
   `linkedin` and `manual`) and `app.listings` (global, no `owner_id`, unique on
   `(source, source_job_id)`). A pool Listing keeps only title, company, location, job type,
   posted date, deadline, source URL, skills (with `vocab_version`) and `search_doc` (a
-  weighted tsvector: title A, company B, skill labels C, description D). **No column holds the
-  description**: it reaches Postgres only as a bind parameter of `to_tsvector`, then is gone.
+  weighted tsvector: title A, company B, skill labels C, description D). The full
+  description reaches Postgres only as a bind parameter of `to_tsvector`. Since v1.0.12
+  (spec-feed-ux) a **bounded display text** is kept in `description` (plain text, at most
+  2,500 characters, requirements section first when cut; LinkedIn keeps a 500-character
+  excerpt only, since its terms forbid copying its content) and shown on the listing page.
 - **Source seam:** `app/ports/source_adapter.py` defines `ListingDraft` (validated: stripped,
   length-capped text; `http(s)` URLs only), `SourceQuery` and the `SourceAdapter` protocol.
   The in-memory fake is `tests/fakes/source_adapter.py`.
@@ -407,7 +410,7 @@ Supabase dashboard → Authentication:
   `failed`/`timeout` and aborted at Apify (best effort). On SUCCEEDED it fetches at most `max_items` items, maps them
   (`adapters/apify/linkedin_source.py`; bad items are counted as `rejected`) and ingests them
   through the Story 2.1 pipeline (`ingest_drafts`: pool or private per `pool_contribution`
-  consent, descriptions discarded), then records the cost (`cost_usd`), the counts and
+  consent; only a 500-character excerpt of each description is kept, spec-feed-ux), then records the cost (`cost_usd`), the counts and
   `succeeded` plus a `listings.provider_run_succeeded` ops event. FAILED/ABORTED/TIMED-OUT is
   recorded as `failed` with its cost and never re-run. A transient Apify error raises, so the
   job's retry policy backs off. Counts satisfy `items = ingested + rejected + duplicates +
@@ -547,7 +550,7 @@ layer if it raises.
 | --- | --- |
 | `listings.expire` | Marks a Listing expired (`expired_at = now()`; browse and detail hide it) when its `deadline` is before today, or when it is a `linkedin` Listing last seen more than `LISTING_UNSEEN_DAYS` (14, at least 7) days ago **and** at least `LISTING_UNSEEN_RUNS` (3) succeeded provider runs have finished since. With too few completed runs nothing expires by unseen, so an idle pool never empties itself. `manual` Listings never expire by unseen. |
 | `listings.purge` | Deletes Listings expired longer than `LISTING_PURGE_GRACE_DAYS` (30) ago. Never a pinned Listing (`pin_count > 0`). |
-| `listings.evict` | When active (not expired) Listings exceed `LISTING_POOL_CAP` (30000), deletes the excess: lowest `relevance`, then oldest `last_seen_at`. Only unpinned rows, taken with `FOR UPDATE SKIP LOCKED`; a pinned Listing is never removed, even when the cap cannot be reached. |
+| `listings.evict` | When active (not expired) Listings exceed `LISTING_POOL_CAP` (20000; see spec-feed-ux for the storage arithmetic), deletes the excess: lowest `relevance`, then oldest `last_seen_at`. Only unpinned rows, taken with `FOR UPDATE SKIP LOCKED`; a pinned Listing is never removed, even when the cap cannot be reached. |
 | `listings.quota_check` | Reads `pg_database_size`; at or above `DB_QUOTA_ALERT_PERCENT` (80) percent of `DB_QUOTA_BYTES` (500 MiB) it records a `listings.quota_alert` ops event (`used_mb`, `quota_mb`, `percent`) and logs a warning. Watch `ops_events` for it. |
 
 Every foreign key into `app.listings` must be `ON DELETE CASCADE` or `SET NULL` (a convention
@@ -647,7 +650,8 @@ not the whole pool). `/listings?q=...` runs the same search in the web app.
 - **Backfill:** rows stored before 0023 have `levels_source` NULL. A global hourly
   `listings.levels_sweep` schedule (migration 0023, first due two hours after it, so the old
   release never runs it) enqueues `listings.backfill_levels` while such rows exist and no
-  backfill is active. Pool Listings keep no description (AD-7), so the backfill rebuilds an
+  backfill is active. Pool Listings stored before 0025 keep no description (AD-7; since
+  spec-feed-ux a bounded one is kept, filled on the next collection), so the backfill rebuilds an
   approximate word stream from the description lexemes (weight D) of `search_doc` and reads
   numbers only there (the largest stated minimum; no description markers, since negations are
   lost; no batches); a Listing with a private description reads that in full. It works in

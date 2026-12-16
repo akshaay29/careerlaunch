@@ -16,6 +16,7 @@ import { type CSSProperties, type Ref, useCallback, useEffect, useId, useRef, us
 
 import {
   type Feed,
+  type FeedFacets,
   type FeedItem,
   type FeedLevelFilter,
   getFeed,
@@ -34,6 +35,16 @@ import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import {
+  Sheet,
+  SheetBody,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
 import { SkeletonList } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { Spinner } from "@/components/ui/spinner";
@@ -63,7 +74,7 @@ import {
   feedEmptyMessage,
   feedHref,
   feedNotice,
-  feedQuery,
+  feedPageQuery,
   feedSearch,
   hasActiveFilters,
   hiddenNotice,
@@ -83,6 +94,24 @@ import {
   batchToggleLabel,
   levelFilterActive,
 } from "@/lib/levels";
+import {
+  BATCH_REASON,
+  NEW_ONLY_LABEL,
+  NEW_REASON,
+  REMOTE_REASON,
+  STATED_REASON,
+  activeFilterCount,
+  batchDead,
+  experienceCount,
+  filtersButtonLabel,
+  isDead,
+  jobTypeCount,
+  jobTypeReason,
+  sourceGroupCount,
+  sourceReason,
+  withCount,
+} from "@/lib/feed-facets";
+import { newSinceMessage } from "@/lib/listing-age";
 import { SETTINGS_PREFERENCES_PATH, thresholdPayload } from "@/lib/preferences";
 import {
   APIFY_BANNER_DISMISSED_KEY,
@@ -104,6 +133,11 @@ type Loaded = {
   next: string | null;
   /** The experience and batch filters the API applied (Preferences plus overrides). */
   level: FeedLevelFilter;
+  /** spec-feed-ux: the counts per control (first page), and the "new since" baseline. */
+  facets: FeedFacets | null;
+  /** The counts come from a provisional scoring: hints only ("~12"), nothing disabled. */
+  facetsApproximate: boolean;
+  newSince: string | null;
 };
 
 type Load =
@@ -112,10 +146,31 @@ type Load =
   | { kind: "signed-out" }
   | { kind: "error"; message: string };
 
-async function fetchFeed(controls: FeedControls, cursor?: string): Promise<Load> {
+// spec-feed-ux: one visit per page load (a full document load), never on a refetch (filters,
+// sort, the location debounce, Back to the feed, Refresh): module state lives as long as the
+// document does.
+let visitRecorded = false;
+// The ready feed's counts per first-page query (a `feedSearch` string) in this page load: a
+// refetch of a query already counted (Back, a chip toggled off again, the location box
+// returning to a value) does not ask for them again. Cleared when the scores or the threshold
+// may have changed (Refresh, a threshold save, Try again).
+const facetCache = new Map<string, FeedFacets>();
+
+/** A feed page. A first page for `query` (its `feedSearch` string) reuses cached counts. */
+async function fetchFeed(controls: FeedControls, cursor?: string, query?: string): Promise<Load> {
+  const first = !cursor;
+  const cached = first && query !== undefined ? facetCache.get(query) : undefined;
+  const recordVisit = first && !visitRecorded;
+  if (recordVisit) visitRecorded = true;
   try {
-    const { data, response } = await getFeed({ query: feedQuery(controls, cursor) });
+    const { data, response } = await getFeed({
+      query: feedPageQuery(controls, cursor, { recordVisit, facets: cached === undefined }),
+    });
     if (data) {
+      const approximate = data.facets_approximate ?? false;
+      if (first && query !== undefined && data.facets && !approximate) {
+        facetCache.set(query, data.facets);
+      }
       return {
         kind: "ok",
         state: data.state,
@@ -126,6 +181,9 @@ async function fetchFeed(controls: FeedControls, cursor?: string): Promise<Load>
         items: data.items,
         next: data.next_cursor,
         level: data.level_filter,
+        facets: data.facets ?? cached ?? null,
+        facetsApproximate: approximate,
+        newSince: data.new_since ?? null,
       };
     }
     if (response?.status === 401) return { kind: "signed-out" };
@@ -337,28 +395,458 @@ function ThresholdBar({
   );
 }
 
+/** How a group of controls shows its counts: `hintsOnly` never disables a control (the phone
+ * sheet, whose staged changes the counts do not follow; the provisional feed), `approximate`
+ * marks the counts "~12" (the provisional feed). */
+type CountMode = { hintsOnly: boolean; approximate: boolean };
+const EXACT_COUNTS: CountMode = { hintsOnly: false, approximate: false };
+
+/** A chip with its count; with nothing to match (and off) it is disabled with a reason
+ * (`aria-disabled`, so it stays focusable and its reason is read out and shown on hover),
+ * unless the counts are hints only. */
+function FacetChip({
+  label,
+  on,
+  count,
+  reason,
+  onToggle,
+  testId,
+  mode = EXACT_COUNTS,
+}: {
+  label: string;
+  on: boolean;
+  count: number | null;
+  reason: string;
+  onToggle: () => void;
+  testId: string;
+  mode?: CountMode;
+}) {
+  const reasonId = useId();
+  const dead = !mode.hintsOnly && isDead(count, on);
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant={on ? "secondary" : "outline"}
+        aria-pressed={on}
+        aria-disabled={dead || undefined}
+        aria-describedby={dead ? reasonId : undefined}
+        title={dead ? reason : undefined}
+        className={cn(
+          "rounded-full",
+          on && "border border-primary/40 text-accent-foreground",
+          dead && "cursor-not-allowed opacity-50",
+        )}
+        onClick={() => {
+          if (!dead) onToggle();
+        }}
+        data-testid={testId}
+        data-dead={dead || undefined}
+      >
+        {withCount(label, count, mode.approximate)}
+      </Button>
+      {dead ? (
+        <span id={reasonId} className="sr-only">
+          {reason}
+        </span>
+      ) : null}
+    </>
+  );
+}
+
+/** A switch with its label; with nothing to match (and off) it is disabled with a reason,
+ * unless the counts are hints only. */
+function FacetSwitch({
+  label,
+  checked,
+  dead: nothing,
+  reason,
+  count,
+  onCheckedChange,
+  testId,
+  className,
+  mode = EXACT_COUNTS,
+}: {
+  label: string;
+  checked: boolean;
+  dead: boolean;
+  reason: string;
+  count?: number | null;
+  onCheckedChange: (on: boolean) => void;
+  testId: string;
+  className?: string;
+  mode?: CountMode;
+}) {
+  const id = useId();
+  const dead = nothing && !mode.hintsOnly;
+  return (
+    <div className={cn("flex items-center gap-2 lg:h-8", className)} title={dead ? reason : undefined}>
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={dead}
+        onCheckedChange={onCheckedChange}
+        data-testid={testId}
+      />
+      <label
+        htmlFor={id}
+        className={cn("text-sm font-medium", dead ? "cursor-not-allowed opacity-50" : "cursor-pointer")}
+      >
+        {withCount(label, checked ? null : count, mode.approximate)}
+        {dead ? <span className="sr-only">. {reason}</span> : null}
+      </label>
+    </div>
+  );
+}
+
+/** Job type and Source chips and the Remote switch, with counts. `prefix` keeps the test ids
+ * of the phone sheet's copy apart ("feed-sheet-type-internship"). */
+function ChipControls({
+  controls,
+  facets,
+  onChange,
+  prefix = "feed",
+  mode = EXACT_COUNTS,
+}: {
+  controls: FeedControls;
+  facets: FeedFacets | null;
+  onChange: (next: FeedControls) => void;
+  prefix?: string;
+  mode?: CountMode;
+}) {
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">Job type</span>
+        <div className="flex flex-wrap gap-2">
+          {FEED_JOB_TYPES.map(({ value, label }) => (
+            <FacetChip
+              key={value}
+              label={label}
+              on={controls.types.includes(value)}
+              count={jobTypeCount(facets, value)}
+              reason={jobTypeReason(value)}
+              onToggle={() => onChange(toggleType(controls, value))}
+              testId={`${prefix}-type-${value}`}
+              mode={mode}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="flex flex-col gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground">Source</span>
+        <div className="flex flex-wrap gap-2">
+          {FEED_SOURCE_GROUPS.map(({ value, label }) => (
+            <FacetChip
+              key={value}
+              label={label}
+              on={controls.sources.includes(value)}
+              count={sourceGroupCount(facets, value)}
+              reason={sourceReason(value)}
+              onToggle={() => onChange(toggleSource(controls, value))}
+              testId={`${prefix}-source-${value}`}
+              mode={mode}
+            />
+          ))}
+        </div>
+      </div>
+      <FacetSwitch
+        label="Remote"
+        checked={controls.remote}
+        count={facets?.remote ?? null}
+        dead={isDead(facets?.remote, controls.remote)}
+        reason={REMOTE_REASON}
+        onCheckedChange={(on) => onChange({ ...controls, remote: on })}
+        testId={`${prefix}-remote`}
+        mode={mode}
+      />
+    </>
+  );
+}
+
+/** Experience, hide unstated, only my batch and New only, with counts. */
+function LevelControls({
+  controls,
+  level,
+  facets,
+  onChange,
+  prefix = "feed",
+  mode = EXACT_COUNTS,
+}: {
+  controls: FeedControls;
+  level: FeedLevelFilter | null;
+  facets: FeedFacets | null;
+  onChange: (next: FeedControls) => void;
+  prefix?: string;
+  mode?: CountMode;
+}) {
+  const experienceId = useId();
+  const shownLevel = barLevel(controls, level);
+  const batchLabel = batchToggleLabel(shownLevel.batchYear);
+  const hasVisit = facets !== null && facets.new !== null && facets.new !== undefined;
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <label htmlFor={experienceId} className="text-xs font-medium text-muted-foreground">
+          {EXPERIENCE_LABEL}
+        </label>
+        <Select
+          id={experienceId}
+          value={shownLevel.experience}
+          onChange={(e) => onChange({ ...controls, experience: e.target.value as ExperienceChoice })}
+          className="h-8"
+          data-testid={`${prefix}-experience`}
+        >
+          {EXPERIENCE_CHOICES.map(({ value, label }) => {
+            const count = experienceCount(facets, value);
+            return (
+              <option
+                key={value}
+                value={value}
+                disabled={!mode.hintsOnly && isDead(count, shownLevel.experience === value)}
+              >
+                {withCount(label, count, mode.approximate)}
+              </option>
+            );
+          })}
+        </Select>
+      </div>
+      <FacetSwitch
+        label={HIDE_UNSTATED_LABEL}
+        checked={shownLevel.hideUnstated}
+        count={facets?.stated ?? null}
+        dead={isDead(facets?.stated, shownLevel.hideUnstated)}
+        reason={STATED_REASON}
+        onCheckedChange={(on) => onChange({ ...controls, unstated: on ? "hide" : "show" })}
+        testId={`${prefix}-hide-unstated`}
+        mode={mode}
+      />
+      {batchLabel ? (
+        <FacetSwitch
+          label={batchLabel}
+          checked={shownLevel.batch}
+          dead={batchDead(facets, shownLevel.batch)}
+          reason={BATCH_REASON}
+          onCheckedChange={(on) => onChange({ ...controls, batch: on ? "on" : "off" })}
+          testId={`${prefix}-batch`}
+          mode={mode}
+        />
+      ) : null}
+      {hasVisit || controls.newOnly ? (
+        <FacetSwitch
+          label={NEW_ONLY_LABEL}
+          checked={controls.newOnly}
+          count={facets?.new ?? null}
+          dead={isDead(facets?.new, controls.newOnly)}
+          reason={NEW_REASON}
+          onCheckedChange={(on) => onChange({ ...controls, newOnly: on })}
+          testId={`${prefix}-new-only`}
+          mode={mode}
+        />
+      ) : null}
+    </>
+  );
+}
+
+/** The `md` breakpoint: from here up the bar shows every control and the sheet is not used. */
+const MD_UP = "(min-width: 768px)";
+
 /**
- * Job type chips, a Remote switch, a location box (searched 400 ms after typing stops), the
- * sort and "Clear filters". Every change goes through `onChange` (the URL).
+ * The phone's filter sheet (below `md`): every filter but the location and sort, staged
+ * while open and written to the URL on Apply. Clear resets the staged filters; Esc, the
+ * close button, a tap outside or the phone's Back discards them (opening pushes a history
+ * entry, so Back closes the sheet instead of leaving the feed). Growing past `md` (rotating a
+ * tablet) closes it too. The counts are for the applied filters, not the staged ones, so here
+ * they are hints only: nothing is disabled. Radix Dialog traps focus, labels the sheet by its
+ * title and returns focus to the "Filters (N)" button.
+ */
+function FiltersSheet({
+  controls,
+  level,
+  facets,
+  approximate,
+  onApply,
+}: {
+  controls: FeedControls;
+  level: FeedLevelFilter | null;
+  facets: FeedFacets | null;
+  approximate: boolean;
+  onApply: (next: FeedControls) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [staged, setStaged] = useState<FeedControls>(controls);
+  const count = activeFilterCount(controls, level);
+  const mode: CountMode = { hintsOnly: true, approximate };
+  // Our history entry is on top (pushed when the sheet opened, not yet popped).
+  const pushed = useRef(false);
+  // Apply waits for our entry to be popped, so the URL change lands on the feed's own entry.
+  const pendingApply = useRef<FeedControls | null>(null);
+  const latestApply = useRef(onApply);
+  useEffect(() => {
+    latestApply.current = onApply;
+  });
+
+  function openSheet() {
+    setStaged(controls);
+    setOpen(true);
+    // Keep the router's state on the entry (Next reads it on Back).
+    window.history.pushState({ ...window.history.state, feedFiltersSheet: true }, "");
+    pushed.current = true;
+  }
+
+  function closeSheet(apply: FeedControls | null = null) {
+    setOpen(false);
+    if (pushed.current) {
+      pushed.current = false;
+      pendingApply.current = apply;
+      window.history.back();
+    } else if (apply) {
+      latestApply.current(apply);
+    }
+  }
+
+  useEffect(() => {
+    function onPopState() {
+      if (pushed.current) {
+        // The phone's Back while the sheet is open: close it, discard the staged filters.
+        pushed.current = false;
+        setOpen(false);
+        return;
+      }
+      const apply = pendingApply.current;
+      if (apply) {
+        pendingApply.current = null;
+        latestApply.current(apply);
+      }
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  // Closed when the window grows past md (the bar then shows every control).
+  const closeRef = useRef(closeSheet);
+  useEffect(() => {
+    closeRef.current = closeSheet;
+  });
+  useEffect(() => {
+    if (!open) return;
+    const query = window.matchMedia(MD_UP);
+    if (query.matches) {
+      closeRef.current();
+      return;
+    }
+    const onChange = (event: MediaQueryListEvent) => {
+      if (event.matches) closeRef.current();
+    };
+    query.addEventListener("change", onChange);
+    return () => query.removeEventListener("change", onChange);
+  }, [open]);
+
+  return (
+    <Sheet
+      open={open}
+      onOpenChange={(next) => {
+        if (next) openSheet();
+        else closeSheet();
+      }}
+    >
+      <SheetTrigger asChild>
+        <Button
+          type="button"
+          variant={count > 0 ? "secondary" : "outline"}
+          size="sm"
+          className="h-8 md:hidden"
+          data-testid="feed-filters-button"
+        >
+          <SlidersHorizontal aria-hidden="true" />
+          {filtersButtonLabel(count)}
+        </Button>
+      </SheetTrigger>
+      <SheetContent data-testid="feed-filters-sheet">
+        <SheetHeader>
+          <SheetTitle>Filters</SheetTitle>
+          <SheetDescription>
+            Counts are for your current results{approximate ? " (approximate)" : ""}. Apply to
+            update the feed.
+          </SheetDescription>
+        </SheetHeader>
+        <SheetBody className="flex flex-col gap-4">
+          <ChipControls
+            controls={staged}
+            facets={facets}
+            onChange={setStaged}
+            prefix="feed-sheet"
+            mode={mode}
+          />
+          <LevelControls
+            controls={staged}
+            level={level}
+            facets={facets}
+            onChange={setStaged}
+            prefix="feed-sheet"
+            mode={mode}
+          />
+          {levelsNarrow(staged, level) ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="self-start"
+              onClick={() => setStaged(showAllLevels(staged))}
+              data-testid="feed-sheet-show-all-levels"
+            >
+              {SHOW_ALL_LEVELS_LABEL}
+            </Button>
+          ) : null}
+        </SheetBody>
+        <SheetFooter>
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => setStaged({ ...clearFilters(staged), location: staged.location, sort: staged.sort })}
+            data-testid="feed-sheet-clear"
+          >
+            Clear
+          </Button>
+          <Button
+            type="button"
+            onClick={() => closeSheet(staged)}
+            data-testid="feed-sheet-apply"
+          >
+            Apply
+          </Button>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/**
+ * The filter bar. From `md` up: every control in one bar (job type and Source chips, Remote,
+ * location, sort, the level filters, "Show all levels", "Clear filters"), each chip with its
+ * count. On a phone: the location box, "Filters (N)" (the sheet) and the sort only. Every
+ * change goes through `onChange` (the URL). The location is searched 400 ms after typing stops.
  */
 function FilterBar({
   controls,
   level,
+  facets = null,
+  approximate = false,
   onChange,
 }: {
   controls: FeedControls;
   /** The level filters the API applied (null before a response): the bar's defaults. */
   level: FeedLevelFilter | null;
+  /** The API's counts per control (null: no counts shown). */
+  facets?: FeedFacets | null;
+  /** The counts are approximate (provisional feed): hints only, nothing disabled. */
+  approximate?: boolean;
   onChange: (next: FeedControls) => void;
 }) {
+  const mode: CountMode = { hintsOnly: approximate, approximate };
   const locationId = useId();
-  const remoteId = useId();
   const sortId = useId();
-  const experienceId = useId();
-  const unstatedId = useId();
-  const batchId = useId();
-  const shownLevel = barLevel(controls, level);
-  const batchLabel = batchToggleLabel(shownLevel.batchYear);
   // What the Student typed in the location box (null: show the URL's location). Only typing
   // starts the debounce, so Clear filters or back/forward never re-send an old value.
   const [draft, setDraft] = useState<string | null>(null);
@@ -413,67 +901,16 @@ function FilterBar({
   const active = hasActiveFilters(controls);
   return (
     <div
-      className="flex flex-col gap-3 rounded-xl border bg-card px-4 py-3 shadow-xs lg:flex-row lg:flex-wrap lg:items-end"
+      className="flex flex-row flex-wrap items-end gap-2 rounded-xl border bg-card px-4 py-3 shadow-xs md:flex-col md:items-stretch md:gap-3 lg:flex-row lg:flex-wrap lg:items-end"
       role="group"
       aria-label="Filter and sort"
       data-testid="feed-filters"
     >
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">Job type</span>
-        <div className="flex flex-wrap gap-2">
-          {FEED_JOB_TYPES.map(({ value, label }) => {
-            const on = controls.types.includes(value);
-            return (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={on ? "secondary" : "outline"}
-                aria-pressed={on}
-                className={cn("rounded-full", on && "border border-primary/40 text-accent-foreground")}
-                onClick={() => emit(toggleType(controls, value))}
-                data-testid={`feed-type-${value}`}
-              >
-                {label}
-              </Button>
-            );
-          })}
-        </div>
+      {/* From md up only; on a phone these live in the Filters sheet. */}
+      <div className="hidden md:contents">
+        <ChipControls controls={controls} facets={facets} onChange={emit} mode={mode} />
       </div>
-      <div className="flex flex-col gap-1.5">
-        <span className="text-xs font-medium text-muted-foreground">Source</span>
-        <div className="flex flex-wrap gap-2">
-          {FEED_SOURCE_GROUPS.map(({ value, label }) => {
-            const on = controls.sources.includes(value);
-            return (
-              <Button
-                key={value}
-                type="button"
-                size="sm"
-                variant={on ? "secondary" : "outline"}
-                aria-pressed={on}
-                className={cn("rounded-full", on && "border border-primary/40 text-accent-foreground")}
-                onClick={() => emit(toggleSource(controls, value))}
-                data-testid={`feed-source-${value}`}
-              >
-                {label}
-              </Button>
-            );
-          })}
-        </div>
-      </div>
-      <div className="flex items-center gap-2 lg:h-8">
-        <Switch
-          id={remoteId}
-          checked={controls.remote}
-          onCheckedChange={(on) => emit({ ...controls, remote: on })}
-          data-testid="feed-remote"
-        />
-        <label htmlFor={remoteId} className="cursor-pointer text-sm font-medium">
-          Remote
-        </label>
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 lg:max-w-60">
+      <div className="flex min-w-0 flex-1 basis-40 flex-col gap-1.5 md:basis-auto lg:max-w-60">
         <label htmlFor={locationId} className="text-xs font-medium text-muted-foreground">
           Location
         </label>
@@ -489,6 +926,13 @@ function FilterBar({
           data-testid="feed-location"
         />
       </div>
+      <FiltersSheet
+        controls={controls}
+        level={level}
+        facets={facets}
+        approximate={approximate}
+        onApply={emit}
+      />
       <div className="flex flex-col gap-1.5">
         <label htmlFor={sortId} className="text-xs font-medium text-muted-foreground">
           Sort
@@ -507,74 +951,41 @@ function FilterBar({
           ))}
         </Select>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor={experienceId} className="text-xs font-medium text-muted-foreground">
-          {EXPERIENCE_LABEL}
-        </label>
-        <Select
-          id={experienceId}
-          value={shownLevel.experience}
-          onChange={(e) => emit({ ...controls, experience: e.target.value as ExperienceChoice })}
-          className="h-8"
-          data-testid="feed-experience"
-        >
-          {EXPERIENCE_CHOICES.map(({ value, label }) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </Select>
-      </div>
-      <div className="flex items-center gap-2 lg:h-8">
-        <Switch
-          id={unstatedId}
-          checked={shownLevel.hideUnstated}
-          onCheckedChange={(on) => emit({ ...controls, unstated: on ? "hide" : "show" })}
-          data-testid="feed-hide-unstated"
+      <div className="hidden md:contents">
+        <LevelControls
+          controls={controls}
+          level={level}
+          facets={facets}
+          onChange={emit}
+          mode={mode}
         />
-        <label htmlFor={unstatedId} className="cursor-pointer text-sm font-medium">
-          {HIDE_UNSTATED_LABEL}
-        </label>
+        {levelsNarrow(controls, level) ? (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => emit(showAllLevels(controls))}
+            data-testid="feed-show-all-levels"
+          >
+            {SHOW_ALL_LEVELS_LABEL}
+          </Button>
+        ) : null}
+        {active ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={() => {
+              setDraft(null);
+              onChange(clearFilters(controls));
+            }}
+            data-testid="feed-clear-filters"
+          >
+            <X aria-hidden="true" />
+            Clear filters
+          </Button>
+        ) : null}
       </div>
-      {batchLabel ? (
-        <div className="flex items-center gap-2 lg:h-8">
-          <Switch
-            id={batchId}
-            checked={shownLevel.batch}
-            onCheckedChange={(on) => emit({ ...controls, batch: on ? "on" : "off" })}
-            data-testid="feed-batch"
-          />
-          <label htmlFor={batchId} className="cursor-pointer text-sm font-medium">
-            {batchLabel}
-          </label>
-        </div>
-      ) : null}
-      {levelsNarrow(controls, level) ? (
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => emit(showAllLevels(controls))}
-          data-testid="feed-show-all-levels"
-        >
-          {SHOW_ALL_LEVELS_LABEL}
-        </Button>
-      ) : null}
-      {active ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            setDraft(null);
-            onChange(clearFilters(controls));
-          }}
-          data-testid="feed-clear-filters"
-        >
-          <X aria-hidden="true" />
-          Clear filters
-        </Button>
-      ) : null}
     </div>
   );
 }
@@ -615,6 +1026,8 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   // {listing_id: application_id} of the shown Listings the Student has saved.
   const [saved, setSaved] = useState<Record<string, string>>({});
   const thumbRef = useRef<HTMLSpanElement>(null);
+  // The page's clock for the cards' age flags (read once, so rendering stays pure).
+  const [now] = useState(() => Date.now());
   const reducedMotion = useReducedMotion();
   const [highlightThreshold, setHighlightThreshold] = useState(false);
   const highlightTimer = useRef<number | null>(null);
@@ -707,7 +1120,11 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     (query: string): Promise<void> => {
       generation.current += 1;
       const mine = generation.current;
-      return fetchFeed(controlsFromSearch(query)).then((next) => showFirst(next, query, mine));
+      // Scores or the threshold may have changed: count again.
+      facetCache.clear();
+      return fetchFeed(controlsFromSearch(query), undefined, query).then((next) =>
+        showFirst(next, query, mine),
+      );
     },
     [showFirst],
   );
@@ -715,7 +1132,9 @@ export function FeedView({ controls }: { controls: FeedControls }) {
   useEffect(() => {
     generation.current += 1;
     const mine = generation.current;
-    fetchFeed(controlsFromSearch(search)).then((next) => showFirst(next, search, mine));
+    fetchFeed(controlsFromSearch(search), undefined, search).then((next) =>
+      showFirst(next, search, mine),
+    );
   }, [search, showFirst]);
 
   // "Refresh now" collected new Listings: reload the first page (what is shown stays meanwhile).
@@ -751,7 +1170,16 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     if (next.kind === "ok") {
       lookupSaved(next.items, false);
       if (load.kind === "ok") setAppendedFrom(load.items.length);
-      setLoad((prev) => (prev.kind === "ok" ? appendFeedPage(prev, next) : next));
+      // The counts come with the first page only: keep them.
+      setLoad((prev) =>
+        prev.kind === "ok"
+          ? {
+              ...appendFeedPage(prev, next),
+              facets: prev.facets,
+              facetsApproximate: prev.facetsApproximate,
+            }
+          : next,
+      );
     } else if (next.kind === "signed-out") {
       setLoad(next);
     } else {
@@ -854,7 +1282,20 @@ export function FeedView({ controls }: { controls: FeedControls }) {
     );
   }
 
-  const { state, threshold, hiddenBelow, hiddenCount, hiddenCapped, items, next, level } = load;
+  const {
+    state,
+    threshold,
+    hiddenBelow,
+    hiddenCount,
+    hiddenCapped,
+    items,
+    next,
+    level,
+    facets,
+    facetsApproximate,
+    newSince,
+  } = load;
+  const newCount = facets?.new ?? 0;
   if (state === "setup_needed") {
     return (
       <div className="flex flex-col gap-5">
@@ -880,7 +1321,34 @@ export function FeedView({ controls }: { controls: FeedControls }) {
         onCommit={commitThreshold}
         onShowBelow={(on) => navigate({ ...controls, showBelow: on })}
       />
-      <FilterBar controls={controls} level={level} onChange={navigate} />
+      <FilterBar
+        controls={controls}
+        level={level}
+        facets={facets}
+        approximate={facetsApproximate}
+        onChange={navigate}
+      />
+      {newCount > 0 || controls.newOnly ? (
+        <div
+          className="flex flex-wrap items-center gap-2 text-sm"
+          role="status"
+          data-testid="feed-new-since"
+        >
+          <Sparkles className="size-4 text-primary" aria-hidden="true" />
+          <span className="font-medium">{newSinceMessage(newCount)}</span>
+          <Button
+            type="button"
+            size="sm"
+            variant={controls.newOnly ? "secondary" : "outline"}
+            aria-pressed={controls.newOnly}
+            className="h-7 rounded-full"
+            onClick={() => navigate({ ...controls, newOnly: !controls.newOnly })}
+            data-testid="feed-new-only-banner"
+          >
+            {controls.newOnly ? "Show all" : NEW_ONLY_LABEL}
+          </Button>
+        </div>
+      ) : null}
       {failed ? (
         <Alert variant="destructive" data-testid="feed-refresh-error">
           <AlertDescription className="flex w-full flex-wrap items-center justify-between gap-3">
@@ -1013,6 +1481,8 @@ export function FeedView({ controls }: { controls: FeedControls }) {
                   listing={item}
                   badge={<ScoreBadge item={item} />}
                   applicationId={saved[item.id] ?? null}
+                  now={now}
+                  newSince={newSince}
                 />
               </li>
             ))}

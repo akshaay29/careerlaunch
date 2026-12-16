@@ -141,7 +141,9 @@ async def test_owner_sees_it_as_added_by_them(
     detail = await client.get(f"{LISTINGS}/{body['listing_id']}", headers=headers)
     assert detail.status_code == 200
     assert detail.json()["source"] == "manual" and detail.json()["url"] == FULL["url"]
-    assert "description" not in detail.json()
+    # spec-feed-ux: the detail's pool ``description`` is never a manual Listing's private one.
+    assert detail.json()["description"] is None
+    assert detail.json()["description_kind"] is None
     again = await client.get(f"{APPLICATIONS}/{body['id']}", headers=headers)
     assert again.json()["is_manual"] is True
     assert again.json()["description"] == FULL["description"]

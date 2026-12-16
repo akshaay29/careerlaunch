@@ -29,10 +29,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, undefer
 from sqlalchemy.sql.elements import quoted_name
 from sqlalchemy.sql.functions import Function
 
+from app.core.clock import local_day
 from app.modules.listings import dedupe, places
 from app.modules.listings.models import CompanyBoard, Listing, ProviderRun, Source, SourcePass
 from app.ports.source_adapter import MANUAL_SOURCE
@@ -52,9 +53,10 @@ async def upsert_source(session: AsyncSession, source_id: str, label: str) -> No
     await session.execute(stmt)
 
 
-# One statement: insert, or refresh on (source, source_job_id). The description reaches
+# One statement: insert, or refresh on (source, source_job_id). The full description reaches
 # Postgres only as the ``:description`` bind parameter of ``to_tsvector`` (AD-7): its
-# lexemes are stored in ``search_doc``, the text never is.
+# lexemes are stored in ``search_doc``. Only the bounded display text (spec-feed-ux,
+# ``:kept_description``, at most 2,500 characters or a LinkedIn excerpt) is stored.
 #
 # On conflict, only an AUTHORISED writer refreshes the content: a contributing collector, or
 # the collector the row is private to. Anyone else (a non-contributing Student re-collecting
@@ -87,7 +89,7 @@ _UPSERT = text(
         posted_at, deadline, skills, vocab_version, search_doc,
         first_seen_at, last_seen_at, collected_by, visibility_owner_id, fingerprint,
         experience_min_years, experience_max_years, eligible_batches, levels_source,
-        quality_version
+        quality_version, description, description_trimmed
     )
     VALUES (
         :id, :source, :source_job_id, :url, :title, :company, :location, :job_type,
@@ -106,7 +108,9 @@ _UPSERT = text(
         CAST(:experience_max_years AS smallint),
         CAST(:eligible_batches AS smallint[]),
         'ingest',
-        {QUALITY_VERSION}
+        {QUALITY_VERSION},
+        CAST(:kept_description AS text),
+        CAST(:description_trimmed AS boolean)
     )
     ON CONFLICT (source, source_job_id) DO UPDATE SET
         url = CASE WHEN {_AUTH} THEN EXCLUDED.url ELSE l.url END,
@@ -134,7 +138,8 @@ _UPSERT = text(
                         THEN ts_filter(l.search_doc, '{{d}}')
                         ELSE ts_filter(EXCLUDED.search_doc, '{{d}}') END
             ELSE l.search_doc END,
-        expired_at = CASE WHEN {_AUTH} AND ({_DEADLINE} IS NULL OR {_DEADLINE} >= CURRENT_DATE)
+        expired_at = CASE WHEN {_AUTH}
+                               AND ({_DEADLINE} IS NULL OR {_DEADLINE} >= CAST(:today AS date))
                           THEN NULL ELSE l.expired_at END,
         last_seen_at = EXCLUDED.last_seen_at,
         fingerprint = CASE WHEN {_AUTH} THEN EXCLUDED.fingerprint ELSE l.fingerprint END,
@@ -153,6 +158,12 @@ _UPSERT = text(
                              THEN 'ingest' ELSE l.levels_source END,
         -- The job type and fingerprint were just written by this release's rules.
         quality_version = CASE WHEN {_AUTH} THEN {QUALITY_VERSION} ELSE l.quality_version END,
+        -- spec-feed-ux: the shown text; a thinner scrape (no description) keeps the old one.
+        description = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
+                           THEN EXCLUDED.description ELSE l.description END,
+        description_trimmed = CASE WHEN {_AUTH} AND CAST(:kept_description AS text) IS NOT NULL
+                                   THEN EXCLUDED.description_trimmed
+                                   ELSE l.description_trimmed END,
         collected_by = CASE
             WHEN CAST(:contributes AS boolean) AND l.visibility_owner_id IS NOT NULL
             THEN EXCLUDED.collected_by
@@ -199,9 +210,13 @@ async def upsert_listing(
     experience_min_years: int | None = None,
     experience_max_years: int | None = None,
     eligible_batches: Sequence[int] = (),
+    kept_description: str | None = None,
+    description_trimmed: bool | None = None,
 ) -> UpsertResult:
     """Insert or refresh one Listing; returns its id, whether it was inserted, and its
-    visibility after the write. ``eligible_batches`` empty is stored as NULL."""
+    visibility after the write. ``eligible_batches`` empty is stored as NULL.
+    ``kept_description`` (spec-feed-ux) is the bounded text stored for display; None keeps
+    the stored one on a refresh."""
     row = (
         await session.execute(
             _UPSERT,
@@ -226,6 +241,12 @@ async def upsert_listing(
                 "experience_min_years": experience_min_years,
                 "experience_max_years": experience_max_years,
                 "eligible_batches": list(eligible_batches) or None,
+                "kept_description": kept_description,
+                "description_trimmed": (
+                    None if kept_description is None else bool(description_trimmed)
+                ),
+                # A deadline is a day in India (spec-feed-ux): compare with today in IST.
+                "today": local_day(None),
             },
         )
     ).one()
@@ -440,15 +461,22 @@ async def search_page(
 
 
 async def get_visible(
-    session: AsyncSession, actor_id: uuid.UUID, listing_id: uuid.UUID
+    session: AsyncSession,
+    actor_id: uuid.UUID,
+    listing_id: uuid.UUID,
+    *,
+    with_description: bool = False,
 ) -> tuple[Listing, str] | None:
-    """One Listing visible to ``actor_id`` and not expired, with its Source label."""
+    """One Listing visible to ``actor_id`` and not expired, with its Source label; with
+    ``with_description`` the stored display description is loaded too (spec-feed-ux)."""
     stmt = (
         select(Listing, Source.label)
         .join(Source, Source.id == Listing.source)
         .where(Listing.id == listing_id, _visible_to(actor_id), Listing.expired_at.is_(None))
         .execution_options(populate_existing=True)
     )
+    if with_description:
+        stmt = stmt.options(undefer(Listing.description), undefer(Listing.description_trimmed))
     row = (await session.execute(stmt)).one_or_none()
     return (row[0], row[1]) if row is not None else None
 
@@ -979,7 +1007,7 @@ _EXPIRE_BATCH = text(
         SELECT l.id FROM listings l, threshold
         WHERE l.expired_at IS NULL
           AND l.pin_count = 0
-          AND (l.deadline < CURRENT_DATE
+          AND (l.deadline < CAST(:today AS date)
                OR (l.source = 'linkedin'
                    AND l.last_seen_at < now() - make_interval(days => :days)
                    AND threshold.cutoff IS NOT NULL
@@ -1009,7 +1037,7 @@ _EXPIRE_BATCH = text(
     )
     UPDATE listings SET expired_at = now()
     FROM due WHERE listings.id = due.id
-    RETURNING (listings.deadline < CURRENT_DATE) AS by_deadline
+    RETURNING (listings.deadline < CAST(:today AS date)) AS by_deadline
     """
 )
 
@@ -1071,6 +1099,8 @@ async def expire_batch(
                 "board_passes_before": board_unseen_passes - 1,
                 "ats_sources": list(ats_sources),
                 "pass_sources": list(pass_sources),
+                # A deadline is a day in India: it passes at IST midnight, not UTC's.
+                "today": local_day(None),
             },
         )
     ).all()

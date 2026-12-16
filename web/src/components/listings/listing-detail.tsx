@@ -14,7 +14,7 @@ import { useEffect, useRef, useState } from "react";
 
 import {
   type ListingMatch,
-  type ListingOut,
+  type ListingDetail as ListingDetailData,
   getApplicationForListing,
   getListing,
   getListingMatch,
@@ -30,11 +30,12 @@ import { MANUAL_SOURCE, formatDate, formatJobType, formatTimestampDate } from "@
 
 import { DeleteManualListing } from "./delete-manual-listing";
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
+import { ListingDescription } from "./listing-description";
 import { LevelBadges, SkillChips } from "./listing-card";
 
 type Load =
   | { kind: "loading" }
-  | { kind: "ok"; listing: ListingOut }
+  | { kind: "ok"; listing: ListingDetailData }
   | { kind: "not-found" }
   | { kind: "signed-out" }
   | { kind: "error"; message: string };
@@ -230,6 +231,16 @@ export function ListingDetail({ id }: { id: string }) {
           <h2 className="text-sm font-medium">Skills</h2>
           <SkillChips skills={listing.skills} />
         </section>
+      ) : null}
+      {listing.source !== MANUAL_SOURCE ? (
+        <ListingDescription
+          listing={listing}
+          matchedSkills={
+            match && match.listing_id === listing.id
+              ? match.breakdown.matched_skills.map((skill) => skill.label)
+              : []
+          }
+        />
       ) : null}
       <div className="flex flex-wrap items-start gap-2 border-t pt-5">
         {saved.kind !== "loading" ? (
