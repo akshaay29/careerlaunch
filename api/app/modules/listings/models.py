@@ -44,8 +44,9 @@ class Source(Base):
 
 class Listing(Base):
     """One Listing, unique on ``(source, source_job_id)``. ``visibility_owner_id`` NULL
-    means the shared pool. Pool Listings keep no description (AD-7); only a Student's own
-    manual Listing (Story 4.3) may have a ``private_description`` (and may have no ``url``)."""
+    means the shared pool. Pool Listings keep a bounded description (spec-feed-ux, amending
+    AD-7; an excerpt for LinkedIn); a Student's own manual Listing (Story 4.3) keeps a
+    ``private_description`` instead (and may have no ``url``)."""
 
     __tablename__ = "listings"
 
@@ -85,6 +86,11 @@ class Listing(Base):
     # spec-feed-quality (0024): the refinement rules (internship from the title, a filled-in
     # fingerprint) this row was last written with; NULL = never (the quality backfill's to do).
     quality_version: Mapped[int | None] = mapped_column(SmallInteger)
+    # spec-feed-ux (0025): the bounded, cleaned plain text shown on the listing page; NULL =
+    # not saved yet. ``description_trimmed``: shorter than the source's text. Read by the
+    # listing detail only.
+    description: Mapped[str | None] = deferred(mapped_column(Text))
+    description_trimmed: Mapped[bool | None] = deferred(mapped_column(Boolean))
 
 
 class ProviderRun(Base):

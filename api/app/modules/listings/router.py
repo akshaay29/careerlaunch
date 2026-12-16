@@ -19,6 +19,7 @@ from app.core.clock import utcnow
 from app.core.db import get_session
 from app.modules.listings import service
 from app.modules.listings.schemas import (
+    ListingDetail,
     ListingList,
     ListingOut,
     ListingSearchResults,
@@ -198,12 +199,17 @@ async def list_manual_listings(
 
 @router.get(
     "/listings/{listing_id}",
-    response_model=ListingOut,
+    response_model=ListingDetail,
     operation_id="getListing",
     responses={404: {"description": "No such Listing for this Student", **_PROBLEM}},
 )
-async def get_listing(listing_id: uuid.UUID, actor: CurrentActor, session: Session) -> ListingOut:
-    return _out(await service.get_listing(session, actor.id, listing_id))
+async def get_listing(
+    listing_id: uuid.UUID, actor: CurrentActor, session: Session
+) -> ListingDetail:
+    """One Listing you can see, with its stored description (``description`` null = not
+    saved yet; open the source)."""
+    item = await service.get_listing(session, actor.id, listing_id, with_description=True)
+    return ListingDetail.from_detail(item.listing, item.source_label)
 
 
 def _usd(value: object) -> float | None:

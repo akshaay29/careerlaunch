@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self
 from pydantic import BaseModel
 
 from app.core import skills
+from app.modules.listings import description as descriptions
 from app.ports.source_adapter import JobType
 
 if TYPE_CHECKING:
@@ -92,6 +93,33 @@ class ListingOut(BaseModel):
             experience_max_years=listing.experience_max_years,
             eligible_batches=sorted(b for b in listing.eligible_batches or [] if b is not None),
             **extra,
+        )
+
+
+class ListingDetail(ListingOut):
+    """One Listing for its own page (spec-feed-ux): ``ListingOut`` plus the stored
+    description, untrusted plain text (render as text: paragraphs split on blank lines,
+    ``• `` lines are list items). ``description`` null = not saved yet (collected before
+    v1.0.12 or the source gave none): link to the source instead. ``description_kind``:
+    ``full`` (the source's whole text), ``trimmed`` (cut to fit, the requirements kept
+    first), ``excerpt`` (a short excerpt only, e.g. LinkedIn, whose terms do not allow
+    copying the whole text); null with no description."""
+
+    description: str | None = None
+    description_kind: Literal["full", "trimmed", "excerpt"] | None = None
+
+    @classmethod
+    def from_detail(cls, listing: "Listing", source_label: str) -> Self:
+        text = listing.description
+        return cls.from_listing(
+            listing,
+            source_label,
+            description=text,
+            description_kind=(
+                descriptions.kind_of(listing.source, listing.description_trimmed)
+                if text
+                else None
+            ),
         )
 
 

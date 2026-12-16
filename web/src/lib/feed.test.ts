@@ -30,6 +30,7 @@ import {
   feedEmptyMessage,
   feedHref,
   feedNotice,
+  feedPageQuery,
   feedQuery,
   feedSearch,
   barLevel,
@@ -211,8 +212,11 @@ test("controls are read from the URL, ignoring unknown values", () => {
       experience: null,
       unstated: null,
       batch: null,
+      newOnly: false,
     },
   );
+  assert.equal(controlsFromParams({ new: "1" }).newOnly, true);
+  assert.equal(controlsFromParams({ new: "yes" }).newOnly, false);
   assert.deepEqual(
     controlsFromParams({ type: ["full_time", "x", "internship", "full_time"] }).types,
     ["internship", "full_time"],
@@ -247,7 +251,9 @@ test("the URL round-trips and leaves defaults out", () => {
     experience: null,
     unstated: null,
     batch: null,
+    newOnly: false,
   };
+  assert.equal(feedHref({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), "/feed?new=1");
   const href = feedHref(controls);
   assert.equal(href, "/feed?type=internship&remote=1&loc=Bengaluru&sort=newest");
   const params = new URLSearchParams(href.split("?")[1]);
@@ -282,6 +288,7 @@ test("feedQuery sends only the filters that are set", () => {
       experience: null,
       unstated: null,
       batch: null,
+      newOnly: true,
     }, "cur"),
     {
       limit: 20,
@@ -290,12 +297,35 @@ test("feedQuery sends only the filters that are set", () => {
       location: "bengaluru",
       remote: true,
       sort: "newest",
+      new_only: true,
       cursor: "cur",
     },
   );
   assert.deepEqual(feedQuery({ ...DEFAULT_FEED_CONTROLS, location: "   " }), {
     limit: 20,
     show_below_threshold: false,
+  });
+  // The feed page's first page asks for counts, and records the visit only when told (the
+  // first fetch of a page load); later pages do neither.
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS), {
+    limit: 20,
+    show_below_threshold: false,
+    include_facets: true,
+  });
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, null, { recordVisit: true, facets: false }), {
+    limit: 20,
+    show_below_threshold: false,
+    record_visit: true,
+  });
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, "cur", { recordVisit: true }), {
+    limit: 20,
+    show_below_threshold: false,
+    cursor: "cur",
+  });
+  assert.deepEqual(feedPageQuery(DEFAULT_FEED_CONTROLS, "cur"), {
+    limit: 20,
+    show_below_threshold: false,
+    cursor: "cur",
   });
 });
 
@@ -318,8 +348,11 @@ test("filters: chips, clear and active", () => {
     experience: "0" as const,
     unstated: "hide" as const,
     batch: "on" as const,
+    newOnly: true,
   };
   assert.deepEqual(clearFilters(busy), { ...DEFAULT_FEED_CONTROLS, showBelow: true });
+  assert.equal(hasActiveFilters({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), true);
+  assert.equal(isFiltered({ ...DEFAULT_FEED_CONTROLS, newOnly: true }), true);
   assert.equal(LOCATION_DEBOUNCE_MS, 400);
 });
 

@@ -16,6 +16,7 @@ MAX_DESCRIPTION_CHARS = 20_000
 
 _TAGS = re.compile(r"<[^>]+>")
 _BLOCK = re.compile(r"</?(p|div|br|li|ul|ol|h[1-6]|tr|section)\b[^>]*>", re.I)
+_ITEM = re.compile(r"<li\b[^>]*>", re.I)
 _SCRIPT = re.compile(r"<(script|style)\b.*?</\1>", re.I | re.S)
 _SPACE = re.compile(r"[ \t\r\f\v]+")
 _LINES = re.compile(r"\n\s*\n+")
@@ -29,6 +30,8 @@ def html_to_text(value: object, *, unescape_first: bool = False) -> str:
         return ""
     text = html.unescape(value) if unescape_first else value
     text = _SCRIPT.sub(" ", text)
+    # spec-feed-ux: a list item keeps its bullet, so the stored description shows lists.
+    text = _ITEM.sub("\n• ", text)
     text = _BLOCK.sub("\n", text)
     text = html.unescape(_TAGS.sub(" ", text))
     text = _CONTROL.sub(" ", text)

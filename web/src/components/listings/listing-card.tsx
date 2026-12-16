@@ -1,10 +1,26 @@
-import { Building2, CalendarDays, GraduationCap, MapPin } from "lucide-react";
+import {
+  Building2,
+  CalendarClock,
+  CalendarDays,
+  Clock,
+  GraduationCap,
+  MapPin,
+  Sparkles,
+} from "lucide-react";
 import Link from "next/link";
 import type { ReactNode } from "react";
 
 import type { ListingOut } from "@/api";
 import { SaveListingButton } from "@/components/tracker/save-listing-button";
 import { Badge } from "@/components/ui/badge";
+import {
+  OLD_POSTING_HINT,
+  ageLabel,
+  closesSoonLabel,
+  isNewSince,
+  isOldPosting,
+  oldPostingLabel,
+} from "@/lib/listing-age";
 import { EXPERIENCE_NOT_STATED, levelTags } from "@/lib/levels";
 import { formatJobType, listingDates, listingPath } from "@/lib/listings";
 
@@ -98,20 +114,79 @@ export function ListingDatesLine({ dates }: { dates: string | null }) {
   );
 }
 
+/** A feed card's Listing: the feed adds when it was first scored for the Student. */
+type CardListing = ListingOut & { first_scored_at?: string | null };
+
+/**
+ * spec-feed-ux: "New" (first collected, or first scored for the Student, since their last feed
+ * visit), the age ("Posted 3 days ago", or "Seen …" without a posting date), and next to it
+ * "Posted 30+ days ago, may be closed" ("Seen …" without a posting date) and "Closes in N
+ * days". Days are calendar days in India. `now` is the page's clock (passed in, so rendering
+ * stays pure).
+ */
+export function ListingAgeFlags({
+  listing,
+  now,
+  newSince = null,
+}: {
+  listing: Pick<CardListing, "posted_at" | "first_seen_at" | "deadline" | "first_scored_at">;
+  now: number;
+  newSince?: string | null;
+}) {
+  const fresh = isNewSince(listing, newSince);
+  const age = ageLabel(listing, now);
+  const old = isOldPosting(listing, now);
+  const closes = closesSoonLabel(listing.deadline, now);
+  if (!fresh && !age && !closes) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-1.5 text-xs" data-testid="listing-age">
+      {fresh ? (
+        <Badge variant="brand" data-testid="listing-new">
+          <Sparkles aria-hidden="true" />
+          New
+        </Badge>
+      ) : null}
+      {age ? (
+        <span className="text-muted-foreground" data-testid="listing-age-label">
+          {age}
+        </span>
+      ) : null}
+      {old ? (
+        <Badge variant="warning" title={OLD_POSTING_HINT} data-testid="listing-old">
+          <Clock aria-hidden="true" />
+          {oldPostingLabel(listing)}
+          <span className="sr-only">. {OLD_POSTING_HINT}</span>
+        </Badge>
+      ) : null}
+      {closes ? (
+        <Badge variant="warning" data-testid="listing-closes-soon">
+          <CalendarClock aria-hidden="true" />
+          {closes}
+        </Badge>
+      ) : null}
+    </div>
+  );
+}
+
 /**
  * One Listing in the browse list or the feed. All scraped text is rendered as plain text.
  * `badge` (the Match Score with "Why this score", in the feed and search results) is shown
  * beside the title. "Save" (idempotent) turns into "Saved · Open" once the Listing is saved;
  * `applicationId` (from the page's batch saved-state lookup) shows it as saved from the start.
+ * With `now` (the feed) the card also shows its age flags ({@link ListingAgeFlags}).
  */
 export function ListingCard({
   listing,
   badge,
   applicationId = null,
+  now,
+  newSince = null,
 }: {
-  listing: ListingOut;
+  listing: CardListing;
   badge?: ReactNode;
   applicationId?: string | null;
+  now?: number;
+  newSince?: string | null;
 }) {
   const dates = listingDates(listing);
   return (
@@ -133,6 +208,7 @@ export function ListingCard({
         </div>
         <ListingMetaLine listing={listing} />
         <LevelBadges listing={listing} />
+        {now !== undefined ? <ListingAgeFlags listing={listing} now={now} newSince={newSince} /> : null}
         <ListingDatesLine dates={dates} />
       </div>
       <SkillChips skills={listing.skills} />

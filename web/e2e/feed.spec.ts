@@ -168,7 +168,8 @@ test.describe("feed", () => {
       await page.getByTestId("feed-hide-unstated").click();
       await expect(page).toHaveURL(/unstated=show/);
       const batch = page.getByTestId("feed-batch");
-      const hasBatch = (await batch.count()) > 0;
+      // spec-feed-ux: a toggle that could change nothing is disabled.
+      const hasBatch = (await batch.count()) > 0 && (await batch.isEnabled());
       if (hasBatch) {
         await batch.click();
         await expect(page).toHaveURL(/batch=(on|off)/);

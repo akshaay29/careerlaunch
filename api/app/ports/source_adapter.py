@@ -2,8 +2,8 @@
 
 A Source (LinkedIn via Apify in Story 2.3, Manual in Epic 4, ...) maps its raw output to
 :class:`ListingDraft` and yields drafts; raw provider output is never stored. Every draft goes
-through ``listings.service.ingest_draft``, which keeps only the minimal Listing fields and
-discards the description (AD-7).
+through ``listings.service.ingest_draft``, which keeps only the minimal Listing fields and a
+bounded display text of the description (AD-7 as amended by spec-feed-ux).
 
 Callers pass a ``SourceAdapter`` in. A :class:`ProviderSource` (the Apify LinkedIn mapping) is
 installed process-wide by app wiring (``install_provider_source``). In-memory fake:

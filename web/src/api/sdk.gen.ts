@@ -431,6 +431,9 @@ export const deleteManualListing = <ThrowOnError extends boolean = false>(option
 
 /**
  * Get Listing
+ *
+ * One Listing you can see, with its stored description (``description`` null = not
+ * saved yet; open the source).
  */
 export const getListing = <ThrowOnError extends boolean = false>(options: Options<GetListingData, ThrowOnError>): RequestResult<GetListingResponses, GetListingErrors, ThrowOnError> => (options.client ?? client).get<GetListingResponses, GetListingErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -512,6 +515,16 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  * ``hide_unstated_experience`` hides Listings that state no experience;
  * ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
  * (Preferences ``batch_year``; Listings that name no batch stay).
+ *
+ * "New since your last visit": ``record_visit`` (send it once per page load, not on
+ * refetches; ignored with a cursor) records this visit. A visit more than 30 minutes
+ * after the previous one starts a new session whose baseline ``new_since`` is the
+ * previous visit; within a session it stays, and the first visit ever sees nothing as
+ * new. No visit is recorded until I have stored scores (a provisional feed keeps the
+ * baseline). A card is new when it was first seen, or first scored for me, after
+ * ``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``
+ * keeps the first page's baseline. ``include_facets`` (first page only) adds the filter
+ * counts (``facets``; ``facets_approximate`` in the provisional state).
  */
 export const getFeed = <ThrowOnError extends boolean = false>(options?: Options<GetFeedData, ThrowOnError>): RequestResult<GetFeedResponses, GetFeedErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedResponses, GetFeedErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

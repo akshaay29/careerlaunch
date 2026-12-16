@@ -28,6 +28,9 @@ class MatchScore(Base):
     weights_version: Mapped[int] = mapped_column(Integer)
     vocab_version: Mapped[str] = mapped_column(Text)
     computed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # spec-feed-ux (0025): when this row was first stored (kept on update); NULL for rows
+    # stored before 0025. "New since your last visit" reads GREATEST(first_seen_at, this).
+    first_scored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class MatchScoreMissingSkill(Base):
@@ -50,3 +53,7 @@ class MatchState(Base):
     scores_stale_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_computed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_candidates: Mapped[int | None] = mapped_column(Integer)
+    # spec-feed-ux (0025): the last feed visit, and the "new since your last visit" baseline
+    # of the current visit (the previous visit's last activity).
+    feed_last_visit_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    feed_new_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

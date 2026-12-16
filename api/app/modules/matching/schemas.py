@@ -1,6 +1,7 @@
 """matching.schemas: the Match Score breakdown (AD-9) and API DTOs."""
 
 import uuid
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
@@ -120,6 +121,10 @@ class FeedItem(ListingOut):
 
     score: int = Field(ge=0, le=100)
     below_threshold: bool
+    # spec-feed-ux: when this Listing was first scored for me (null in the provisional
+    # state or for an older score). The card is new when the later of ``first_seen_at``
+    # and this is after the feed's ``new_since``.
+    first_scored_at: datetime | None = None
 
 
 class FeedLevelFilter(BaseModel):
@@ -133,6 +138,55 @@ class FeedLevelFilter(BaseModel):
     hide_unstated_experience: bool
     batch_filter: bool
     batch_year: int | None
+
+
+class FeedSourceKindCounts(BaseModel):
+    ats: int = Field(ge=0)
+    aggregator: int = Field(ge=0)
+    linkedin: int = Field(ge=0)
+
+
+class FeedJobTypeCounts(BaseModel):
+    internship: int = Field(ge=0)
+    full_time: int = Field(ge=0)
+
+
+class FeedExperienceCounts(BaseModel):
+    any: int = Field(ge=0)
+    fresher: int = Field(ge=0, description="experience=0")
+    up_to_1: int = Field(ge=0, description="experience=1")
+    up_to_2: int = Field(ge=0, description="experience=2")
+    up_to_3: int = Field(ge=0, description="experience=3")
+
+
+class FeedFacets(BaseModel):
+    """How many cards each filter control would give (spec-feed-ux). Every count keeps all
+    the OTHER active filters, the threshold rule (or ``show_below_threshold``) and the
+    duplicate collapse exactly as the cards do, and changes only that one control:
+
+    * ``source_kinds`` and ``job_types`` (multi-select, what a click gives): for a value
+      that is off, my current selection plus that value (with no selection, that value
+      alone); for a value that is on, its own cards within the selection. Kinds: ``ats``
+      = company career sites, ``aggregator`` = remote job boards, ``linkedin``;
+    * ``experience``: that experience bucket;
+    * ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my
+      batch; null without a graduation year), ``new`` (only Listings new since my last
+      visit; null before my first visit): with that toggle on;
+    * ``batch_named``: current cards (batch toggle off) that name a graduation batch (the
+      batch toggle can only hide those; 0 = it changes nothing);
+    * ``total``: the cards of the current filters.
+
+    A control with a count of 0 can match nothing for me right now."""
+
+    total: int = Field(ge=0)
+    source_kinds: FeedSourceKindCounts
+    job_types: FeedJobTypeCounts
+    experience: FeedExperienceCounts
+    remote: int = Field(ge=0)
+    stated: int = Field(ge=0)
+    batch: int | None = Field(ge=0)
+    batch_named: int = Field(ge=0)
+    new: int | None = Field(ge=0)
 
 
 class Feed(BaseModel):
@@ -169,3 +223,10 @@ class Feed(BaseModel):
     items: list[FeedItem]
     next_cursor: str | None
     level_filter: FeedLevelFilter
+    # spec-feed-ux. ``new_since``: a card is new when the later of its ``first_seen_at`` and
+    # ``first_scored_at`` is after this (null before my first recorded visit: nothing is
+    # new). ``facets``: with ``include_facets`` on the first page only, else null.
+    # ``facets_approximate``: the counts come from the provisional scoring (hints only).
+    new_since: datetime | None = None
+    facets: FeedFacets | None = None
+    facets_approximate: bool = False

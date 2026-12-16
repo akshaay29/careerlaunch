@@ -69,7 +69,7 @@ class HttpJobBoardClient:
     async def list_board(self, board: Board) -> list[Posting]:
         try:
             if board.ats == "greenhouse":
-                return ats.map_greenhouse(board, await self._get(ats.greenhouse_url(board)))
+                return ats.map_greenhouse(board, await self._greenhouse(board))
             if board.ats == "lever":
                 return ats.map_lever(
                     board, await self._get(ats.lever_url(board), {"mode": "json"})
@@ -98,6 +98,18 @@ class HttpJobBoardClient:
         except (ValueError, TypeError, AttributeError, KeyError):
             raise BoardFetchError("bad_payload") from None
         raise BoardFetchError("bad_payload", f"unknown ats {board.ats!r}")
+
+    async def _greenhouse(self, board: Board) -> Any:
+        """The board's jobs with their ``content`` (one call instead of a detail call per
+        kept posting; 0.6-11 MB on the largest boards, spec-feed-ux). A body over the byte
+        cap falls back to the plain list, whose postings then take the detail path."""
+        try:
+            return await self._get(ats.greenhouse_url(board), {"content": "true"})
+        except BoardFetchError as exc:
+            if exc.kind != "too_large":
+                raise
+            logger.info("greenhouse_content_too_large", extra={"board": board.slug})
+        return await self._get(ats.greenhouse_url(board))
 
     async def _smartrecruiters(self, board: Board) -> BoardPage:
         items: list[Any] = []
