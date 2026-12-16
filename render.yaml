@@ -95,7 +95,7 @@ services:
       - key: LISTING_PURGE_GRACE_DAYS
         value: "30"
       - key: LISTING_POOL_CAP
-        value: "30000"
+        value: "20000"
       - key: DB_QUOTA_BYTES
         value: "524288000"
       - key: DB_QUOTA_ALERT_PERCENT

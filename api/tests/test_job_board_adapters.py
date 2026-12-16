@@ -474,7 +474,8 @@ async def test_details_are_capped_and_stop_at_the_deadline() -> None:
 
 def test_text_helpers() -> None:
     assert t.html_to_text("&lt;p&gt;Hi &amp;amp; bye&lt;/p&gt;", unescape_first=True) == "Hi & bye"
-    assert t.html_to_text("<script>x()</script><p>a</p><li>b</li>") == "a\n\nb"
+    # spec-feed-ux: a list item keeps its bullet.
+    assert t.html_to_text("<script>x()</script><p>a</p><li>b</li>") == "a\n\n• b"
     assert t.join_locations(["Pune", "pune", "", None], remote=True) == "Remote; Pune"
     assert len(t.join_locations([f"City {i}" for i in range(100)])) <= 200
     assert t.parse_datetime(1788944388738).year == 2026  # epoch ms (Lever createdAt)

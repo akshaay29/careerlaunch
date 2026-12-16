@@ -174,7 +174,7 @@ def test_unseen_settings_have_floors(monkeypatch: pytest.MonkeyPatch) -> None:
 
     settings = Settings(_env_file=None)
     assert (settings.listing_unseen_days, settings.listing_unseen_runs) == (14, 3)
-    assert settings.listing_purge_grace_days == 30 and settings.listing_pool_cap == 30000
+    assert settings.listing_purge_grace_days == 30 and settings.listing_pool_cap == 20000
     assert settings.db_quota_bytes == 500 * 1024 * 1024 and settings.db_quota_alert_percent == 80
     with pytest.raises(ValidationError):
         Settings(_env_file=None, listing_unseen_days=6)  # type: ignore[arg-type]
