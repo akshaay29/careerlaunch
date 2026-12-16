@@ -81,6 +81,7 @@ async def test_usage_shows_only_my_runs_without_ids_or_params(
         "cost_usd",
         "items",
         "ingested",
+        "source",
     }
     text = res.text
     for secret in ("fakerun", "Secret Role", "params", "run_key", "apify", TOKEN):

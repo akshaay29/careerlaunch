@@ -8,6 +8,7 @@ import {
   KanbanSquare,
   KeyRound,
   LayoutList,
+  Radar,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -24,6 +25,7 @@ import { SETTINGS_CONSENT_PATH } from "@/lib/consent";
 import { SETTINGS_DOCUMENTS_PATH } from "@/lib/documents";
 import { SETTINGS_HIDDEN_JOBS_PATH } from "@/lib/hidden-jobs";
 import { SETTINGS_ADDED_JOBS_PATH } from "@/lib/manual-listing";
+import { SETTINGS_JOB_SOURCES_PATH } from "@/lib/personal-sources";
 import { SETTINGS_PREFERENCES_PATH } from "@/lib/preferences";
 import { SETTINGS_PROVIDER_KEY_PATH } from "@/lib/provider-key";
 import { SETTINGS_RESUMES_PATH } from "@/lib/resumes";
@@ -73,6 +75,12 @@ const PAGES = [
     icon: KeyRound,
     title: "Apify connection",
     description: "Collect fresh LinkedIn jobs with your own Apify account.",
+  },
+  {
+    href: SETTINGS_JOB_SOURCES_PATH,
+    icon: Radar,
+    title: "Job sources",
+    description: "Add Naukri, Wellfound or Unstop to your own search. Off until you turn them on.",
   },
   {
     href: SETTINGS_RESUMES_PATH,

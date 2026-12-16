@@ -29,6 +29,7 @@ import {
   sourceAttribution,
   sourceKind,
   sourceLine,
+  salaryText,
 } from "./listings.ts";
 
 function listing(id: string, overrides: Partial<ListingOut> = {}): ListingOut {
@@ -282,4 +283,29 @@ test("the rendered outbound links: Source badge and Apply carry the right href a
     outboundLinks({ source: "linkedin", source_label: "LinkedIn", url: "javascript:alert(1)" }).apply,
     null,
   );
+});
+
+test("personal sources: private attribution, the right Apply label, pay as stated", () => {
+  const naukri = listing("n", {
+    source: "naukri",
+    source_label: "Naukri",
+    url: "https://www.naukri.com/job-listings-backend-developer-1",
+    salary: "3-5 Lacs PA",
+  });
+  assert.equal(sourceKind("naukri"), "personal");
+  assert.equal(sourceKind("unstop"), "personal");
+  assert.equal(sourceLine(naukri), "via Naukri · only you see this");
+  assert.equal(applyLabel(naukri), "Apply on Naukri");
+  assert.equal(
+    applyLabel({ ...naukri, url: "https://careers.acme.example/jobs/1" }),
+    "Apply on company site",
+  );
+  assert.equal(
+    applyLabel(listing("u", { source: "unstop", source_label: "Unstop", url: "https://unstop.com/jobs/x-1" })),
+    "Apply on Unstop",
+  );
+  assert.equal(outboundRel(naukri), "noopener noreferrer nofollow");
+  assert.equal(salaryText(naukri), "3-5 Lacs PA");
+  assert.equal(salaryText(listing("a", { salary: "  " })), null);
+  assert.equal(salaryText(listing("a")), null);
 });

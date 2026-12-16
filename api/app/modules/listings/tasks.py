@@ -38,6 +38,12 @@
   refined (``quality_version`` NULL): the job type inferred from the title and a missing
   fingerprint filled in. A chain that fails records ``listings.quality_backfill_failed``.
 
+* spec-personal-sources: ``listings.personal_sources_sweep`` (a global hourly ``schedules``
+  row from migration 0027, first due two hours after it) enqueues, per Student who turned the
+  Source on and is due, ``listings.collect_naukri`` / ``listings.collect_wellfound``
+  (``owner_id``; key ``<task>:student:<owner>:<slot>``), and the shared
+  ``listings.collect_unstop`` (``pass_id``; one per 12-hour slot).
+
 All are idempotent: the run's ``run_key`` and status make a repeat a no-op.
 """
 
@@ -58,6 +64,10 @@ BACKFILL_LEVELS = "listings.backfill_levels"
 LEVELS_SWEEP = "listings.levels_sweep"
 BACKFILL_QUALITY = "listings.backfill_quality"
 QUALITY_SWEEP = "listings.quality_sweep"
+PERSONAL_SOURCES_SWEEP = "listings.personal_sources_sweep"
+COLLECT_NAUKRI = "listings.collect_naukri"
+COLLECT_WELLFOUND = "listings.collect_wellfound"
+COLLECT_UNSTOP = "listings.collect_unstop"
 
 # A poll that keeps hitting a transient Apify error must outlast the run's 3-hour window,
 # or the run would stay ``running`` with nobody polling it: 8 runs with waits of 4**n
@@ -192,3 +202,32 @@ async def quality_sweep() -> None:
     from app.modules.listings import service
 
     await service.sweep_quality()
+
+
+@task(PERSONAL_SOURCES_SWEEP)
+async def personal_sources_sweep() -> None:
+    from app.modules.listings import personal
+
+    await personal.sweep()
+
+
+# A repeat (a retry, a second sweep) is a no-op: the run key holds one run per slot.
+@task(COLLECT_NAUKRI)
+async def collect_naukri(*, owner_id: uuid.UUID) -> None:
+    from app.modules.listings import personal
+
+    await personal.collect_for_owner(owner_id, "naukri")
+
+
+@task(COLLECT_WELLFOUND)
+async def collect_wellfound(*, owner_id: uuid.UUID) -> None:
+    from app.modules.listings import personal
+
+    await personal.collect_for_owner(owner_id, "wellfound")
+
+
+@task(COLLECT_UNSTOP, retry=RetryPolicy(max_attempts=2, exponential_wait=8))
+async def collect_unstop(*, pass_id: uuid.UUID | None = None) -> None:
+    from app.modules.listings import collection
+
+    await collection.collect_unstop(pass_id=pass_id)

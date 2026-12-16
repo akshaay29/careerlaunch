@@ -4,6 +4,7 @@ import {
   CalendarDays,
   Clock,
   GraduationCap,
+  IndianRupee,
   MapPin,
   Sparkles,
 } from "lucide-react";
@@ -27,6 +28,7 @@ import {
   formatTimestampDate,
   listingDates,
   listingPath,
+  salaryText,
 } from "@/lib/listings";
 
 import { ApplyLink, ListingAttribution } from "./listing-attribution";
@@ -105,6 +107,21 @@ export function LevelBadges({
       )}
       {tags.batch ? <Badge variant="brand">{tags.batch}</Badge> : null}
     </div>
+  );
+}
+
+/** spec-personal-sources: the pay as the Source states it, or nothing. */
+export function SalaryLine({ salary }: { salary: string | null }) {
+  if (!salary) return null;
+  return (
+    <p
+      className="inline-flex items-center gap-1.5 text-xs text-muted-foreground"
+      data-testid="listing-salary"
+    >
+      <IndianRupee className="size-3.5 shrink-0" aria-hidden="true" />
+      <span className="sr-only">Pay: </span>
+      {salary}
+    </p>
   );
 }
 
@@ -222,6 +239,7 @@ export function ListingCard({
         </div>
         <ListingMetaLine listing={listing} />
         <LevelBadges listing={listing} />
+        <SalaryLine salary={salaryText(listing)} />
         {now !== undefined ? <ListingAgeFlags listing={listing} now={now} newSince={newSince} /> : null}
         <ListingDatesLine dates={dates} />
       </div>

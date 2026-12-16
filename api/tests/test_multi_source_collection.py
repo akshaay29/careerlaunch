@@ -27,6 +27,8 @@ REGISTRY = (
     Path(__file__).resolve().parents[1] / "app/modules/listings/data/company_boards.json"
 )
 SEED_SNAPSHOT = Path(__file__).resolve().parents[1] / "migrations/data/0022_company_boards.json"
+# 0027 seeds more boards (ON CONFLICT DO NOTHING): head holds both snapshots.
+MORE_BOARDS = Path(__file__).resolve().parents[1] / "migrations/data/0027_company_boards.json"
 
 
 def _reseed(db: MaintenanceDb) -> None:
@@ -665,8 +667,10 @@ def test_migration_seeds_sources_registry_and_schedules(mdb: MaintenanceDb) -> N
         command.upgrade(cfg, "head")
     registry = json.loads(SEED_SNAPSHOT.read_text(encoding="utf-8"))
     assert len(registry) >= 400
+    more = json.loads(MORE_BOARDS.read_text(encoding="utf-8"))
+    seeded = {(r["ats"], r["slug"]) for r in registry} | {(r["ats"], r["slug"]) for r in more}
     assert mdb.execute("SELECT count(*) FROM app.company_boards WHERE enabled") == [
-        (len(registry),)
+        (len(seeded),)
     ]
     labels = dict(mdb.execute("SELECT id, label FROM app.sources"))
     assert labels["greenhouse"] == "Greenhouse" and labels["remoteok"] == "Remote OK"

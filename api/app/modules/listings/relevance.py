@@ -126,8 +126,10 @@ _DECIMAL = re.compile(r"\d+\.\d+")  # "Web 3.0" is not level 3
 JUNIOR_KEYWORDS: tuple[str, ...] = (
     "intern", "internship", "interns", "graduate", "grad", "new grad", "junior", "jr",
     "entry", "entry level", "entry-level", "associate", "trainee", "fresher", "freshers",
-    "apprentice", "apprenticeship", "early career", "campus", "university", "student",
-    "level 1",
+    "apprentice", "apprenticeship", "campus", "university", "student", "level 1",
+    # spec-personal-sources: "early career(s)", "new college graduate", "leadership
+    # development program" are entry-level HINTS (levels.py) but never let "lead" give way:
+    # "Early Careers Program Lead" leads the programme.
 )
 INTERN_WORDS: tuple[str, ...] = ("intern", "internship", "interns")
 

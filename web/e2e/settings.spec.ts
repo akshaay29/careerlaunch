@@ -33,6 +33,7 @@ test.describe("settings", () => {
       ["Jobs you added", "/settings/added-jobs"],
       ["Consent", "/settings/consent"],
       ["Apify connection", "/settings/provider-key"],
+      ["Job sources", "/settings/job-sources"],
       ["Resumes", "/settings/resumes"],
       ["Documents", "/settings/documents"],
       ["Skill Profile", "/settings/skills"],

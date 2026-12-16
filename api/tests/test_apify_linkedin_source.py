@@ -45,7 +45,8 @@ def test_curious_coder_item_maps_to_a_draft() -> None:
     assert d.deadline is None
     assert DESCRIPTION_WORD in d.description
     # Only the ListingDraft fields survive: nothing else from the raw item.
-    assert "Someone Private" not in repr(d) and "salary" not in d.model_dump()
+    # (spec-personal-sources added a ``salary`` field: LinkedIn never maps one.)
+    assert "Someone Private" not in repr(d) and d.model_dump()["salary"] == ""
 
 
 def test_curious_coder_expiry_and_types() -> None:

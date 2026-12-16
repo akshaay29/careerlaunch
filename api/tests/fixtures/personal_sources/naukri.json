@@ -1,0 +1,193 @@
+[
+ {
+  "jobId": "110323003865",
+  "title": "Hiring Software Engineers - Fresher & Experienced Both",
+  "companyName": "Independent Recruitment Consultant (freelancer)",
+  "experienceText": "0-5 Yrs",
+  "minimumExperience": 0,
+  "maximumExperience": 5,
+  "salary": "3-8 Lacs PA",
+  "location": "Hybrid - Hyderabad, Chennai, Bengaluru",
+  "locations": [
+   {
+    "label": "Hyderabad"
+   },
+   {
+    "label": "Chennai"
+   },
+   {
+    "label": "Bengaluru"
+   }
+  ],
+  "createdDate": "2026-12-15T09:46:43.154Z",
+  "portalUrl": "https://www.naukri.com/job-listings-hiring-software-engineers-fresher-experienced-both-independent-recruitment-consultant-freelancer-hyderabad-chennai-bengaluru-0-to-5-years-110323003865",
+  "companyApplyUrl": null,
+  "applyRedirectUrl": null,
+  "descriptionSnippet": "• Bachelor's degree in Computer Science or a related field • 0 - 5 years of experience in software development (Freshers can also apply) • Strong problem-solving and analytical skills",
+  "description": "• Bachelor's degree in Computer Science or a related field • 0 - 5 years of experience in software development (Freshers can also apply) • Strong problem-solving and analytical skills",
+  "consultant": true,
+  "isRepost": false,
+  "repostOfId": null,
+  "wfhType": "hybrid",
+  "jobType": "fulltime",
+  "internship": null,
+  "contactName": null,
+  "contactEmail": null,
+  "contactPhone": null,
+  "extractedEmails": [],
+  "extractedPhones": []
+ },
+ {
+  "jobId": "091226003983",
+  "title": "IT Fresher",
+  "companyName": "Creative Hands HR",
+  "experienceText": "0-4 Yrs",
+  "minimumExperience": 0,
+  "maximumExperience": 4,
+  "salary": "2.25-4 Lacs PA",
+  "location": "Hyderabad, Chennai, Bengaluru",
+  "locations": [
+   {
+    "label": "Hyderabad"
+   },
+   {
+    "label": "Chennai"
+   },
+   {
+    "label": "Bengaluru"
+   }
+  ],
+  "createdDate": "2026-12-09T05:15:53.185Z",
+  "portalUrl": "https://www.naukri.com/job-listings-it-fresher-creative-hands-hr-hyderabad-chennai-bengaluru-0-to-4-years-091226003983",
+  "companyApplyUrl": null,
+  "applyRedirectUrl": null,
+  "descriptionSnippet": "Bachelors / Masters in Computer Science or related field with knowledge of Java,Python,C++,JavaScript,HTML,CSS Mail your CV to careers@example.test or call +91 90000 00003.",
+  "description": "Job highlights Bachelor's/Master's in Computer Science or related field with knowledge of Java, Python, C++, JavaScript, HTML, CSS Learn and apply programming languages, assist in software testing, identify and resolve bugs Job description - Learn & apply various programming languages, coding practi",
+  "consultant": true,
+  "isRepost": false,
+  "repostOfId": null,
+  "wfhType": "office",
+  "jobType": "fulltime",
+  "internship": null,
+  "contactName": "A Recruiter",
+  "contactEmail": "hiring@example.test",
+  "contactPhone": "+91 90000 00001",
+  "extractedEmails": [
+   "jobs@example.test"
+  ],
+  "extractedPhones": [
+   "9000000002"
+  ],
+  "recruiterName": "A Recruiter",
+  "recruiterProfile": {
+   "email": "r@example.test"
+  }
+ },
+ {
+  "jobId": "111126929412",
+  "title": "Staff Site Reliability Engineer",
+  "companyName": "Okta",
+  "experienceText": "0-3 Yrs",
+  "minimumExperience": 0,
+  "maximumExperience": 3,
+  "salary": "Not disclosed",
+  "location": "Bengaluru",
+  "locations": [
+   {
+    "label": "Bengaluru"
+   }
+  ],
+  "createdDate": "2026-12-09T05:26:35.997Z",
+  "portalUrl": "https://www.naukri.com/job-listings-staff-site-reliability-engineer-okta-identity-india-private-limited-bengaluru-0-to-3-years-111126929412",
+  "companyApplyUrl": null,
+  "applyRedirectUrl": null,
+  "descriptionSnippet": "Job Summary Secure Every Identity, from AI to Human. Identity is the key to unlocking the potential of AI. Okta secures AI by building the trusted, neutral infrastructure that enables organizations to safely embrace this new era. This work requires a relentless drive to solve complex challenges with",
+  "description": "Job Summary Secure Every Identity, from AI to Human. Identity is the key to unlocking the potential of AI. Okta secures AI by building the trusted, neutral infrastructure that enables organizations to safely embrace this new era. This work requires a relentless drive to solve complex challenges with",
+  "consultant": false,
+  "isRepost": false,
+  "repostOfId": null,
+  "wfhType": "remote",
+  "jobType": "fulltime",
+  "internship": null,
+  "contactName": null,
+  "contactEmail": null,
+  "contactPhone": null,
+  "extractedEmails": [],
+  "extractedPhones": []
+ },
+ {
+  "jobId": "101226013057",
+  "title": "Senior Java & Web Applications Developer",
+  "companyName": "Net Connect",
+  "experienceText": "0 Yrs",
+  "minimumExperience": 0,
+  "maximumExperience": 0,
+  "salary": "Not disclosed",
+  "location": "Bengaluru",
+  "locations": [
+   {
+    "label": "Bengaluru"
+   }
+  ],
+  "createdDate": "2026-12-10T05:28:50.025Z",
+  "portalUrl": "https://www.naukri.com/job-listings-senior-java-web-applications-developer-net-connect-bengaluru-0-to-0-years-101226013057",
+  "companyApplyUrl": "https://careers.example.test/apply/123",
+  "applyRedirectUrl": null,
+  "descriptionSnippet": "Facilitate Japanese-English technical communication for requirement clarification,discussions,and delivery coordination The role involves close collaboration with client stakeholders on requirement clarification,solution walkthroughs,development progress reviews,and issue resolution Strong hands-on ",
+  "description": "Key Responsibilities - Develop and support enterprise applications using Java, Spring, Spring Boot, REST APIs, microservices, and SQL. - Translate client requirements into technical solutions through business process analysis and solution design. - Serve as a liaison between Japanese onsite stakehol",
+  "consultant": false,
+  "isRepost": false,
+  "repostOfId": null,
+  "wfhType": "office",
+  "jobType": "fulltime",
+  "internship": null,
+  "contactName": null,
+  "contactEmail": null,
+  "contactPhone": null,
+  "extractedEmails": [],
+  "extractedPhones": []
+ },
+ {
+  "jobId": "999000000001",
+  "title": "Hiring Software Engineers - Fresher & Experienced Both",
+  "companyName": "Independent Recruitment Consultant (freelancer)",
+  "experienceText": "0-5 Yrs",
+  "minimumExperience": 0,
+  "maximumExperience": 5,
+  "salary": "3-8 Lacs PA",
+  "location": "Hybrid - Hyderabad, Chennai, Bengaluru",
+  "locations": [
+   {
+    "label": "Hyderabad"
+   },
+   {
+    "label": "Chennai"
+   },
+   {
+    "label": "Bengaluru"
+   }
+  ],
+  "createdDate": "2026-12-15T09:46:43.154Z",
+  "portalUrl": "https://www.naukri.com/job-listings-hiring-software-engineers-fresher-experienced-both-independent-recruitment-consultant-freelancer-hyderabad-chennai-bengaluru-0-to-5-years-110323003865",
+  "companyApplyUrl": null,
+  "applyRedirectUrl": null,
+  "descriptionSnippet": "• Bachelor's degree in Computer Science or a related field • 0 - 5 years of experience in software development (Freshers can also apply) • Strong problem-solving and analytical skills",
+  "description": "• Bachelor's degree in Computer Science or a related field • 0 - 5 years of experience in software development (Freshers can also apply) • Strong problem-solving and analytical skills",
+  "consultant": true,
+  "isRepost": true,
+  "repostOfId": "110323003865",
+  "wfhType": "hybrid",
+  "jobType": "fulltime",
+  "internship": null,
+  "contactName": null,
+  "contactEmail": null,
+  "contactPhone": null,
+  "extractedEmails": [],
+  "extractedPhones": []
+ },
+ {
+  "jobId": null,
+  "title": "No id"
+ },
+ "not an object"
+]

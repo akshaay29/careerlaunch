@@ -6,6 +6,7 @@ import {
   CalendarClock,
   CalendarDays,
   FileQuestion,
+  IndianRupee,
   MapPin,
   RefreshCw,
   type LucideIcon,
@@ -26,7 +27,13 @@ import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SkeletonList } from "@/components/ui/skeleton";
-import { MANUAL_SOURCE, formatDate, formatJobType, formatTimestampDate } from "@/lib/listings";
+import {
+  MANUAL_SOURCE,
+  formatDate,
+  formatJobType,
+  formatTimestampDate,
+  salaryText,
+} from "@/lib/listings";
 
 import { DeleteManualListing } from "./delete-manual-listing";
 import { NotInterestedButton } from "./not-interested-button";
@@ -230,6 +237,7 @@ export function ListingDetail({ id }: { id: string }) {
         <Fact label="Job type" icon={Briefcase} value={formatJobType(listing.job_type)} />
         <Fact label="Posted" icon={CalendarDays} value={formatTimestampDate(listing.posted_at)} />
         <Fact label="Apply by" icon={CalendarClock} value={formatDate(listing.deadline)} />
+        <Fact label="Pay" icon={IndianRupee} value={salaryText(listing)} />
       </dl>
       {listing.skills.length > 0 ? (
         <section className="flex flex-col gap-2">

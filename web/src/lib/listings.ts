@@ -28,11 +28,24 @@ export const ATS_SOURCES: readonly string[] = [
  * link back to the job on their site, and for their name as the source. */
 export const AGGREGATOR_SOURCES: readonly string[] = ["remoteok", "himalayas", "jobicy"];
 
-export type SourceKind = "ats" | "aggregator" | "linkedin" | "manual";
+/** spec-personal-sources: Sources a Student turns on for their own search (Settings, Job
+ * sources). Their Listings are private to that Student. */
+export const PERSONAL_SOURCES: readonly string[] = ["naukri", "wellfound", "unstop"];
+/** The sites of the personal Sources: an Apply link there says "Apply on Naukri". */
+const PERSONAL_SITES: Record<string, string> = {
+  naukri: "naukri.com",
+  wellfound: "wellfound.com",
+  unstop: "unstop.com",
+};
+/** Added to the Source line of a personal Source's Listing. */
+export const ONLY_YOU = "only you see this";
+
+export type SourceKind = "ats" | "aggregator" | "linkedin" | "personal" | "manual";
 
 export function sourceKind(source: string): SourceKind {
   if (ATS_SOURCES.includes(source)) return "ats";
   if (AGGREGATOR_SOURCES.includes(source)) return "aggregator";
+  if (PERSONAL_SOURCES.includes(source)) return "personal";
   return source === MANUAL_SOURCE ? "manual" : "linkedin";
 }
 
@@ -50,6 +63,7 @@ export function sourceAttribution(listing: Attributed): string | null {
   if (sourceKind(listing.source) === "ats" && company) {
     return `via ${listing.source_label} · ${company} careers`;
   }
+  if (sourceKind(listing.source) === "personal") return `via ${listing.source_label} · ${ONLY_YOU}`;
   return `via ${listing.source_label}`;
 }
 
@@ -123,12 +137,27 @@ export function applyLabel(listing: Linked): string {
   const kind = sourceKind(listing.source);
   if (kind === "manual") return "Apply";
   if (kind === "ats") return "Apply on company site";
+  if (kind === "personal") {
+    const apply = safeExternalUrl(listing.url);
+    const site = PERSONAL_SITES[listing.source];
+    if (apply && site) {
+      const host = new URL(apply).hostname;
+      if (host !== site && !host.endsWith(`.${site}`)) return "Apply on company site";
+    }
+  }
   if (kind === "aggregator") {
     const apply = safeExternalUrl(listing.url);
     const attribution = attributionHref(listing);
     if (apply && (!attribution || !sameHost(apply, attribution))) return "Apply on company site";
   }
   return `Apply on ${listing.source_label}`;
+}
+
+/** The pay as the Source states it ("3-5 Lacs PA", "₹25,000/month"), or null. Shown as
+ * given, never parsed. */
+export function salaryText(listing: { salary?: string | null }): string | null {
+  const text = listing.salary?.trim();
+  return text ? text : null;
 }
 
 /** Company · location · job type, skipping the parts the Source did not give. */
