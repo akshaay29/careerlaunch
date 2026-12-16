@@ -13,10 +13,11 @@ import {
   useState,
 } from "react";
 
-import { getProviderKey } from "@/api";
+import { listProviderKeys } from "@/api";
 import { useReducedMotion } from "@/components/motion/use-reduced-motion";
 import { Button } from "@/components/ui/button";
 import { scrollBehavior } from "@/lib/motion";
+import { hasUsableKey } from "@/lib/provider-keys";
 import {
   type ResolvedStep,
   TOUR_REPLAY_EVENT,
@@ -135,9 +136,9 @@ export function DashboardTour({ ready, canAutoStart }: { ready: boolean; canAuto
   const apifyConnected = useRef(false);
   useEffect(() => {
     let active = true;
-    getProviderKey()
+    listProviderKeys()
       .then(({ data }) => {
-        if (active && data) apifyConnected.current = data.has_key && !data.needs_reentry;
+        if (active && data) apifyConnected.current = hasUsableKey(data);
       })
       .catch(() => {});
     return () => {
