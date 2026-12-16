@@ -14,7 +14,7 @@ Source, so no schedule row is added, and nothing is enqueued or backfilled here.
 ``lock_timeout`` keeps a busy table from queueing the app behind the migration.
 
 Revision ID: 0030_indeed_source
-Revises: 0028_refresh_incremental
+Revises: 0029_apify_key_pool
 Create Date: 2026-12-17
 """
 
@@ -23,8 +23,6 @@ from collections.abc import Sequence
 from alembic import op
 
 revision: str = "0030_indeed_source"
-# The integrator re-points this to 0029_apify_key_pool when that branch merges (the task's
-# agreed order); on its own branch the chain continues from the current head.
 down_revision: str | None = "0029_apify_key_pool"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
