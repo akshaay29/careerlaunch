@@ -15,7 +15,7 @@ from typing import Any
 import httpx
 
 from app.adapters.job_boards import aggregators as agg
-from app.adapters.job_boards import ats
+from app.adapters.job_boards import ats, unstop
 from app.adapters.job_boards.http import (
     DEFAULT_MAX_BYTES,
     LARGE_BODY_BYTES,
@@ -200,6 +200,25 @@ class HttpJobBoardClient:
             for posting in agg.map_jobicy(jobs):
                 seen.setdefault(posting.draft.source_job_id, posting)
             await self._sleep(1.0)
+        return list(seen.values())
+
+    async def list_unstop(self) -> list[Posting]:
+        """At most ``unstop.MAX_PAGES`` pages of jobs and of internships, one second apart
+        (spec-personal-sources)."""
+        seen: dict[str, Posting] = {}
+        try:
+            for opportunity in unstop.OPPORTUNITIES:
+                for page in range(1, unstop.MAX_PAGES + 1):
+                    items, last_page = unstop.unstop_page(
+                        await self._get(unstop.SEARCH_URL, unstop.page_params(opportunity, page))
+                    )
+                    for posting in unstop.map_unstop(items):
+                        seen.setdefault(posting.draft.source_job_id, posting)
+                    await self._sleep(1.0)
+                    if not items or page >= last_page:
+                        break
+        except (ValueError, TypeError, AttributeError, KeyError):
+            raise BoardFetchError("bad_payload") from None
         return list(seen.values())
 
     async def aclose(self) -> None:

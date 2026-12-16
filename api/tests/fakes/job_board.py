@@ -43,7 +43,10 @@ class FakeJobBoardClient:
         boards: dict[tuple[str, str], list[Posting] | Exception] | None = None,
         aggregators: dict[str, list[Posting] | Exception] | None = None,
         delays: dict[tuple[str, str], float] | None = None,
+        unstop: list[Posting] | Exception | None = None,
     ) -> None:
+        self.unstop = unstop if unstop is not None else []
+        self.unstop_calls = 0
         self.boards = boards or {}
         self.delays = delays or {}
         self.aggregators = aggregators or {}
@@ -70,6 +73,12 @@ class FakeJobBoardClient:
         self.described.append(posting.draft.source_job_id)
         draft = posting.draft.model_copy(update={"description": "Described: Python, Docker."})
         return Posting(draft, posting.remote, posting.entry_level, needs_detail=False)
+
+    async def list_unstop(self) -> list[Posting]:
+        self.unstop_calls += 1
+        if isinstance(self.unstop, Exception):
+            raise self.unstop
+        return list(self.unstop)
 
     async def list_aggregator(self, source: str) -> list[Posting]:
         self.aggregator_calls.append(source)
