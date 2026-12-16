@@ -95,9 +95,14 @@ async def test_listings_has_no_description_or_owner_column(listing_db: ListingDb
         )
     }
     assert "owner_id" not in cols
-    # Only a Student's own manual Listing may keep a description (Story 4.3; a CHECK keeps it
-    # off pool Listings, see test_manual_listings.py).
-    assert {c for c in cols if "desc" in c} == {"private_description"}
+    # Only a Student's own manual Listing may keep its full description (Story 4.3; a CHECK
+    # keeps it off pool Listings, see test_manual_listings.py). Pool Listings keep only the
+    # bounded display text (spec-feed-ux, at most 2,500 characters).
+    assert {c for c in cols if "desc" in c} == {
+        "private_description",
+        "description",
+        "description_trimmed",
+    }
 
 
 async def test_description_privacy(
@@ -108,11 +113,17 @@ async def test_description_privacy(
     assert await _collect(engine, adapter, collected_by=student) == 1
     (listing_id,) = [r[0] for r in listing_db.execute("SELECT id FROM app.listings")]
 
-    # No column other than the lexeme vector holds any description text...
+    # No column other than the lexeme vector and the bounded display text (spec-feed-ux; a
+    # LinkedIn excerpt of at most 500 characters) holds any description text...
     plain = listing_db.execute(
-        "SELECT to_jsonb(l) - 'search_doc' FROM app.listings l WHERE id = %s", (listing_id,)
+        "SELECT to_jsonb(l) - 'search_doc' - 'description' FROM app.listings l WHERE id = %s",
+        (listing_id,),
     )[0][0]
     assert DESCRIPTION_ONLY_WORD not in str(plain)
+    (shown,) = listing_db.execute(
+        "SELECT description FROM app.listings WHERE id = %s", (listing_id,)
+    )[0]
+    assert shown == DESCRIPTION and len(shown) <= 500
     # ...and the vector holds lexemes, never the text itself.
     row = listing_db.listing(listing_id)
     assert row is not None

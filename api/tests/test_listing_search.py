@@ -84,7 +84,10 @@ async def test_search_route_wins_over_the_detail_route(
     assert resp.status_code == 200 and "items" in resp.json()
     item = resp.json()["items"][0]
     detail = await client.get(f"{LISTINGS}/{item['id']}", headers=headers)
-    assert detail.status_code == 200 and detail.json() == item
+    assert detail.status_code == 200
+    # spec-feed-ux: only the detail carries the stored description.
+    shown = {k: v for k, v in detail.json().items() if k not in ("description", "description_kind")}
+    assert shown == item
 
 
 async def test_item_shape_matches_browse(

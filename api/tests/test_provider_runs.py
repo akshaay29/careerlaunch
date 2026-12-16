@@ -371,11 +371,17 @@ async def test_success_ingests_and_records(
             {"items": 10, "ingested": 8, "rejected": 2, "duplicates": 0, "not_visible": 0},
         )
     ]
-    # Descriptions (beyond search_doc lexemes) and raw items are never stored.
+    # Descriptions (beyond search_doc lexemes and the bounded display excerpt, spec-feed-ux)
+    # and raw items are never stored.
     dump = repr(
-        listing_db.execute("SELECT to_jsonb(l) - 'search_doc' FROM app.listings l")
+        listing_db.execute(
+            "SELECT to_jsonb(l) - 'search_doc' - 'description' FROM app.listings l"
+        )
     ) + repr(runs_db.runs())
     assert DESCRIPTION_WORD not in dump and "Someone Private" not in dump
+    excerpts = [r[0] for r in listing_db.execute("SELECT description FROM app.listings")]
+    assert all(e is None or len(e) <= 500 for e in excerpts)  # LinkedIn: an excerpt only
+    assert "Someone Private" not in repr(excerpts)
     # A repeat poll is a no-op.
     await tasks.poll_provider_run(provider_run_id=run_id)
     assert len(runner.fetches) == 1
