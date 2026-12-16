@@ -11,6 +11,8 @@
 * ``provider_runs`` takes a purpose ``unstop``: the one-Student Unstop read of "Refresh now" is
   tracked like a run (``starting`` to ``succeeded`` / ``failed``) but has no Apify run and no
   charge, so the two checks that demand an Apify run id and a positive charge exempt it.
+  Nothing is scheduled or enqueued here: the ``listings.refresh_unstop`` job exists only when
+  a Student presses "Refresh now".
 
 ``lock_timeout`` keeps a busy table from queueing the app behind the migration.
 
@@ -25,6 +27,7 @@ from alembic import op
 
 revision: str = "0028_refresh_incremental"
 down_revision: str | None = "0027_personal_sources"
+REFRESH_TASK = "listings.refresh_unstop"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -56,6 +59,12 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '5s'")
+    # The older code has no such task: a deferred job would fail there.
+    op.execute(f"DELETE FROM app.job_outbox WHERE task = '{REFRESH_TASK}'")
+    op.execute(
+        "DELETE FROM app.procrastinate_jobs "
+        f"WHERE task_name = '{REFRESH_TASK}' AND status = 'todo'"
+    )
     op.execute("DELETE FROM app.provider_runs WHERE purpose = 'unstop'")
     op.execute(
         "ALTER TABLE app.provider_runs "

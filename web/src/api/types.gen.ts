@@ -1181,7 +1181,9 @@ export type PersonalSourceList = {
  * ``estimated_monthly_usd`` a month at ``cadence_hours``); Unstop is free. Its jobs are
  * private to me. ``last_status`` / ``last_error``: my latest run of it (``refused`` or
  * ``failed`` with the reason, e.g. ``monthly_cap``, ``charge_below_minimum``); for Unstop
- * ``last_run_at`` is the last shared read.
+ * ``last_run_at`` is the last shared read. ``incremental``: its runs pay only for jobs new
+ * since the last one (so ``estimated_run_usd`` is the most a run can cost, usually far less);
+ * ``hit_limit``: the last run returned exactly its limit, so there may be more jobs.
  */
 export type PersonalSourceOut = {
     /**
@@ -1228,6 +1230,14 @@ export type PersonalSourceOut = {
      * Last Error
      */
     last_error: string | null;
+    /**
+     * Incremental
+     */
+    incremental: boolean;
+    /**
+     * Hit Limit
+     */
+    hit_limit: boolean;
 };
 
 /**
@@ -1565,15 +1575,125 @@ export type ProviderUsageStatus = {
 };
 
 /**
+ * RefreshPlan
+ *
+ * What one click would do now: each source in the order it starts, the cost of the ones
+ * that would run (``total_usd``) and what is left of the month's spend cap. Sources I have
+ * turned off are not in it.
+ */
+export type RefreshPlan = {
+    /**
+     * Sources
+     */
+    sources: Array<RefreshPlanSource>;
+    /**
+     * Total Usd
+     */
+    total_usd: number;
+    /**
+     * Budget Left Usd
+     */
+    budget_left_usd: number;
+};
+
+/**
+ * RefreshPlanSource
+ *
+ * What a refresh would do with one source now. ``usd`` is what it adds to the cost:
+ * LinkedIn's estimate, or for Naukri and Wellfound (``up_to``) the most a run can cost (the
+ * run's own cap; usually far less, because only new jobs are paid for). ``will_run`` false
+ * says why in ``reason`` (``cooldown``, ``in_progress``, ``monthly_cap``, ...).
+ */
+export type RefreshPlanSource = {
+    /**
+     * Source
+     */
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Usd
+     */
+    usd: number;
+    /**
+     * Up To
+     */
+    up_to: boolean;
+    /**
+     * Will Run
+     */
+    will_run: boolean;
+    /**
+     * Reason
+     */
+    reason: string | null;
+    /**
+     * Ran At
+     */
+    ran_at: string | null;
+    /**
+     * Next Allowed At
+     */
+    next_allowed_at: string | null;
+};
+
+/**
+ * RefreshSourceStatus
+ *
+ * One source of the latest refresh. ``state``: ``waiting`` (not started yet), ``queued``,
+ * ``running``, ``ingesting``, ``succeeded`` (``found`` items, ``added`` Listings), ``failed``
+ * or ``skipped`` (``reason`` says why: ``cooldown``, ``in_progress``, ``monthly_cap``,
+ * ``no_key``...; ``ran_at`` / ``next_allowed_at`` say when it last ran and may again).
+ */
+export type RefreshSourceStatus = {
+    /**
+     * Source
+     */
+    source: 'linkedin' | 'naukri' | 'wellfound' | 'unstop';
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * State
+     */
+    state: 'waiting' | 'queued' | 'running' | 'ingesting' | 'succeeded' | 'failed' | 'skipped';
+    /**
+     * Found
+     */
+    found: number | null;
+    /**
+     * Added
+     */
+    added: number | null;
+    /**
+     * Reason
+     */
+    reason: string | null;
+    /**
+     * Ran At
+     */
+    ran_at: string | null;
+    /**
+     * Next Allowed At
+     */
+    next_allowed_at: string | null;
+};
+
+/**
  * RefreshStatus
  *
- * My latest collection run and whether "Refresh now" may start.
+ * My latest refresh (all its sources as one) and whether "Refresh now" may start. The
+ * fields below describe it as a whole: ``state``, the first ``run_id``, when it ``started_at``
+ * and ``finished_at``, the sums ``found`` and ``added``; ``sources`` has one line per source.
  *
  * ``state``: ``none`` (no run yet), ``queued`` (starting), ``running`` (Apify is
  * searching), ``ingesting`` (adding its Listings), ``succeeded``, ``failed`` or
  * ``refused``. ``trigger`` is ``manual`` ("Refresh now") or ``scheduled`` (the daily run).
- * ``found`` is the number of items Apify returned, ``added`` the Listings ingested (added
- * or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
+ * ``found`` is the number of items the sources returned, ``added`` the Listings ingested
+ * (added or refreshed) that I can see. ``reason`` is the run's failure or refusal code. ``blocking_reason`` (when
  * ``can_refresh`` is false) is ``in_progress``, a refusal code (``no_preferences``,
  * ``no_consent``, ``paused``, ``exhausted``, ``disabled``, ``source_disabled``, ``no_key``,
  * ``no_actor``, ``run_cap``, ``monthly_cap``, ``platform_cap``) or ``cooldown``;
@@ -1624,6 +1744,11 @@ export type RefreshStatus = {
      * Next Allowed At
      */
     next_allowed_at: string | null;
+    /**
+     * Sources
+     */
+    sources: Array<RefreshSourceStatus>;
+    plan: RefreshPlan;
 };
 
 /**
@@ -3064,11 +3189,11 @@ export type RefreshListingsData = {
 
 export type RefreshListingsErrors = {
     /**
-     * Refused (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`
+     * Nothing could start (problem type refresh-refused): `reason` is `in_progress` (with the `run_id` in flight) or a refusal code such as `no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap` (LinkedIn's reason first)
      */
     409: unknown;
     /**
-     * Within 6 hours of the last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header
+     * Nothing could start, LinkedIn within 6 hours of its last run (problem type refresh-cooldown): `retry_after` seconds, `next_allowed_at` and a Retry-After header
      */
     429: unknown;
 };

@@ -35,6 +35,9 @@ from app.modules.listings.schemas import (
     ProviderUsageMonth,
     ProviderUsageRun,
     ProviderUsageStatus,
+    RefreshPlan,
+    RefreshPlanSource,
+    RefreshSourceStatus,
     RefreshStatus,
     SourceList,
     SourceOut,
@@ -87,29 +90,60 @@ async def list_sources(session: Session) -> SourceList:
 
 async def _refresh_status(session: AsyncSession, owner_id: uuid.UUID) -> RefreshStatus:
     view = await service.refresh_status(session, owner_id)
-    run = view.run
     now = utcnow()
+    head = service.summarise(view.runs, now)
     return RefreshStatus(
-        state=service.refresh_state(run, now),  # type: ignore[arg-type]
-        trigger=None if run is None else ("manual" if service.is_manual(run.run_key) else "scheduled"),
-        run_id=None if run is None else run.id,
-        started_at=None if run is None else run.created_at,
-        finished_at=None if run is None else run.finished_at,
-        found=None if run is None else run.items,
-        added=None if run is None else run.ingested,
-        reason=service.refresh_reason(run, now),
+        state=head.state,  # type: ignore[arg-type]
+        trigger=head.trigger,  # type: ignore[arg-type]
+        run_id=head.run_id,
+        started_at=head.started_at,
+        finished_at=head.finished_at,
+        found=head.found,
+        added=head.added,
+        reason=head.reason,
         can_refresh=view.blocking_reason is None,
         blocking_reason=view.blocking_reason,
         next_allowed_at=view.next_allowed_at,
+        sources=[
+            RefreshSourceStatus(
+                source=line.source,  # type: ignore[arg-type]
+                label=line.label,
+                state=line.state,  # type: ignore[arg-type]
+                found=line.found,
+                added=line.added,
+                reason=line.reason,
+                ran_at=line.ran_at,
+                next_allowed_at=line.next_allowed_at,
+            )
+            for line in view.lines
+        ],
+        plan=RefreshPlan(
+            sources=[
+                RefreshPlanSource(
+                    source=p.source,  # type: ignore[arg-type]
+                    label=p.label,
+                    usd=float(p.usd),
+                    up_to=p.up_to,
+                    will_run=p.will_run,
+                    reason=p.reason,
+                    ran_at=p.ran_at,
+                    next_allowed_at=p.next_allowed_at,
+                )
+                for p in view.plan
+            ],
+            total_usd=float(view.total_usd),
+            budget_left_usd=float(view.budget_left_usd),
+        ),
     )
 
 
 # Declared before `/listings/{listing_id}` so "refresh" is not read as an id.
 @router.get("/listings/refresh", response_model=RefreshStatus, operation_id="getRefreshStatus")
 async def get_refresh_status(actor: CurrentActor, session: Session) -> RefreshStatus:
-    """My latest collection run (manual or scheduled) and whether "Refresh now" may start
-    (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while a run is in
-    flight."""
+    """My latest refresh (manual, covering every source I have on, or the scheduled LinkedIn
+    run), one line per source, what a new "Refresh now" would cost and do (``plan``), and
+    whether it may start (``can_refresh``; if not, ``blocking_reason`` says why). Poll it while
+    a run is in flight."""
     return await _refresh_status(session, actor.id)
 
 
@@ -120,22 +154,27 @@ async def get_refresh_status(actor: CurrentActor, session: Session) -> RefreshSt
     operation_id="refreshListings",
     responses={
         409: {
-            "description": "Refused (problem type refresh-refused): `reason` is "
+            "description": "Nothing could start (problem type refresh-refused): `reason` is "
             "`in_progress` (with the `run_id` in flight) or a refusal code such as "
-            "`no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap`",
+            "`no_key`, `no_consent`, `no_preferences`, `paused` or `monthly_cap` (LinkedIn's "
+            "reason first)",
             **_PROBLEM,
         },
         429: {
-            "description": "Within 6 hours of the last run (problem type refresh-cooldown): "
+            "description": "Nothing could start, LinkedIn within 6 hours of its last run "
+            "(problem type refresh-cooldown): "
             "`retry_after` seconds, `next_allowed_at` and a Retry-After header",
             **_PROBLEM,
         },
     },
 )
 async def refresh_listings(actor: CurrentActor, session: Session) -> RefreshStatus:
-    """Refresh now: start a collection on my own Apify key, within my spend caps, scoped to
-    my Preferences (at most once every 6 hours, one run at a time). Answers with the status;
-    poll ``GET /listings/refresh`` for progress."""
+    """Refresh now: start a collection of LinkedIn, and of each of Naukri, Wellfound and Unstop
+    that I have turned on, on my own Apify key, within my spend caps, scoped to my Preferences.
+    Each source keeps its own cooldown (LinkedIn 6 hours, Naukri and Wellfound 2, Unstop 1) and
+    runs one at a time; one that cannot start is skipped, with the reason in ``sources``. What
+    does not fit the monthly cap is skipped, never run over it. Answers with the status; poll
+    ``GET /listings/refresh`` for progress."""
     # Release the request session's connection (the actor lookup's read-only transaction)
     # before the service's own short transactions and its Apify call; the status read below
     # begins a new one.
