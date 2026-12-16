@@ -1,6 +1,7 @@
 // spec-apify-key-pool (web): Settings -> Apify connection lists the key pool. Read-only: it runs
 // on the owner's real account, so no key is added, renamed, switched, re-checked, capped or
-// removed (re-checking and adding call Apify). The page must match the API.
+// removed (re-checking and adding call Apify). The page must match the API, so the API with the
+// key pool (v1.0.16) must be deployed before this spec is run.
 import { apiFor } from "./support/auth";
 import { expect, test } from "./support/fixtures";
 
@@ -15,13 +16,15 @@ type Key = {
 type Pool = { keys: Key[]; max_keys: number; usable_keys: number; next_key_id: string | null };
 
 test.describe("apify key pool", () => {
-  // Guard: this spec must never change a key. Any write to the provider-key endpoints from the
-  // page fails the test before it reaches the server.
+  // Guard: this spec must never change anything. Any write to any API endpoint from the page
+  // (keys, spend caps, refresh, personal sources, consents) fails the test before it reaches
+  // the server.
   test.beforeEach(async ({ page }) => {
-    await page.route("**/api/v1/provider-key**", async (route) => {
-      if (route.request().method() !== "GET") {
+    await page.route("**/api/v1/**", async (route) => {
+      const method = route.request().method();
+      if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
         await route.abort();
-        throw new Error(`provider-keys e2e must not write: ${route.request().method()}`);
+        throw new Error(`provider-keys e2e must not write: ${method} ${route.request().url()}`);
       }
       await route.continue();
     });
