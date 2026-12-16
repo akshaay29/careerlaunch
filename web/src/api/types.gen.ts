@@ -437,6 +437,94 @@ export type Feed = {
      */
     next_cursor: string | null;
     level_filter: FeedLevelFilter;
+    /**
+     * New Since
+     */
+    new_since?: string | null;
+    facets?: FeedFacets | null;
+};
+
+/**
+ * FeedExperienceCounts
+ */
+export type FeedExperienceCounts = {
+    /**
+     * Any
+     */
+    any: number;
+    /**
+     * Fresher
+     *
+     * experience=0
+     */
+    fresher: number;
+    /**
+     * Up To 1
+     *
+     * experience=1
+     */
+    up_to_1: number;
+    /**
+     * Up To 2
+     *
+     * experience=2
+     */
+    up_to_2: number;
+    /**
+     * Up To 3
+     *
+     * experience=3
+     */
+    up_to_3: number;
+};
+
+/**
+ * FeedFacets
+ *
+ * How many cards each filter control would give (spec-feed-ux). Every count keeps all
+ * the OTHER active filters, the threshold rule (or ``show_below_threshold``) and the
+ * duplicate collapse exactly as the cards do, and changes only that one control:
+ *
+ * * ``source_kinds``: only that kind of Source (``ats`` = company career sites,
+ * ``aggregator`` = remote job boards, ``linkedin``);
+ * * ``job_types``: only that job type; ``experience``: that experience bucket;
+ * * ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my
+ * batch; null without a graduation year), ``new`` (only Listings new since my last
+ * visit; null before my first visit): with that toggle on;
+ * * ``batch_named``: current cards (batch toggle off) that name a graduation batch (the
+ * batch toggle can only hide those; 0 = it changes nothing);
+ * * ``total``: the cards of the current filters.
+ *
+ * A control with a count of 0 can match nothing for me right now.
+ */
+export type FeedFacets = {
+    /**
+     * Total
+     */
+    total: number;
+    source_kinds: FeedSourceKindCounts;
+    job_types: FeedJobTypeCounts;
+    experience: FeedExperienceCounts;
+    /**
+     * Remote
+     */
+    remote: number;
+    /**
+     * Stated
+     */
+    stated: number;
+    /**
+     * Batch
+     */
+    batch: number | null;
+    /**
+     * Batch Named
+     */
+    batch_named: number;
+    /**
+     * New
+     */
+    new: number | null;
 };
 
 /**
@@ -522,6 +610,20 @@ export type FeedItem = {
 };
 
 /**
+ * FeedJobTypeCounts
+ */
+export type FeedJobTypeCounts = {
+    /**
+     * Internship
+     */
+    internship: number;
+    /**
+     * Full Time
+     */
+    full_time: number;
+};
+
+/**
  * FeedLevelFilter
  *
  * The experience and batch filters this feed applied: my Preferences, with the
@@ -550,6 +652,24 @@ export type FeedLevelFilter = {
 };
 
 /**
+ * FeedSourceKindCounts
+ */
+export type FeedSourceKindCounts = {
+    /**
+     * Ats
+     */
+    ats: number;
+    /**
+     * Aggregator
+     */
+    aggregator: number;
+    /**
+     * Linkedin
+     */
+    linkedin: number;
+};
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -567,6 +687,92 @@ export type Health = {
      * Status
      */
     status: 'ok';
+};
+
+/**
+ * ListingDetail
+ *
+ * One Listing for its own page (spec-feed-ux): ``ListingOut`` plus the stored
+ * description, untrusted plain text (render as text: paragraphs split on blank lines,
+ * ``• `` lines are list items). ``description`` null = not saved yet (collected before
+ * v1.0.12 or the source gave none): link to the source instead. ``description_kind``:
+ * ``full`` (the source's whole text), ``trimmed`` (cut to fit, the requirements kept
+ * first), ``excerpt`` (a short excerpt only, e.g. LinkedIn, whose terms do not allow
+ * copying the whole text); null with no description.
+ */
+export type ListingDetail = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Company
+     */
+    company: string;
+    /**
+     * Location
+     */
+    location: string;
+    /**
+     * Job Type
+     */
+    job_type: 'internship' | 'full_time' | null;
+    /**
+     * Posted At
+     */
+    posted_at: string | null;
+    /**
+     * Deadline
+     */
+    deadline: string | null;
+    /**
+     * Url
+     */
+    url: string | null;
+    /**
+     * Attribution Url
+     */
+    attribution_url?: string | null;
+    /**
+     * Source
+     */
+    source: string;
+    /**
+     * Source Label
+     */
+    source_label: string;
+    /**
+     * Skills
+     */
+    skills: Array<ListingSkill>;
+    /**
+     * First Seen At
+     */
+    first_seen_at: string;
+    /**
+     * Experience Min Years
+     */
+    experience_min_years?: number | null;
+    /**
+     * Experience Max Years
+     */
+    experience_max_years?: number | null;
+    /**
+     * Eligible Batches
+     */
+    eligible_batches?: Array<number>;
+    /**
+     * Description
+     */
+    description?: string | null;
+    /**
+     * Description Kind
+     */
+    description_kind?: 'full' | 'trimmed' | 'excerpt' | null;
 };
 
 /**
@@ -2804,7 +3010,7 @@ export type GetListingResponses = {
     /**
      * Successful Response
      */
-    200: ListingOut;
+    200: ListingDetail;
 };
 
 export type GetListingResponse = GetListingResponses[keyof GetListingResponses];
@@ -2981,6 +3187,18 @@ export type GetFeedData = {
          * Batch Filter
          */
         batch_filter?: boolean | null;
+        /**
+         * New Only
+         */
+        new_only?: boolean;
+        /**
+         * Include Facets
+         */
+        include_facets?: boolean;
+        /**
+         * Record Visit
+         */
+        record_visit?: boolean;
     };
     url: '/api/v1/feed';
 };
