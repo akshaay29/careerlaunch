@@ -1329,9 +1329,7 @@ async def _run_token(owner_id: uuid.UUID | None, run_id: uuid.UUID) -> SecretStr
             run = await repo.get_run(session, run_id)
             if run is None:
                 return None
-            return await accounts_service.decrypt_key(
-                session, owner_id, run.key_id, legacy_before=run.created_at
-            )
+            return await accounts_service.decrypt_key(session, owner_id, run.key_id)
     except Exception as exc:
         logger.warning("provider_token_unreadable", extra={"exc_type": type(exc).__name__})
         return None
@@ -1680,9 +1678,7 @@ async def start_provider_run(
                     raise RuntimeError("a Student run needs its owner")
                 try:
                     async with get_sessionmaker()() as session:
-                        token = await accounts_service.decrypt_key(
-                            session, owner_id, key_id, legacy_before=utcnow()
-                        )
+                        token = await accounts_service.decrypt_key(session, owner_id, key_id)
                 except ProviderKeyUnreadableError:
                     following = await _next_key(run_id, owner_id, key_id, None, charge_usd, tried)
                     if following is not None:
@@ -1817,7 +1813,7 @@ async def poll_provider_run(
             return _outcome(run_id, run)
         owner_id, actor, apify_run_id = run.owner_id, run.actor, run.apify_run_id
         max_items, started_at = run.max_items, run.started_at
-        key_id, created_at = run.key_id, run.created_at
+        key_id = run.key_id
         manual = is_manual(run.run_key)
         purpose = run.purpose
         if token is None:
@@ -1825,9 +1821,7 @@ async def poll_provider_run(
                 raise ValueError("the System seed run is polled by its script with its token")
             failure: str | None = None
             try:
-                token = await accounts_service.decrypt_key(
-                    session, owner_id, key_id, legacy_before=created_at
-                )
+                token = await accounts_service.decrypt_key(session, owner_id, key_id)
             except ProviderKeyUnreadableError:
                 failure = "key_unreadable"
             except CredentialsUnavailableError:

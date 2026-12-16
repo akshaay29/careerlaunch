@@ -764,23 +764,15 @@ def _open(row: ProviderCredential, owner_id: uuid.UUID) -> SecretStr:
 
 
 async def decrypt_key(
-    session: AsyncSession,
-    owner_id: uuid.UUID,
-    key_id: uuid.UUID | None,
-    *,
-    legacy_before: datetime | None = None,
+    session: AsyncSession, owner_id: uuid.UUID, key_id: uuid.UUID | None
 ) -> SecretStr | None:
     """The token of one of the owner's keys, for the spend path only (the key a run was started
-    on). With no ``key_id`` (a run of a removed key, or one the previous release started during
-    a deploy overlap) the owner's ONLY key is used when it was created before ``legacy_before``
-    (the run's creation); otherwise None. Same errors as :func:`decrypt_credential`."""
-    if key_id is not None:
-        row = await repo.get_credential_by_id(session, owner_id, key_id)
-        return None if row is None else _open(row, owner_id)
-    rows = await repo.list_credentials(session, owner_id, APIFY)
-    if legacy_before is not None and len(rows) == 1 and rows[0].created_at <= legacy_before:
-        return _open(rows[0], owner_id)
-    return None
+    on). None without a ``key_id`` (a run of a removed key) or for a key that is not the
+    owner's. Same errors as :func:`decrypt_credential`."""
+    if key_id is None:
+        return None
+    row = await repo.get_credential_by_id(session, owner_id, key_id)
+    return None if row is None else _open(row, owner_id)
 
 
 async def credential_replaced_since(
