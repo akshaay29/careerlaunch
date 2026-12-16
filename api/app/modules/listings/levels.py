@@ -387,14 +387,15 @@ _NO_EXPERIENCE = re.compile(
 )
 _WEAK_ZERO = re.compile(
     r"\b(?:new ?-?grad(?:uate)?s?|recent(?:ly)? (?:college |university )?graduat\w*|"
-    r"entry ?-?level|early ?-?career|university grad\w*|college grad\w*|"
+    r"entry ?-?level|early ?-?careers?|university grad\w*|college grad\w*|"
     r"campus (?:hire|hires|hiring|recruit\w*|placement\w*|drive)|"
-    r"graduate (?:engineer )?trainee|just graduated|graduate program\w*)\b",
+    r"graduate (?:engineer )?trainee|just graduated|graduate program\w*|"
+    r"leadership development program\w*)\b",
     _I,
 )
 _WEAK_TITLE = re.compile(
-    r"\b(?:new ?-?grad(?:uate)?s?|entry ?-?level|early ?-?career|graduate|grad|"
-    r"university|campus)\b",
+    r"\b(?:new ?-?grad(?:uate)?s?|entry ?-?level|early ?-?careers?|graduate|grad|"
+    r"university|campus|leadership development program\w*|ldp)\b",
     _I,
 )
 # Before a marker: a negation ("not for freshers", "non-fresher").
@@ -447,7 +448,9 @@ def _title_role_marker(
 
 
 _ENTRY_LABEL = re.compile(
-    r"\b(?:intern|internship|entry|entry ?-?level|new ?-?grad|graduate|fresher)\b", _I
+    r"\b(?:intern|internship|entry|entry ?-?level|new ?-?grad|graduate|fresher|"
+    r"early ?-?careers?|leadership development)\b",
+    _I,
 )
 
 
