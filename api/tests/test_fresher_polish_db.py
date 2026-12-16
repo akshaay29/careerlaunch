@@ -7,6 +7,7 @@ from datetime import timedelta
 from typing import Any
 
 import pytest
+from alembic import command
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
@@ -17,7 +18,7 @@ from app.modules.matching import repo as matching_repo
 from app.modules.matching import router as matching_router
 from app.modules.matching.scoring import OLD_POSTING_DAYS
 from app.modules.matching.weights import ALGO_VERSION
-from tests.conftest import AccountFactory, TokenFactory
+from tests.conftest import AccountFactory, TokenFactory, alembic_config
 from tests.listing_fixtures import DESCRIPTION_ONLY_WORD, draft
 from tests.match_fixtures import MatchDb, ingest
 
@@ -510,3 +511,51 @@ async def test_a_contract_job_counts_as_full_time(
     assert provisional["state"] == "provisional"
     assert set(_ids(ready)) == {str(contract), str(full_time)}
     assert set(_ids(provisional)) == {str(contract), str(full_time)}
+
+
+async def test_migration_0026_round_trip_keeps_data(
+    engine: AsyncEngine, db: MatchDb, accounts: AccountFactory
+) -> None:
+    """Down to 0025 with a contract Listing, a dismissal and personal dates, then up again."""
+    owner = accounts.create()
+    await ingest(engine, [draft(1, title="Backend Developer - Contract"), draft(2)])
+    contract, plain = db.id_of("job-1"), db.id_of("job-2")
+    application = uuid.uuid7()
+    db.execute(
+        "INSERT INTO app.applications (id, owner_id, listing_id, status, title, "
+        "personal_deadline, follow_up_on) "
+        "VALUES (%s, %s, %s, 'saved', 'Saved', current_date + 3, current_date + 1)",
+        (application, owner, plain),
+    )
+    db.execute(
+        "INSERT INTO app.listing_dismissals (owner_id, listing_id) VALUES (%s, %s)",
+        (owner, plain),
+    )
+    await engine.dispose()
+    cfg = alembic_config()
+    try:
+        command.downgrade(cfg, "0025_feed_ux")
+        assert db.execute(
+            "SELECT job_type, quality_version FROM app.listings WHERE id = %s", (contract,)
+        ) == [(None, None)]
+        assert db.execute(
+            "SELECT job_type IS NOT NULL, quality_version IS NOT NULL FROM app.listings "
+            "WHERE id = %s",
+            (plain,),
+        ) == [(True, True)]
+        assert db.execute("SELECT to_regclass('app.listing_dismissals')") == [(None,)]
+        assert db.execute(
+            "SELECT count(*) FROM information_schema.columns WHERE table_schema = 'app' "
+            "AND table_name = 'applications' "
+            "AND column_name IN ('personal_deadline', 'follow_up_on')"
+        ) == [(0,)]
+        assert db.execute(
+            "SELECT status FROM app.applications WHERE id = %s", (application,)
+        ) == [("saved",)]
+    finally:
+        command.upgrade(cfg, "head")
+    assert db.execute(
+        "SELECT personal_deadline, follow_up_on FROM app.applications WHERE id = %s",
+        (application,),
+    ) == [(None, None)]
+    assert db.execute("SELECT count(*) FROM app.listing_dismissals") == [(0,)]
