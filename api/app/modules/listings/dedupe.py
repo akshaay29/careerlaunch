@@ -55,8 +55,10 @@ CITY_ALIASES: tuple[tuple[str, str], ...] = (
     ("pondicherry", "puducherry"),
     ("new delhi", "delhi"),
 )
+# Whole words of the folded key (ASCII letters and digits): lookarounds, so two aliases in a
+# row ("bangalore bangalore") both change; the SQL twin uses \m...\M.
 _ALIAS_PATTERNS = tuple(
-    (re.compile(rf"(^| ){alias}( |$)"), rf"\g<1>{canonical}\g<2>")
+    (re.compile(rf"(?<![a-z0-9]){alias}(?![a-z0-9])"), canonical)
     for alias, canonical in CITY_ALIASES
 )
 
@@ -100,7 +102,7 @@ def _location_sql(listing: Any) -> Any:
     # (Postgres' "g" flag replaces non-overlapping matches left to right, as re.sub does).
     key = func.btrim(func.regexp_replace(func.lower(listing.location), "[^0-9a-z]+", " ", "g"))
     for alias, canonical in CITY_ALIASES:
-        key = func.regexp_replace(key, f"(^| ){alias}( |$)", rf"\1{canonical}\2", "g")
+        key = func.regexp_replace(key, rf"\m{alias}\M", canonical, "g")
     return key
 
 

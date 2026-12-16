@@ -217,6 +217,8 @@ def test_city_aliases_are_one_place_for_the_same_source_rule() -> None:
         "smartrecruiters", key, "bangalore, India", "smartrecruiters", key, "bengaluru, India"
     )
     assert dedupe.location_key("New Delhi") == "delhi"
+    assert dedupe.location_key("Bangalore Bangalore") == "bengaluru bengaluru"
+    assert dedupe.location_key("Bangalore, Bombay") == "bengaluru mumbai"
     # Satellite towns and Secunderabad are separate places.
     assert dedupe.location_key("Thane") == "thane"
     assert dedupe.location_key("Secunderabad") == "secunderabad"
