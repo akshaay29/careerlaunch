@@ -98,15 +98,16 @@ their usable keys have left. Spend, status and "which key" are shown per key.
    `rejected`). A rejection while **polling** a live run marks the run's key but cannot move the
    run to another key (it already exists on that account); it fails as today.
 8. **Owner-level pause becomes a roll-up.** `provider_status` stays (old web and `blocks_runs`),
-   but it is written only when a failure leaves the Student with **no** usable key. It stands
-   (every start is refused `paused` / `exhausted`) unless a key's credit exhaustion has since
-   ended, which makes that key usable again and so voids the roll-up. It is cleared by anything
-   that can make a key usable (add, replace the token, a successful re-check, enable). The
-   migration copies an existing pause onto key #1's status.
-9. **Poll and abort use the run's own key** (`provider_runs.key_id`). A run whose key was removed
-   (`key_id` NULL) fails as `no_key`, as a deleted key does today, and is never polled with
-   another key. A run the previous release starts during a deploy overlap has no `key_id` either,
-   so it fails as `no_key` too (counted at its cap): a rare, minutes-long window, accepted.
+   but it is written only when a failure leaves the Student with **no** usable key, and it
+   blocks starts (`paused` / `exhausted`) only while no key is usable (patch round: it is ignored
+   whenever any key is usable, so a race can never leave a stale pause behind a healthy key;
+   `record_key_failure` also takes the account row lock first). It is cleared by anything that
+   can make a key usable (add, replace the token, a successful re-check, enable). The migration
+   copies an existing pause onto key #1's status.
+9. **Poll and abort use the run's own key** (`provider_runs.key_id`). A key with a run in flight
+   cannot be removed (decision 13), so a run does not lose its token. A run the previous
+   release starts during a deploy overlap has no `key_id`: it is polled with the primary key (what
+   was then the Student's only key) and stamped with it, so its spend counts there.
 10. **Duplicates and limits.** A sixth key is refused (409 `key_limit`). A key whose Apify
     account id (`provider_user_id`) equals another of the Student's keys is refused (409
     `duplicate_key`): the credit is per account, so the same account twice adds nothing.
@@ -117,7 +118,41 @@ their usable keys have left. Spend, status and "which key" are shown per key.
 12. **Spend and usage view.** `GET /provider-usage` gains `keys` (per-key spend, cap and status),
     each run's `key_id` / `key_label`, and the pooled `budget_left_usd`. `GET /listings/refresh`'s
     plan names the key each source will use and `budget_left_usd` is pooled.
-
+13. **No removal under a run (patch round).** `DELETE /provider-keys/{id}` (and the old
+    `DELETE /provider-key`) is refused with **409 `key_in_use`** while a run is `starting` (created
+    within `STARTING_CRASHED_AFTER`) or `running` on that key. `accounts` publishes
+    `ProviderKeyRemoving` BEFORE any lock; `listings` takes the owner's spend lock and checks.
+    **One lock order everywhere: spend lock, account row, credential rows, run rows** (`_fail_run`
+    and `_next_key` record the key failure before they lock the run). A fallback whose chosen key
+    is deleted meanwhile (foreign-key error) skips it like a failed one; a key that is gone
+    between the gate and the decrypt falls back instead of failing `no_key`.
+14. **Budget follows the Apify account (patch round).** `provider_runs.account_ref` is the key's
+    `provider_user_id` at the time the run started (stamped at the start and at a fallback;
+    backfilled by the migration). Credit is per Apify account, so a run counts against the key that
+    holds that account now: removing a key and adding the same account again keeps its spend,
+    replacing a token with another account gives a fresh budget. A run with no `account_ref`
+    (a scoped token, whose account Apify does not tell) counts by `key_id`. Everything else is
+    "unkeyed": in the Student's month total, in no key's budget.
+15. **Sticky key per personal source (patch round).** A Naukri / Wellfound / Indeed run prefers the
+    key its last succeeded run used (since the Source was turned on) while that key is usable and
+    its budget covers the run; otherwise slot order. Their incremental state lives in the Apify
+    ACCOUNT, so a source that keeps its key keeps its state and does not flap. Another key adds
+    its account to the state salt (slot 1 keeps the salt it had before key pools, so no state is
+    reset by the release); a Wellfound window is held still only while the last succeeded run was
+    on the same account, so a switch is a deliberate new state with a fresh window. A fallback
+    inside one start works the window out again for the key that actually runs.
+16. **Apify's 402 (patch round).** Apify documents 402 as "plan limit exceeded, insufficient
+    usage"; its one listed type is `actor-memory-limit-exceeded`, which is NOT out of credit.
+    Credit exhaustion is now only an error type about usage, credit or payment, or a 402 with no
+    type. A memory, concurrent-run or rate limit (`kind="limit"`) marks no key and pauses
+    nobody: the start tries the next key, and with none left fails as `unavailable`; a poll
+    treats it as retry-later.
+17. **Guards (patch round).** A re-check (`validate`) is recorded only while the token is the one
+    it read (`token_updated_at`), so it cannot mark a replaced key invalid. Enabling a key
+    publishes `ProviderKeyChanged` only on a false to true change and only with `provider_runs`
+    consent (the schedule is otherwise left paused). The old `PUT /provider-key` runs the
+    duplicate-account check. `PUT /spend-caps` refuses a per-run cap above the monthly cap of any
+    enabled key that has one of its own (422 on `per_run_usd`).
 ## API contract
 
 All under `/api/v1`, valid token required (401 otherwise). Errors are RFC 9457 problems
@@ -202,8 +237,12 @@ finishes); enabling a healthy key resumes a Student whose only keys were disable
 ### `DELETE /provider-keys/{key_id}` (`removeProviderKey`) -> 204
 
 404 when the id is not one of my keys (a key already removed included: once it is gone it
-cannot be told apart from one that never was mine). The key's runs keep their cost with `key_id`
-NULL. Removing the last key pauses my collection schedules, like `DELETE /provider-key`.
+cannot be told apart from one that never was mine). **409 `key_in_use`** (problem+json with
+`reason: "key_in_use"`) while a run is starting or running on it: show "A collection is running
+on this key. Remove it once the run has finished." and let the Student retry. The key's runs keep
+their cost with `key_id` NULL, counted against the Apify account they ran on (adding the same
+account again does not reset its budget). Removing the last key pauses my collection schedules,
+like `DELETE /provider-key`.
 
 ### `POST /provider-keys/{key_id}/validate` (`validateProviderKey`) -> 200 `ProviderKeyOut`
 
@@ -222,7 +261,9 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 
 - `GET/PUT/DELETE /provider-key`: shapes unchanged (`ProviderKeyMeta`); they act on the
   primary key. `has_key` is true when any key exists. `PUT` also enables the key and sets it
-  `ok`. `DELETE` removes the primary key only.
+  `ok`, and is refused 409 `duplicate_key` when that Apify account is another key of mine.
+  `DELETE` removes the primary key only (the others stay; schedules pause only when none is
+  left) and is refused 409 `key_in_use` while a run is on it.
 - `GET/PUT /spend-caps`: shapes unchanged. `monthly_usd` is now the **default monthly cap of
   a key**.
 - `GET /provider-usage`: `month.monthly_cap_usd` is the sum of the enabled keys' caps (the
@@ -239,7 +280,8 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 
 ### Refusal and run `error_kind` additions
 
-`no_usable_key` (refusal). Run failures keep today's `key_invalid`, `rejected`.
+`no_usable_key` (refusal). Run failures keep today's `key_invalid`, `rejected`; a busy Apify
+account (memory or concurrency limit) is `unavailable`.
 
 </frozen-after-approval>
 
@@ -269,14 +311,22 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 
 - 2026-12-17: Spec written with the API contract; endpoints stubbed so the web can compile
   against the generated client.
+- 2026-12-17 (patch round, PR #46): decisions 13 to 17 added; decisions 8 and 9 changed. New:
+  `provider_runs.account_ref` (migration 0029 edited in place, the PR is unmerged); core event
+  `ProviderKeyRemoving`; **409 `key_in_use`** on `DELETE /provider-keys/{id}` and the old
+  `DELETE /provider-key`; 409 `duplicate_key` on the old `PUT /provider-key`; a 422 on
+  `PUT /spend-caps` (`per_run_usd` above a key's own cap); `/token` and `/validate` answer 404
+  before consent. Run rows of removed keys stay counted against their Apify account. No change
+  to any response shape.
 - 2026-12-17: `DELETE /provider-keys/{id}` of a key that is gone is a 404, not an idempotent 204
   (a removed key cannot be told apart from one that was never the caller's). Contract otherwise
   as pushed.
 
 ## Verification
 
-- API: `tests/test_key_pool.py` (29 pure tests: selection order, budgets, reservation per key,
-  refusal reasons, label and cap rules, no token field) and `tests/test_key_pool_db.py` (DB, CI
+- API: `tests/test_key_pool.py` (43 pure tests, 1 skipped: selection order and the sticky key, budgets, spend
+  attribution by Apify account, reservation per key, refusal reasons, label and cap rules, no token
+  field, the 402 mapping, the production wiring) and `tests/test_key_pool_db.py` (DB, CI
   only: the endpoints and their errors, user isolation, selection, per-key caps, fallback on
   `key_invalid` / credit / permission / blocked with each key tried once, replaced-token guard,
   polling with the run's own key, removed key, two clicks at once, usage and plan figures, the
@@ -289,5 +339,14 @@ and cap; status back to `ok`; `enabled` unchanged). Same 403 / 422 / 503 as add,
 - No live Apify use.
 
 Risks and left out
+- **Global spend bound.** The monthly cap is per key by intent: five keys can spend five
+  times a single cap, and there is deliberately no Student-wide ceiling. The only global bound is
+  the platform-wide `PLATFORM_MONTHLY_CAP_USD` (`platform_monthly_cap_usd`, default None), which
+  `render.yaml` declares with `sync: false` (set by hand in the Render dashboard; not set in code).
+- A scoped token (no Apify account id) is counted by its key row, so removing and adding such a
+  key again starts its budget fresh; the account-id key cannot do that.
+- The patch round's DB tests (`tests/test_key_pool_patch_db.py`: account budgets, the lock and
+  the key_in_use guard, fallback chains, sticky keys and state salts, the 402 mapping, guards, old
+  endpoints, caps, concurrent adds, refresh across two keys, migration 0029 with data) run in CI only.
 - DB tests run in CI only.
 - Reordering keys is not offered (order is the slot).
