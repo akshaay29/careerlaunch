@@ -410,7 +410,7 @@ Supabase dashboard → Authentication:
   `failed`/`timeout` and aborted at Apify (best effort). On SUCCEEDED it fetches at most `max_items` items, maps them
   (`adapters/apify/linkedin_source.py`; bad items are counted as `rejected`) and ingests them
   through the Story 2.1 pipeline (`ingest_drafts`: pool or private per `pool_contribution`
-  consent, descriptions discarded), then records the cost (`cost_usd`), the counts and
+  consent; only a 500-character excerpt of each description is kept, spec-feed-ux), then records the cost (`cost_usd`), the counts and
   `succeeded` plus a `listings.provider_run_succeeded` ops event. FAILED/ABORTED/TIMED-OUT is
   recorded as `failed` with its cost and never re-run. A transient Apify error raises, so the
   job's retry policy backs off. Counts satisfy `items = ingested + rejected + duplicates +
@@ -650,7 +650,8 @@ not the whole pool). `/listings?q=...` runs the same search in the web app.
 - **Backfill:** rows stored before 0023 have `levels_source` NULL. A global hourly
   `listings.levels_sweep` schedule (migration 0023, first due two hours after it, so the old
   release never runs it) enqueues `listings.backfill_levels` while such rows exist and no
-  backfill is active. Pool Listings keep no description (AD-7), so the backfill rebuilds an
+  backfill is active. Pool Listings stored before 0025 keep no description (AD-7; since
+  spec-feed-ux a bounded one is kept, filled on the next collection), so the backfill rebuilds an
   approximate word stream from the description lexemes (weight D) of `search_doc` and reads
   numbers only there (the largest stated minimum; no description markers, since negations are
   lost; no batches); a Listing with a private description reads that in full. It works in

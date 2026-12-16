@@ -121,6 +121,10 @@ class FeedItem(ListingOut):
 
     score: int = Field(ge=0, le=100)
     below_threshold: bool
+    # spec-feed-ux: when this Listing was first scored for me (null in the provisional
+    # state or for an older score). The card is new when the later of ``first_seen_at``
+    # and this is after the feed's ``new_since``.
+    first_scored_at: datetime | None = None
 
 
 class FeedLevelFilter(BaseModel):
@@ -160,9 +164,11 @@ class FeedFacets(BaseModel):
     the OTHER active filters, the threshold rule (or ``show_below_threshold``) and the
     duplicate collapse exactly as the cards do, and changes only that one control:
 
-    * ``source_kinds``: only that kind of Source (``ats`` = company career sites,
-      ``aggregator`` = remote job boards, ``linkedin``);
-    * ``job_types``: only that job type; ``experience``: that experience bucket;
+    * ``source_kinds`` and ``job_types`` (multi-select, what a click gives): for a value
+      that is off, my current selection plus that value (with no selection, that value
+      alone); for a value that is on, its own cards within the selection. Kinds: ``ats``
+      = company career sites, ``aggregator`` = remote job boards, ``linkedin``;
+    * ``experience``: that experience bucket;
     * ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my
       batch; null without a graduation year), ``new`` (only Listings new since my last
       visit; null before my first visit): with that toggle on;
@@ -217,8 +223,10 @@ class Feed(BaseModel):
     items: list[FeedItem]
     next_cursor: str | None
     level_filter: FeedLevelFilter
-    # spec-feed-ux. ``new_since``: a card is new when its ``first_seen_at`` is after this
-    # (null before my first recorded visit: nothing is new). ``facets``: with
-    # ``include_facets`` on the first page only, else null.
+    # spec-feed-ux. ``new_since``: a card is new when the later of its ``first_seen_at`` and
+    # ``first_scored_at`` is after this (null before my first recorded visit: nothing is
+    # new). ``facets``: with ``include_facets`` on the first page only, else null.
+    # ``facets_approximate``: the counts come from the provisional scoring (hints only).
     new_since: datetime | None = None
     facets: FeedFacets | None = None
+    facets_approximate: bool = False

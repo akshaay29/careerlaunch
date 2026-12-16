@@ -442,6 +442,10 @@ export type Feed = {
      */
     new_since?: string | null;
     facets?: FeedFacets | null;
+    /**
+     * Facets Approximate
+     */
+    facets_approximate?: boolean;
 };
 
 /**
@@ -485,9 +489,11 @@ export type FeedExperienceCounts = {
  * the OTHER active filters, the threshold rule (or ``show_below_threshold``) and the
  * duplicate collapse exactly as the cards do, and changes only that one control:
  *
- * * ``source_kinds``: only that kind of Source (``ats`` = company career sites,
- * ``aggregator`` = remote job boards, ``linkedin``);
- * * ``job_types``: only that job type; ``experience``: that experience bucket;
+ * * ``source_kinds`` and ``job_types`` (multi-select, what a click gives): for a value
+ * that is off, my current selection plus that value (with no selection, that value
+ * alone); for a value that is on, its own cards within the selection. Kinds: ``ats``
+ * = company career sites, ``aggregator`` = remote job boards, ``linkedin``;
+ * * ``experience``: that experience bucket;
  * * ``remote``, ``stated`` (hide Listings that state no experience), ``batch`` (only my
  * batch; null without a graduation year), ``new`` (only Listings new since my last
  * visit; null before my first visit): with that toggle on;
@@ -607,6 +613,10 @@ export type FeedItem = {
      * Below Threshold
      */
     below_threshold: boolean;
+    /**
+     * First Scored At
+     */
+    first_scored_at?: string | null;
 };
 
 /**

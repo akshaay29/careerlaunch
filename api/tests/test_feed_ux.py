@@ -353,12 +353,19 @@ def test_facets_count_each_value_under_the_other_filters() -> None:
     assert facets.batch == 3 and facets.batch_named == 0
     assert facets.new is None
 
-    # Under a job-type filter, the other facets narrow but job types do not.
+    # Under a job-type filter the other facets narrow. Job types are multi-select: the ON
+    # value counts its own cards, the OFF one what turning it on adds (internship + full
+    # time: 2 cards).
     only_interns = matching_service.FeedFilters(job_types=("internship",))
     narrowed = _facets(items, scored, only_interns)
     assert narrowed.total == 1
-    assert narrowed.job_types == {"internship": 1, "full_time": 1}
+    assert narrowed.job_types == {"internship": 1, "full_time": 2}
     assert narrowed.source_kinds == {"ats": 1, "aggregator": 0, "linkedin": 0}
+    # Source kinds alike: with LinkedIn on, "ats" counts LinkedIn + ATS.
+    only_linkedin = matching_service.FeedFilters(sources=("linkedin",))
+    by_source = _facets(items, scored, only_linkedin)
+    assert by_source.total == 1
+    assert by_source.source_kinds == {"ats": 3, "aggregator": 1, "linkedin": 1}
 
     # Show below my threshold: the low score counts too.
     assert _facets(items, scored, min_score=None).job_types["internship"] == 2
@@ -391,3 +398,20 @@ def test_new_since_twin() -> None:
     earlier = matching_service.FeedFilters(new_since=BASE + timedelta(days=2))
     assert not matching_service.matches_filters(item, later)
     assert matching_service.matches_filters(item, earlier)
+    # First scored after the baseline: new, though the pool saw it earlier (GREATEST).
+    first_scored = {item.listing.id: BASE + timedelta(days=4)}
+    assert matching_service.matches_filters(item, later, first_scored)
+    assert matching_service.new_at(item, first_scored) == BASE + timedelta(days=4)
+    assert matching_service.new_at(item, {item.listing.id: None}) == BASE + timedelta(days=3)
+
+
+def test_cursor_keeps_the_new_since_baseline() -> None:
+    key = matching_service.repo.FeedKey(
+        80, None, BASE, uuid.uuid7(), new_since=BASE - timedelta(days=1)
+    )
+    cursor = matching_service.encode_feed_cursor(key)
+    assert matching_service.decode_feed_cursor(cursor) == key
+    plain = matching_service.repo.FeedKey(80, None, BASE, uuid.uuid7())
+    assert matching_service.decode_feed_cursor(
+        matching_service.encode_feed_cursor(plain)
+    ) == plain

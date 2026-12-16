@@ -516,12 +516,15 @@ export const getMatchScores = <ThrowOnError extends boolean = false>(options?: O
  * ``batch_filter`` hides Listings whose graduation batches leave out my graduation year
  * (Preferences ``batch_year``; Listings that name no batch stay).
  *
- * "New since your last visit": ``record_visit`` (the feed page's first page; ignored with
- * a cursor) records this visit. A visit more than 30 minutes after the previous one
- * starts a new session whose baseline ``new_since`` is the previous visit; within a
- * session it stays, and the first visit ever sees nothing as new. ``new_only`` keeps
- * Listings first seen after ``new_since``. ``include_facets`` (first page only) adds the
- * filter counts (``facets``).
+ * "New since your last visit": ``record_visit`` (send it once per page load, not on
+ * refetches; ignored with a cursor) records this visit. A visit more than 30 minutes
+ * after the previous one starts a new session whose baseline ``new_since`` is the
+ * previous visit; within a session it stays, and the first visit ever sees nothing as
+ * new. No visit is recorded until I have stored scores (a provisional feed keeps the
+ * baseline). A card is new when it was first seen, or first scored for me, after
+ * ``new_since`` (``first_scored_at``); ``new_only`` keeps only those. A ``next_cursor``
+ * keeps the first page's baseline. ``include_facets`` (first page only) adds the filter
+ * counts (``facets``; ``facets_approximate`` in the provisional state).
  */
 export const getFeed = <ThrowOnError extends boolean = false>(options?: Options<GetFeedData, ThrowOnError>): RequestResult<GetFeedResponses, GetFeedErrors, ThrowOnError> => (options?.client ?? client).get<GetFeedResponses, GetFeedErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

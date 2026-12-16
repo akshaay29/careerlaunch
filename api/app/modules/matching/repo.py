@@ -10,6 +10,7 @@ from typing import Any, Literal
 
 from sqlalchemy import delete, exists, func, literal, or_, select, text, tuple_
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -159,6 +160,8 @@ async def upsert_scores(
                     "weights_version": r.weights_version,
                     "vocab_version": r.vocab_version,
                     "computed_at": computed_at,
+                    # Set on insert only: the update below leaves it as it was.
+                    "first_scored_at": computed_at,
                 }
                 for r in chunk
             ]
@@ -246,6 +249,8 @@ class FeedKey:
     posted_at: datetime | None
     first_seen_at: datetime
     listing_id: uuid.UUID
+    # spec-feed-ux: the first page's "new since" baseline, so a later page keeps it.
+    new_since: datetime | None = None
 
 
 FeedSort = Literal["score", "newest"]
@@ -299,7 +304,16 @@ def location_clause(column: Any, term: str) -> Any:
     return or_(_contains(column, term), column.op("~*")(places.alias_sql_regex(aliases)))
 
 
-def _filtered(filters: FeedFilters, listing: Any = Listing) -> list[Any]:
+def new_at_sql(listing: Any = Listing, score: Any = MatchScore) -> Any:
+    """When a card became new to its owner: ``GREATEST(first_seen_at, first_scored_at)``
+    (a score row stored before 0025 has none: ``first_seen_at``). The Python twin is
+    ``service.new_at``."""
+    return func.greatest(listing.first_seen_at, score.first_scored_at)
+
+
+def _filtered(
+    filters: FeedFilters, listing: Any = Listing, score: Any = MatchScore
+) -> list[Any]:
     clauses: list[Any] = []
     if filters.job_types:
         clauses.append(listing.job_type.in_(list(filters.job_types)))
@@ -333,7 +347,7 @@ def _filtered(filters: FeedFilters, listing: Any = Listing) -> list[Any]:
             )
         )
     if filters.new_since is not None:
-        clauses.append(listing.first_seen_at > filters.new_since)
+        clauses.append(new_at_sql(listing, score) > filters.new_since)
     return clauses
 
 
@@ -368,7 +382,7 @@ def _not_shadowed(owner_id: uuid.UUID, filters: FeedFilters, *, min_score: int |
             dedupe.same_posting_sql(other, Listing),
             other.id != Listing.id,
             *_shown(owner_id, other),
-            *_filtered(filters, other),
+            *_filtered(filters, other, other_score),
             better,
             ~dedupe.viewer_pinned_sql(owner_id, other),
         )
@@ -402,8 +416,9 @@ async def feed_page(
     after: FeedKey | None,
     filters: FeedFilters = NO_FILTERS,
     sort: FeedSort = "score",
-) -> list[tuple[Listing, str, int]]:
-    """One page of the owner's stored scores joined to their Listings and Sources, in one
+) -> list[tuple[Listing, str, int, datetime | None]]:
+    """One page of the owner's stored scores (with ``first_scored_at``) joined to their
+    Listings and Sources, in one
     query (uses the ``(owner_id, score DESC)`` index): only Listings visible to the owner and
     not expired (a stale score row of an expired, taken-down or now-private Listing never
     shows), matching ``filters``, ``score >= min_score`` unless None, one card per duplicate
@@ -412,7 +427,7 @@ async def feed_page(
     (``sort="newest"``); ``after`` is the exclusive keyset cursor of the same sort."""
     posted = _posted_key()
     stmt = (
-        select(Listing, Source.label, MatchScore.score)
+        select(Listing, Source.label, MatchScore.score, MatchScore.first_scored_at)
         .select_from(MatchScore)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .join(Source, Source.id == Listing.source)
@@ -448,7 +463,7 @@ async def feed_page(
         order = (MatchScore.score.desc(), *order)
     stmt = stmt.order_by(*order).limit(limit).execution_options(populate_existing=True)
     rows = (await session.execute(stmt)).all()
-    return [(listing, label, int(score)) for listing, label, score in rows]
+    return [(listing, label, int(score), first) for listing, label, score, first in rows]
 
 
 async def has_scores(session: AsyncSession, owner_id: uuid.UUID) -> bool:
@@ -491,13 +506,14 @@ async def count_below(
 
 async def scored_listings(
     session: AsyncSession, owner_id: uuid.UUID
-) -> list[tuple[Listing, str, int]]:
+) -> list[tuple[Listing, str, int, datetime | None]]:
     """Every stored score of the owner that the feed could show (visible, unexpired: the
-    same guard as :func:`feed_page`), with its Listing and Source label, in one query: the
-    facet counts' set (spec-feed-ux). Bounded by the candidate cap (500) plus the owner's
-    manual Listings; the deferred columns (``search_doc``, descriptions) are not loaded."""
+    same guard as :func:`feed_page`), with its Listing, Source label and
+    ``first_scored_at``, in one query: the facet counts' set (spec-feed-ux). Bounded by the
+    candidate cap (500) plus the owner's manual Listings; the deferred columns
+    (``search_doc``, descriptions) are not loaded."""
     stmt = (
-        select(Listing, Source.label, MatchScore.score)
+        select(Listing, Source.label, MatchScore.score, MatchScore.first_scored_at)
         .select_from(MatchScore)
         .join(Listing, Listing.id == MatchScore.listing_id)
         .join(Source, Source.id == Listing.source)
@@ -505,7 +521,7 @@ async def scored_listings(
         .execution_options(populate_existing=True)
     )
     rows = (await session.execute(stmt)).all()
-    return [(listing, label, int(value)) for listing, label, value in rows]
+    return [(listing, label, int(value), first) for listing, label, value, first in rows]
 
 
 # --------------------------------------------------------------------------- feed visits
@@ -531,12 +547,32 @@ _RECORD_VISIT = text(
 )
 
 
+_LOCK_NOT_AVAILABLE = "55P03"
+
+
 async def record_feed_visit(
-    session: AsyncSession, owner_id: uuid.UUID, *, gap: timedelta
-) -> datetime:
-    """Record a feed visit now; returns the "new since" baseline of this visit."""
-    row = await session.execute(_RECORD_VISIT, {"owner_id": owner_id, "gap": gap})
-    return row.scalar_one()
+    session: AsyncSession, owner_id: uuid.UUID, *, gap: timedelta, lock_timeout_ms: int
+) -> datetime | None:
+    """Record a feed visit now; returns the "new since" baseline of this visit, or None when
+    the owner's ``match_state`` row stayed locked (a recompute) for ``lock_timeout_ms``: the
+    visit is skipped, never waited for. Runs in a savepoint; the caller commits at once, so
+    the row lock is never held across the feed's reads."""
+    previous = (await session.execute(text("SELECT current_setting('lock_timeout')"))).scalar_one()
+    try:
+        async with session.begin_nested():
+            await session.execute(
+                text("SELECT set_config('lock_timeout', :v, true)"),
+                {"v": f"{int(lock_timeout_ms)}ms"},
+            )
+            row = await session.execute(_RECORD_VISIT, {"owner_id": owner_id, "gap": gap})
+            baseline = row.scalar_one()
+    except DBAPIError as exc:
+        # The savepoint rollback also undid the set_config.
+        if getattr(exc.orig, "sqlstate", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        return None
+    await session.execute(text("SELECT set_config('lock_timeout', :v, true)"), {"v": previous})
+    return baseline
 
 
 async def feed_new_since(session: AsyncSession, owner_id: uuid.UUID) -> datetime | None:
