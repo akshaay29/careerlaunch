@@ -19,6 +19,7 @@ import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { useSignOut } from "@/components/auth/sign-out-button";
 import { Logo } from "@/components/brand/logo";
+import { SpatialAurora } from "@/components/visuals/spatial-aurora";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -267,17 +268,23 @@ function ActiveAccountMenus() {
  */
 export function AppShell({ children }: { children: ReactNode }) {
   return (
-    <div className="flex min-h-full flex-1 flex-col">
+    <div className="relative flex min-h-full flex-1 flex-col bg-background">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-x-0 top-0 z-0 h-[440px] [mask-image:linear-gradient(to_bottom,black_25%,transparent_100%)]"
+      >
+        <SpatialAurora variant="ambient" />
+      </div>
       <a
         href="#main"
         className="sr-only z-50 rounded-md bg-background px-3 py-2 text-sm focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:ring-3 focus:ring-ring/40"
       >
         Skip to content
       </a>
-      <header className="sticky top-0 z-40 border-b bg-background/80 backdrop-blur supports-[backdrop-filter]:bg-background/70">
+      <header className="sticky top-0 z-40 border-b border-border/60 bg-background/65 backdrop-blur-2xl backdrop-saturate-150">
         <nav
           aria-label="Main"
-          className="mx-auto flex h-14 w-full max-w-[1100px] items-center gap-4 px-4 sm:gap-6 sm:px-6"
+          className="mx-auto flex h-14 w-full max-w-[1140px] items-center gap-4 px-4 sm:gap-6 sm:px-6"
         >
           <Logo href={DASHBOARD_PATH} />
           <Suspense fallback={<DesktopLinks pathname={null} />}>
@@ -290,12 +297,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
       <main
         id="main"
-        className="mx-auto flex w-full max-w-[1100px] min-w-0 flex-1 flex-col gap-8 px-4 py-8 sm:px-6 sm:py-10"
+        className="relative z-10 mx-auto flex w-full max-w-[1140px] min-w-0 flex-1 flex-col gap-8 px-4 py-8 sm:px-6 sm:py-10"
       >
         {children}
       </main>
-      <footer className="border-t">
-        <div className="mx-auto w-full max-w-[1100px] px-4 py-6 text-xs text-muted-foreground sm:px-6">
+      <footer className="relative z-10 border-t border-border/60">
+        <div className="mx-auto w-full max-w-[1140px] px-4 py-6 text-xs text-muted-foreground sm:px-6">
           CareerLaunch · Find, score and track internships and jobs.
         </div>
       </footer>

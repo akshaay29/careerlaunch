@@ -15,9 +15,10 @@ import {
 import { LogInAgainLink } from "@/components/auth/log-in-again-link";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Spinner } from "@/components/ui/spinner";
+import { SpotlightCard } from "@/components/visuals/spotlight-card";
 
 /** What one card's request gave: its data, a 401, or another failure. */
 export type Load<T> =
@@ -105,10 +106,14 @@ export function DashboardCard({
 }) {
   const headingId = `${testId}-heading`;
   return (
-    <Card
+    <SpotlightCard
       role="region"
       aria-labelledby={headingId}
-      className={cn("card-lift [--lift:-1px] hover:shadow-md has-focus-visible:shadow-md", className)}
+      data-slot="card"
+      className={cn(
+        "card-lift glass-panel flex flex-col gap-5 rounded-2xl border bg-card py-5 text-card-foreground [--lift:-1px] hover:border-foreground/18 has-focus-visible:border-foreground/18",
+        className,
+      )}
       data-testid={testId}
       data-tour={tour}
     >
@@ -120,7 +125,7 @@ export function DashboardCard({
         {action ? <CardAction>{action}</CardAction> : null}
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3">{children}</CardContent>
-    </Card>
+    </SpotlightCard>
   );
 }
 

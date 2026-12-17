@@ -37,7 +37,7 @@ export function LandingNavActions() {
   const signedIn = useSignedIn();
   if (signedIn) {
     return (
-      <Button asChild size="sm">
+      <Button asChild size="sm" className="rounded-full px-4">
         <Link href={DASHBOARD_PATH}>
           Go to my dashboard
           <ArrowRight aria-hidden="true" />
@@ -46,11 +46,11 @@ export function LandingNavActions() {
     );
   }
   return (
-    <div className="flex items-center gap-1 sm:gap-2">
-      <Button asChild variant="ghost" size="sm">
+    <div className="flex items-center gap-1.5 sm:gap-2">
+      <Button asChild variant="ghost" size="sm" className="rounded-full px-3.5 text-muted-foreground hover:text-foreground">
         <Link href={LOGIN_PATH}>Log in</Link>
       </Button>
-      <Button asChild size="sm">
+      <Button asChild size="sm" className="rounded-full bg-foreground px-4 text-background hover:bg-foreground/90">
         <Link href={SIGNUP_PATH}>Sign up</Link>
       </Button>
     </div>
@@ -61,9 +61,9 @@ export function LandingNavActions() {
 export function LandingHeroActions() {
   const signedIn = useSignedIn();
   return (
-    <div className="flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-center">
+    <div className="flex w-full flex-col items-stretch gap-3 sm:w-auto sm:flex-row sm:items-center sm:justify-start">
       {signedIn ? (
-        <Button asChild size="lg">
+        <Button asChild size="lg" className="rounded-full bg-foreground px-6 text-background shadow-sm hover:bg-foreground/90">
           <Link href={DASHBOARD_PATH}>
             Go to my dashboard
             <ArrowRight aria-hidden="true" />
@@ -71,13 +71,18 @@ export function LandingHeroActions() {
         </Button>
       ) : (
         <>
-          <Button asChild size="lg">
+          <Button asChild size="lg" className="rounded-full bg-foreground px-6 text-background shadow-sm hover:bg-foreground/90">
             <Link href={SIGNUP_PATH}>
               Get started — it&apos;s free
               <ArrowRight aria-hidden="true" />
             </Link>
           </Button>
-          <Button asChild size="lg" variant="outline">
+          <Button
+            asChild
+            size="lg"
+            variant="outline"
+            className="rounded-full border-border/80 bg-card/60 px-6 backdrop-blur-md hover:bg-card"
+          >
             <Link href={LOGIN_PATH}>Log in</Link>
           </Button>
         </>
