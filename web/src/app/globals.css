@@ -155,89 +155,135 @@
 }
 
 /*
- * CareerLaunch design tokens: zinc neutrals, one indigo/violet brand accent, ~10px radius,
- * hairline borders. Every token has a light and a dark value (WCAG AA text contrast).
+ * CareerLaunch design tokens: refined slate neutrals, deep obsidian dark surfaces, one indigo
+ * accent, ~12px radius, and machined glass specular highlights. Every token has a light and a
+ * dark value (WCAG AA text contrast).
  */
 :root {
   color-scheme: light;
-  --background: oklch(0.99 0.002 286);
-  --foreground: oklch(0.17 0.006 286);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.17 0.006 286);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.17 0.006 286);
-  --primary: oklch(0.55 0.2 275);
+  --background: oklch(0.988 0.003 278);
+  --foreground: oklch(0.145 0.008 278);
+  --card: oklch(1 0 0 / 82%);
+  --card-foreground: oklch(0.145 0.008 278);
+  --popover: oklch(1 0 0 / 94%);
+  --popover-foreground: oklch(0.145 0.008 278);
+  --primary: oklch(0.53 0.19 272);
   --primary-foreground: oklch(0.99 0 0);
-  --secondary: oklch(0.955 0.004 286);
-  --secondary-foreground: oklch(0.21 0.006 286);
-  --muted: oklch(0.962 0.003 286);
-  --muted-foreground: oklch(0.49 0.016 286);
-  --accent: oklch(0.955 0.025 275);
-  --accent-foreground: oklch(0.42 0.19 275);
+  --secondary: oklch(0.955 0.006 278);
+  --secondary-foreground: oklch(0.2 0.008 278);
+  --muted: oklch(0.96 0.005 278);
+  --muted-foreground: oklch(0.47 0.014 278);
+  --accent: oklch(0.95 0.025 272);
+  --accent-foreground: oklch(0.41 0.18 272);
   --destructive: oklch(0.55 0.22 27);
   --success: oklch(0.5 0.13 155);
   --warning: oklch(0.52 0.12 65);
   --info: oklch(0.5 0.17 255);
-  --border: oklch(0.915 0.004 286);
-  --input: oklch(0.88 0.006 286);
-  --ring: oklch(0.55 0.2 275);
-  --chart-1: oklch(0.55 0.2 275);
+  --border: oklch(0.145 0.008 278 / 9%);
+  --input: oklch(0.145 0.008 278 / 12%);
+  --ring: oklch(0.53 0.19 272);
+  --chart-1: oklch(0.53 0.19 272);
   --chart-2: oklch(0.5 0.13 155);
   --chart-3: oklch(0.52 0.12 65);
   --chart-4: oklch(0.5 0.17 255);
   --chart-5: oklch(0.55 0.22 27);
-  --radius: 0.625rem;
+  --radius: 0.75rem;
   --duration-fast: 150ms;
-  --duration-base: 200ms;
-  --duration-slow: 300ms;
-  --sidebar: oklch(0.985 0.002 286);
-  --sidebar-foreground: oklch(0.17 0.006 286);
-  --sidebar-primary: oklch(0.55 0.2 275);
+  --duration-base: 220ms;
+  --duration-slow: 340ms;
+  --sidebar: oklch(0.985 0.003 278);
+  --sidebar-foreground: oklch(0.145 0.008 278);
+  --sidebar-primary: oklch(0.53 0.19 272);
   --sidebar-primary-foreground: oklch(0.99 0 0);
-  --sidebar-accent: oklch(0.955 0.025 275);
-  --sidebar-accent-foreground: oklch(0.42 0.19 275);
-  --sidebar-border: oklch(0.915 0.004 286);
-  --sidebar-ring: oklch(0.55 0.2 275);
+  --sidebar-accent: oklch(0.95 0.025 272);
+  --sidebar-accent-foreground: oklch(0.41 0.18 272);
+  --sidebar-border: oklch(0.145 0.008 278 / 9%);
+  --sidebar-ring: oklch(0.53 0.19 272);
+  --glass-highlight: rgb(255 255 255 / 0.85);
+  --glass-sheen: rgb(79 70 229 / 0.07);
+  --glass-shadow: 0 12px 36px -14px rgb(15 23 42 / 0.1), 0 2px 6px -1px rgb(15 23 42 / 0.04);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --background: oklch(0.145 0.005 286);
-    --foreground: oklch(0.97 0.002 286);
-    --card: oklch(0.18 0.006 286);
-    --card-foreground: oklch(0.97 0.002 286);
-    --popover: oklch(0.2 0.006 286);
-    --popover-foreground: oklch(0.97 0.002 286);
-    --primary: oklch(0.72 0.15 275);
-    --primary-foreground: oklch(0.16 0.03 275);
-    --secondary: oklch(0.25 0.006 286);
-    --secondary-foreground: oklch(0.97 0.002 286);
-    --muted: oklch(0.23 0.006 286);
-    --muted-foreground: oklch(0.72 0.014 286);
-    --accent: oklch(0.27 0.05 275);
-    --accent-foreground: oklch(0.88 0.07 275);
+    --background: oklch(0.105 0.012 276);
+    --foreground: oklch(0.968 0.003 280);
+    --card: oklch(0.165 0.014 276 / 74%);
+    --card-foreground: oklch(0.968 0.003 280);
+    --popover: oklch(0.185 0.014 276 / 92%);
+    --popover-foreground: oklch(0.968 0.003 280);
+    --primary: oklch(0.71 0.155 272);
+    --primary-foreground: oklch(0.13 0.025 272);
+    --secondary: oklch(0.22 0.012 276);
+    --secondary-foreground: oklch(0.968 0.003 280);
+    --muted: oklch(0.2 0.011 276);
+    --muted-foreground: oklch(0.68 0.012 280);
+    --accent: oklch(0.24 0.045 272);
+    --accent-foreground: oklch(0.89 0.065 272);
     --destructive: oklch(0.71 0.18 22);
     --success: oklch(0.76 0.15 155);
     --warning: oklch(0.8 0.14 80);
     --info: oklch(0.74 0.13 250);
     --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 16%);
-    --ring: oklch(0.72 0.15 275);
-    --chart-1: oklch(0.72 0.15 275);
+    --input: oklch(1 0 0 / 14%);
+    --ring: oklch(0.71 0.155 272);
+    --chart-1: oklch(0.71 0.155 272);
     --chart-2: oklch(0.76 0.15 155);
     --chart-3: oklch(0.8 0.14 80);
     --chart-4: oklch(0.74 0.13 250);
     --chart-5: oklch(0.71 0.18 22);
-    --sidebar: oklch(0.18 0.006 286);
-    --sidebar-foreground: oklch(0.97 0.002 286);
-    --sidebar-primary: oklch(0.72 0.15 275);
-    --sidebar-primary-foreground: oklch(0.16 0.03 275);
-    --sidebar-accent: oklch(0.27 0.05 275);
-    --sidebar-accent-foreground: oklch(0.88 0.07 275);
+    --sidebar: oklch(0.15 0.012 276);
+    --sidebar-foreground: oklch(0.968 0.003 280);
+    --sidebar-primary: oklch(0.71 0.155 272);
+    --sidebar-primary-foreground: oklch(0.13 0.025 272);
+    --sidebar-accent: oklch(0.24 0.045 272);
+    --sidebar-accent-foreground: oklch(0.89 0.065 272);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.72 0.15 275);
+    --sidebar-ring: oklch(0.71 0.155 272);
+    --glass-highlight: rgb(255 255 255 / 0.13);
+    --glass-sheen: rgb(190 205 255 / 0.075);
+    --glass-shadow: 0 24px 60px -24px rgb(0 0 0 / 0.72), 0 4px 16px -4px rgb(0 0 0 / 0.45);
   }
+}
+
+/* Machined frosted glass surface with 1px top specular catch (Apple liquid-glass inspired). */
+@utility glass-panel {
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: inset 0 1px 0 0 var(--glass-highlight), var(--glass-shadow);
+}
+
+/* Whisper-quiet pointer-following optical sheen over frosted cards. */
+@utility glass-specular {
+  &::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: 0;
+    background: radial-gradient(
+      340px circle at var(--px, 50%) var(--py, 0%),
+      var(--glass-sheen),
+      transparent 70%
+    );
+    transition: opacity var(--duration-base) var(--ease-standard);
+  }
+  @media (hover: hover) {
+    &:hover::before {
+      opacity: 1;
+    }
+  }
+}
+
+/* Crisp display luminance gradient for hero typography. */
+@utility text-apple-display {
+  letter-spacing: -0.035em;
+  background-image: linear-gradient(180deg, var(--foreground) 0%, color-mix(in oklch, var(--foreground) 76%, transparent) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
 }
 
 @layer base {

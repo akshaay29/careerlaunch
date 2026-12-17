@@ -23,6 +23,7 @@ import { SourceBadge } from "@/components/listings/listing-attribution";
 import { LevelBadges } from "@/components/listings/listing-card";
 import { listingPath } from "@/lib/listings";
 import { enterDelayStyle, staggerDelay } from "@/lib/motion";
+import { MatchScoreRing } from "@/components/visuals/match-score-ring";
 
 import { CardProblem, CardSkeleton, DashboardCard, loadFrom, useCardLoad } from "./dashboard-card";
 
@@ -94,8 +95,29 @@ export function TopMatchesCard() {
       </div>
     );
   } else {
+    const topItem = items[0];
     body = (
-      <ul className="-my-1 flex flex-col divide-y">
+      <div className="flex flex-col gap-3">
+        {typeof topItem?.score === "number" ? (
+          <div className="flex items-center gap-3.5 rounded-xl border border-border/70 bg-background/45 p-3">
+            <MatchScoreRing score={topItem.score} size={52} strokeWidth={4.5} />
+            <div className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-[11px] font-medium tracking-wide uppercase text-muted-foreground">
+                Strongest fit
+              </span>
+              <Link
+                href={listingPath(topItem.id)}
+                className="truncate text-sm font-semibold tracking-tight underline-offset-4 hover:text-primary hover:underline"
+              >
+                {topItem.title}
+              </Link>
+              {topItem.company ? (
+                <span className="truncate text-xs text-muted-foreground">{topItem.company}</span>
+              ) : null}
+            </div>
+          </div>
+        ) : null}
+        <ul className="-my-1 flex flex-col divide-y">
         {items.map((item, index) => (
           <li
             key={item.id}
@@ -133,7 +155,8 @@ export function TopMatchesCard() {
             <MatchScoreBadge listingId={item.id} score={item.score} />
           </li>
         ))}
-      </ul>
+        </ul>
+      </div>
     );
   }
 
