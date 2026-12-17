@@ -11,7 +11,7 @@ keeps only relevant ones, ranks them against your resume, and tracks your applic
 
 - **Matched feed:** every job gets a Match Score (0–100) from your resume skills, preferences
   and experience level, with a "Why this score" breakdown. A threshold slider hides weak matches.
-- **Many sources, one feed:** LinkedIn (through Apify, on your own key) plus 639 company career
+- **Many sources, one feed:** LinkedIn (through Apify, on your own key) plus 747 company career
   boards (Greenhouse, Lever, Ashby, SmartRecruiters, Workable) and remote-job boards (Remote OK,
   Himalayas, Jobicy). Each job shows where it came from; the same job from two sources shows once.
 - **Fresher filters:** experience (Fresher, up to 1/2/3 years), "hide jobs that don't state
@@ -21,6 +21,18 @@ keeps only relevant ones, ranks them against your resume, and tracks your applic
   warning on old postings, and a link to apply on the original site.
 - **New since your last visit:** a badge, a count and a "New only" filter.
 - **Refresh now:** start a LinkedIn collection on demand (with a cooldown and a monthly spend cap).
+- **Personal sources (opt-in):** Naukri, Wellfound, Unstop and Indeed India, off by default. Turn
+  them on under Settings → Job sources. Their jobs are private to you, link out to the original
+  posting, and never store contact details. Apify spend stays within your own caps.
+- **Several Apify keys:** add up to 5 Apify keys, each with its own label and spend cap. Jobs use
+  the first key with budget left and fall back to the next one. Use only Apify accounts you own,
+  and keep to Apify's terms.
+- **Only new jobs:** Naukri and Wellfound collect only jobs they have not returned before, so
+  repeat runs cost less. Manual Refresh has a cooldown of 2 hours for Apify sources and 1 hour for
+  Unstop.
+- **Refresh now for every source:** one button runs LinkedIn, then whichever personal sources you
+  have turned on, and shows a plan line with the worst-case cost before it starts.
+- **Visuals:** an animated hero, match-score ring, spotlight cards and aurora backgrounds.
 - **Tracker:** save jobs, move them across a kanban board or list, keep notes, the resume used
   and dates.
 - **Dashboard:** setup progress, top matches, upcoming deadlines and the tracker summary.
@@ -32,6 +44,12 @@ keeps only relevant ones, ranks them against your resume, and tracks your applic
 
 | Version | What changed |
 | --- | --- |
+| v1.0.18 | Public keepalive endpoint for an external uptime monitor |
+| v1.0.17 | Visual refresh: animated hero, match-score ring, spotlight cards, aurora background |
+| v1.0.16 | Up to 5 Apify keys in a pool, Indeed India as a personal source |
+| v1.0.15 | Only-new-jobs collection for Naukri and Wellfound, Refresh now for every source |
+| v1.0.14 | Personal sources (Naukri, Wellfound, Unstop) and 108 more company boards |
+| v1.0.13 | Fresher polish |
 | v1.0.12 | Job descriptions on the job page, phone filter panel, counts on filters, "new since your last visit", job age |
 | v1.0.11 | City aliases, fairer Match Score for freshers, internships from titles, duplicate jobs merged, Skills page fixes |
 | v1.0.10 | Experience and graduation-batch filters and badges |
