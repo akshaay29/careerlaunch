@@ -20,7 +20,6 @@ keeps only relevant ones, ranks them against your resume, and tracks your applic
 - **Job page:** description with your skills highlighted, the requirements first, job age and a
   warning on old postings, and a link to apply on the original site.
 - **New since your last visit:** a badge, a count and a "New only" filter.
-- **Refresh now:** start a LinkedIn collection on demand (with a cooldown and a monthly spend cap).
 - **Personal sources (opt-in):** Naukri, Wellfound, Unstop and Indeed India, off by default. Turn
   them on under Settings → Job sources. Their jobs are private to you, link out to the original
   posting, and never store contact details. Apify spend stays within your own caps.
