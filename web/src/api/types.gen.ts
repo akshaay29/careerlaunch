@@ -2695,6 +2695,22 @@ export type GetHealthResponses = {
 
 export type GetHealthResponse = GetHealthResponses[keyof GetHealthResponses];
 
+export type GetKeepaliveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/v1/public/keepalive';
+};
+
+export type GetKeepaliveResponses = {
+    /**
+     * Successful Response
+     */
+    200: Health;
+};
+
+export type GetKeepaliveResponse = GetKeepaliveResponses[keyof GetKeepaliveResponses];
+
 export type GetAdminMeData = {
     body?: never;
     path?: never;

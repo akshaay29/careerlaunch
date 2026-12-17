@@ -26,6 +26,28 @@
         }
       }
     },
+    "/api/v1/public/keepalive": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Keepalive",
+        "description": "Ping Postgres (``SELECT 1``) so external monitors keep both the API and Supabase active.",
+        "operationId": "getKeepalive",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/me": {
       "get": {
         "tags": [
