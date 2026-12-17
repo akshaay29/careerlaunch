@@ -30,20 +30,20 @@ keeps only relevant ones, ranks them against your resume, and tracks your applic
 
 ## Release history
 
-| Version | Date | What changed |
-| --- | --- | --- |
-| v1.0.12 | 2026-12-16 | Job descriptions on the job page, phone filter panel, counts on filters, "new since your last visit", job age |
-| v1.0.11 | 2026-12-15 | City aliases, fairer Match Score for freshers, internships from titles, duplicate jobs merged, Skills page fixes |
-| v1.0.10 | 2026-12-15 | Experience and graduation-batch filters and badges |
-| v1.0.9 | 2026-12-14 | Forgot password |
-| v1.0.8 | 2026-12-14 | Company career boards and remote-job boards as sources |
-| v1.0.7 | 2026-12-08 | Fixes from the first browser test run |
-| v1.0.6 | 2026-12-08 | Apify fallback actor fix |
-| v1.0.5 | 2026-12-08 | Motion, polish and first-run tour |
-| v1.0.4 | 2026-12-08 | Dashboard home and kanban Tracker |
-| v1.0.3 | 2026-12-08 | Refresh now and worldwide-remote search |
-| v1.0.2 | 2026-12-07 | Feed controls and Apify connection |
-| v1.0.0–1 | 2026-12-06 | First release |
+| Version | What changed |
+| --- | --- |
+| v1.0.12 | Job descriptions on the job page, phone filter panel, counts on filters, "new since your last visit", job age |
+| v1.0.11 | City aliases, fairer Match Score for freshers, internships from titles, duplicate jobs merged, Skills page fixes |
+| v1.0.10 | Experience and graduation-batch filters and badges |
+| v1.0.9 | Forgot password |
+| v1.0.8 | Company career boards and remote-job boards as sources |
+| v1.0.7 | Fixes from the first browser test run |
+| v1.0.6 | Apify fallback actor fix |
+| v1.0.5 | Motion, polish and first-run tour |
+| v1.0.4 | Dashboard home and kanban Tracker |
+| v1.0.3 | Refresh now and worldwide-remote search |
+| v1.0.2 | Feed controls and Apify connection |
+| v1.0.0–1  | First release |
 
 Browser test logs are in `_bmad-output/test-reports/`.
 
