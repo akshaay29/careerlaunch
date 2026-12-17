@@ -15,16 +15,18 @@ or OpenAPI schema (``app.openapi()`` still builds it for ``scripts/export_openap
 
 from collections.abc import AsyncIterator, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.adapters import apify, job_boards, supabase_auth, supabase_storage
 from app.core.auth import JwksCache, current_actor, install_auth, require_admin
 from app.core.config import Settings, check_prod_config, get_settings
-from app.core.db import dispose_engine
+from app.core.db import dispose_engine, get_session
 from app.core.errors import install_error_handlers
 from app.core.limits import BodySizeLimitMiddleware
 from app.core.internal import router as internal_router
@@ -75,6 +77,15 @@ system_router = APIRouter(tags=["system"])
 
 @system_router.get("/health", response_model=Health, operation_id="getHealth")
 async def health() -> Health:
+    return Health(status="ok")
+
+
+@system_router.get("/keepalive", response_model=Health, operation_id="getKeepalive")
+async def keepalive(
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> Health:
+    """Ping Postgres (``SELECT 1``) so external monitors keep both the API and Supabase active."""
+    await session.execute(text("SELECT 1"))
     return Health(status="ok")
 
 
