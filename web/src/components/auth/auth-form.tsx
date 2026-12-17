@@ -156,7 +156,12 @@ export function AuthForm({ mode }: { mode: Mode }) {
             <AlertDescription className="text-destructive">{state.message}</AlertDescription>
           </Alert>
         ) : null}
-        <Button type="submit" size="lg" className="w-full" disabled={pending}>
+        <Button
+          type="submit"
+          size="lg"
+          className="w-full rounded-full bg-foreground text-background shadow-sm hover:bg-foreground/90"
+          disabled={pending}
+        >
           {pending ? <Spinner /> : null}
           {mode === "signup" ? "Sign up" : "Log in"}
         </Button>
